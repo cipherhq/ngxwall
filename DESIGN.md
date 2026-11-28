@@ -7,3 +7,11 @@
 - Paper accounts: two N1,000,000 dummy accounts, identical proposals. Approval account: owner approves, rejects or edits quantity; proposals expire end of next session; max 5 open. Autonomous account: auto_approver approves only if every rule check passes; max 3 new trades/day; pause switch; 15% kill switch. Fill engine: next available price after approval, limits respected, slippage, real fee schedule (owner provides), 10% of day volume cap, NGX daily price limits, no fill on zero volume, dividends credited. Shadow ledger for rejected proposals. Race view vs NGX ASI and T-bills in N and USD.
 - Data model: market and currency columns everywhere so US stocks can be added later.
 - Stages: 1 foundation (auth, schema, RLS, roles, app shell, security headers, CI, Vercel link), 2 prices and screener, 3 news ingestion and tagging, 4 signals and rules, 5 reports, both paper accounts and fill engine, 6 suggestion scoring and race dashboard, 7 desktop polish.
+
+## Public and private access (owner decision)
+
+Public visitors can view the Wall's market strip, sector heatmap, brief, and top ideas; News; Screener; Stock; Why this call; Forecast; and the autonomous AI paper account and its race against NGX ASI and T-bills. Hide the Wall's personal goal tracker from visitors. Public AI account trades are labeled “Simulation, dummy money”. Add a public About/Disclaimer page.
+
+The goal tracker, Portfolio, owner's approval paper account, you-vs-AI comparison and veto stats, Rules, and Users require login under the existing allowlist. Private page authentication remains unchanged. Public screens show only shared, public-safe data; the autonomous public account and its published race must not reveal personal account information. Every public screen displays “AI powered news aggregator. Not financial advice.”
+
+Serve public data through server-side queries without granting anon or authenticated Data API access to tables; keep per-user RLS. Cache public pages with ISR or edge cache, refreshing on data changes. Rate-limit and apply bot protection to public routes and public APIs. Public endpoints cannot trigger LLM calls. Stage 2 ships Screener and Stock publicly; other features remain staged as specified above.
