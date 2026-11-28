@@ -8,20 +8,21 @@ import { webcrypto } from 'node:crypto';
 import ts from 'typescript';
 import { canAccess } from '../lib/auth/access-policy.mjs';
 import { normalizeMemberEmail } from '../lib/auth/validation.mjs';
+import { isOAuthSession, verifyGoogleProof, verifyGoogleOnlySettings } from '../lib/auth/google-proof.mjs';
 
 function loadModule(path, dependencies) {
   const source = readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
   const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true } }).outputText;
   const exports = {};
   const require = name => { if (!(name in dependencies)) throw new Error(`Unexpected dependency: ${name}`); return dependencies[name]; };
-  runInNewContext(`(function (exports, require) { ${compiled}\n})`, { URL, Date, crypto: webcrypto, Error })(exports, require);
+  runInNewContext(`(function (exports, require) { ${compiled}\n})`, { URL, Date, crypto: webcrypto, Error, process: { env: { SUPABASE_URL: 'https://supabase.example.test', SUPABASE_PUBLISHABLE_KEY: 'test-key' } } })(exports, require);
   return exports;
 }
 
-function fixture({ allowed = true, role = 'owner' } = {}) {
+function fixture({ allowed = true, role = 'owner', googleSub = 'google-123', linkedSub = 'google-123', emailVerified = true, oauth = true, googleOnly = true } = {}) {
   const userId = '11111111-1111-4111-8111-111111111111';
   const sessionId = '22222222-2222-4222-8222-222222222222';
-  const user = { id: userId, email: 'owner@example.com', app_metadata: { provider: 'google' }, user_metadata: { full_name: 'Owner' } };
+  const user = { id: userId, email: 'owner@example.com', app_metadata: { provider: 'google' }, user_metadata: { full_name: 'Owner' }, identities: [{ provider: 'google', user_id: userId, identity_data: { sub: linkedSub } }] };
   const rows = {
     app_allowlist: allowed ? [{ user_id: userId, email: user.email, role, status: 'active', access_epoch: 'epoch-1' }] : [],
     app_sessions: [], app_entitlements: [{ user_id: userId, plan_id: 'founder' }],
@@ -49,11 +50,24 @@ function fixture({ allowed = true, role = 'owner' } = {}) {
     },
   };
   const auth = { auth: {
-    exchangeCodeForSession: async code => code === 'valid' ? { data: { user }, error: null } : { data: {}, error: new Error('invalid code') },
+    exchangeCodeForSession: async code => code === 'valid' ? { data: { user, session: { provider_token: 'test-google-token' } }, error: null } : { data: {}, error: new Error('invalid code') },
     getUser: async () => ({ data: { user }, error: null }),
-    getClaims: async () => ({ data: { claims: { session_id: sessionId } }, error: null }),
+    getClaims: async () => ({ data: { claims: { session_id: sessionId, amr: [{ method: oauth ? 'oauth' : 'password' }] } }, error: null }),
     signOut: async () => { signedOut = true; },
   } };
+  const proof = {
+    isOAuthSession,
+    verifyGoogleProof: (token, identity) => verifyGoogleProof(token, identity, async (url, options) => {
+      assert.equal(url, 'https://openidconnect.googleapis.com/v1/userinfo');
+      assert.equal(options.headers.Authorization, 'Bearer test-google-token');
+      return { ok: true, json: async () => ({ sub: googleSub, email: user.email, email_verified: emailVerified }) };
+    }),
+    verifyGoogleOnlySettings: (url, key) => verifyGoogleOnlySettings(url, key, async (endpoint, options) => {
+      assert.equal(String(endpoint), 'https://supabase.example.test/auth/v1/settings');
+      assert.equal(options.headers.apikey, 'test-key');
+      return { ok: true, json: async () => ({ disable_signup: true, external: { google: true, github: !googleOnly } }) };
+    }),
+  };
   const dependencies = {
     'next/server': { NextResponse: { redirect: (url, status) => ({ url: String(url), status: status ?? 307 }) } },
     'next/cache': { revalidatePath: () => { revalidated = true; } },
@@ -62,6 +76,8 @@ function fixture({ allowed = true, role = 'owner' } = {}) {
     '@/lib/auth/supabase': { authClient: async () => auth, adminClient: () => admin, appOrigin: () => 'https://ngxwall.vercel.app' },
     './supabase': { authClient: async () => auth, adminClient: () => admin },
     './access-policy.mjs': { canAccess },
+    './google-proof.mjs': proof,
+    '@/lib/auth/google-proof.mjs': proof,
     '@/lib/auth/validation.mjs': { normalizeMemberEmail },
   };
   const session = loadModule('lib/auth/session.ts', dependencies);
@@ -143,4 +159,15 @@ test('security headers apply to all app paths including auth', async () => {
   assert.equal(headers['x-frame-options'], 'DENY');
   assert.equal(headers['referrer-policy'], 'strict-origin-when-cross-origin');
   assert.match(headers['permissions-policy'], /camera=\(\)/);
+});
+
+
+test('callback rejects linked identity mismatch, unverified Google email, non-OAuth auth and unsafe provider settings', async () => {
+  for (const config of [{ linkedSub: 'attacker-subject' }, { emailVerified: false }, { oauth: false }, { googleOnly: false }]) {
+    const f = fixture(config);
+    const response = await callback(f);
+    assert.equal(response.url, 'https://ngxwall.vercel.app/login?error=denied');
+    assert.equal(f.signedOut, true);
+    assert.equal(f.rows.app_sessions.length, 0);
+  }
 });

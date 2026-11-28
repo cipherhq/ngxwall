@@ -2,16 +2,17 @@ import 'server-only';
 import { redirect } from 'next/navigation';
 import { adminClient, authClient } from './supabase';
 import { canAccess } from './access-policy.mjs';
+import { isOAuthSession, verifyGoogleOnlySettings } from './google-proof.mjs';
 
 export type AppUser = { id: string; email: string; role: 'owner' | 'member' };
 
 export async function currentUser(): Promise<AppUser | null> {
   const auth = await authClient();
   const { data: userResult, error: userError } = await auth.auth.getUser();
-  if (userError || !userResult.user?.email || userResult.user.app_metadata.provider !== 'google') return null;
+  if (userError || !userResult.user?.email) return null;
   const { data: claims, error: claimsError } = await auth.auth.getClaims();
   const sessionId = claims?.claims?.session_id;
-  if (claimsError || typeof sessionId !== 'string') return null;
+  if (claimsError || !isOAuthSession(claims?.claims) || typeof sessionId !== 'string' || !await verifyGoogleOnlySettings(process.env.SUPABASE_URL, process.env.SUPABASE_PUBLISHABLE_KEY)) return null;
   const admin = adminClient();
   const [{ data: allowed }, { data: session }, { data: entitlement }] = await Promise.all([
     admin.from('app_allowlist').select('user_id,email,role,status,access_epoch').eq('user_id', userResult.user.id).maybeSingle(),
@@ -20,7 +21,7 @@ export async function currentUser(): Promise<AppUser | null> {
   ]);
   if (!entitlement) return null;
   const { data: flag } = await admin.from('app_feature_flags').select('enabled').eq('plan_id', entitlement.plan_id).eq('feature', 'app_access').maybeSingle();
-  if (!canAccess({ identity: { id: userResult.user.id, email: userResult.user.email, provider: userResult.user.app_metadata.provider }, allowlist: allowed, session, entitlement, flag }) || !allowed || (allowed.role !== 'owner' && allowed.role !== 'member')) return null;
+  if (!canAccess({ identity: { id: userResult.user.id, email: userResult.user.email, provider: 'google-verified-session' }, allowlist: allowed, session, entitlement, flag }) || !allowed || (allowed.role !== 'owner' && allowed.role !== 'member')) return null;
   return { id: allowed.user_id, email: allowed.email, role: allowed.role };
 }
 
