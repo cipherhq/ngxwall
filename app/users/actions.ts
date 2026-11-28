@@ -10,17 +10,45 @@ export async function addMember(form: FormData) {
   const email = normalizeMemberEmail(form.get('email'));
   if (!email) throw new Error('Enter a valid email address.');
   const admin = adminClient();
-  const { data, error } = await admin.auth.admin.createUser({ email, email_confirm: true });
-  if (error || !data.user) throw new Error('Unable to add this account.');
-  const { error: allowError } = await admin.from('app_allowlist').insert({ user_id: data.user.id, email, role: 'member' });
-  if (allowError) {
-    await admin.auth.admin.deleteUser(data.user.id);
-    throw new Error('Unable to add this account.');
+  // The unique insert serializes competing requests for this address. Never
+  // remove a pre-existing permit: it could belong to another operation.
+  const operationId = crypto.randomUUID();
+  let permitError;
+  try {
+    ({ error: permitError } = await admin.from('app_signup_permits').insert({ email, operation_id: operationId }));
+  } catch {
+    // A transport failure may have committed. Do not remove a row whose
+    // ownership cannot be established; require operator inspection.
+    throw new Error('Unable to add this account. Check signup permit cleanup before retrying.');
   }
-  const { error: planError } = await admin.from('app_entitlements').insert({ user_id: data.user.id, plan_id: 'founder' });
-  if (planError) {
-    await admin.auth.admin.deleteUser(data.user.id);
-    throw new Error('Unable to add this account.');
+  if (permitError) throw new Error('Unable to add this account. Check signup permit cleanup before retrying.');
+  let createdUserId: string | undefined;
+  let completed = false;
+  let cleanupFailed = false;
+  try {
+    const { data, error } = await admin.auth.admin.createUser({ email, email_confirm: true });
+    if (error || !data.user || data.user.email?.toLowerCase() !== email) throw new Error('Unable to add this account.');
+    // Only a confirmed successful create response authorizes deleting a user.
+    createdUserId = data.user.id;
+    const { error: allowError } = await admin.from('app_allowlist').insert({ user_id: createdUserId, email, role: 'member' });
+    if (allowError) throw new Error('Unable to add this account.');
+    const { error: planError } = await admin.from('app_entitlements').insert({ user_id: createdUserId, plan_id: 'founder' });
+    if (planError) throw new Error('Unable to add this account.');
+    completed = true;
+  } finally {
+    if (!completed && createdUserId) {
+      try {
+        const { error } = await admin.auth.admin.deleteUser(createdUserId);
+        cleanupFailed ||= Boolean(error);
+      } catch { cleanupFailed = true; }
+    }
+    // The Auth trigger normally consumes the permit. Remove only the exact
+    // row created by this request if it still exists (including on failure).
+    try {
+      const { error } = await admin.from('app_signup_permits').delete().eq('email', email).eq('operation_id', operationId);
+      cleanupFailed ||= Boolean(error);
+    } catch { cleanupFailed = true; }
+    if (cleanupFailed) throw new Error('Unable to add this account. Check signup permit cleanup before retrying.');
   }
   revalidatePath('/users');
 }

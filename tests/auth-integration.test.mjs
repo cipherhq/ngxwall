@@ -19,32 +19,41 @@ function loadModule(path, dependencies) {
   return exports;
 }
 
-function fixture({ allowed = true, role = 'owner', googleSub = 'google-123', linkedSub = 'google-123', emailVerified = true, oauth = true, googleOnly = true } = {}) {
+function fixture({ allowed = true, role = 'owner', googleSub = 'google-123', linkedSub = 'google-123', emailVerified = true, oauth = true, googleOnly = true, disableSignup = true, createError = false, failTable = '', failPermitDelete = false, failUserDelete = false, replacePermitBeforeCleanup = false } = {}) {
   const userId = '11111111-1111-4111-8111-111111111111';
   const sessionId = '22222222-2222-4222-8222-222222222222';
   const user = { id: userId, email: 'owner@example.com', app_metadata: { provider: 'google' }, user_metadata: { full_name: 'Owner' }, identities: [{ provider: 'google', user_id: userId, identity_data: { sub: linkedSub } }] };
   const rows = {
     app_allowlist: allowed ? [{ user_id: userId, email: user.email, role, status: 'active', access_epoch: 'epoch-1' }] : [],
     app_sessions: [], app_entitlements: [{ user_id: userId, plan_id: 'founder' }],
-    app_feature_flags: [{ plan_id: 'founder', feature: 'app_access', enabled: true }],
+    app_feature_flags: [{ plan_id: 'founder', feature: 'app_access', enabled: true }], app_signup_permits: [],
   };
   let signedOut = false, revalidated = false;
+  const events = [];
   const admin = {
     auth: { admin: {
-      createUser: async ({ email }) => ({ data: { user: { id: '33333333-3333-4333-8333-333333333333', email } }, error: null }),
-      deleteUser: async id => { for (const table of Object.values(rows)) { const index = table.findIndex(row => row.user_id === id); if (index !== -1) table.splice(index, 1); } },
+      createUser: async ({ email }) => {
+        events.push('createUser');
+        if (!rows.app_signup_permits.some(row => row.email === email)) throw new Error('permit missing');
+        if (createError) return { data: { user: null }, error: new Error('create failed') };
+        // The Auth trigger consumes a new user's permit transactionally.
+        rows.app_signup_permits.splice(rows.app_signup_permits.findIndex(row => row.email === email), 1);
+        return { data: { user: { id: '33333333-3333-4333-8333-333333333333', email } }, error: null };
+      },
+      deleteUser: async id => { events.push('deleteUser'); if (failUserDelete) return { error: new Error('failed') }; for (const table of Object.values(rows)) { const index = table.findIndex(row => row.user_id === id); if (index !== -1) table.splice(index, 1); } return { error: null }; },
     } },
     from(name) {
       const table = rows[name];
-      let matches = () => true, patch = null;
+      let matches = () => true, patch = null, deleting = false;
       const query = {
         select: () => query,
         eq: (key, value) => { const previous = matches; matches = row => previous(row) && row[key] === value; return query; },
         is: (key, value) => { const previous = matches; matches = row => previous(row) && (row[key] ?? null) === value; return query; },
         maybeSingle: async () => { const row = table.find(matches); if (row && patch) Object.assign(row, patch); return { data: row ?? null, error: null }; },
-        insert: async data => { table.push({ ...data, ...(name === 'app_sessions' ? { expires_at: '2099-01-01T00:00:00Z', revoked_at: null } : {}) }); return { error: null }; },
+        insert: async data => { events.push(`insert:${name}`); if (name === failTable || (name === 'app_signup_permits' && table.some(row => row.email === data.email))) return { error: new Error('insert failed') }; table.push({ ...data, ...(name === 'app_sessions' ? { expires_at: '2099-01-01T00:00:00Z', revoked_at: null } : {}) }); return { error: null }; },
+        delete: () => { deleting = true; if (name === 'app_signup_permits' && replacePermitBeforeCleanup) table.push({ email: 'friend@example.com', operation_id: 'other-operation' }); return query; },
         update: data => { patch = data; return query; },
-        then: (resolve, reject) => { for (const row of table.filter(matches)) Object.assign(row, patch); return Promise.resolve({ error: null }).then(resolve, reject); },
+        then: (resolve, reject) => { if (deleting) { events.push(`delete:${name}`); if (name === 'app_signup_permits' && failPermitDelete) return Promise.resolve({ error: new Error('delete failed') }).then(resolve, reject); for (let i = table.length - 1; i >= 0; i--) if (matches(table[i])) table.splice(i, 1); } else for (const row of table.filter(matches)) Object.assign(row, patch); return Promise.resolve({ error: null }).then(resolve, reject); },
       };
       return query;
     },
@@ -65,7 +74,7 @@ function fixture({ allowed = true, role = 'owner', googleSub = 'google-123', lin
     verifyGoogleOnlySettings: (url, key) => verifyGoogleOnlySettings(url, key, async (endpoint, options) => {
       assert.equal(String(endpoint), 'https://supabase.example.test/auth/v1/settings');
       assert.equal(options.headers.apikey, 'test-key');
-      return { ok: true, json: async () => ({ disable_signup: true, external: { google: true, github: !googleOnly } }) };
+      return { ok: true, json: async () => ({ disable_signup: disableSignup, external: { google: true, github: !googleOnly } }) };
     }),
   };
   const dependencies = {
@@ -82,7 +91,7 @@ function fixture({ allowed = true, role = 'owner', googleSub = 'google-123', lin
   };
   const session = loadModule('lib/auth/session.ts', dependencies);
   dependencies['@/lib/auth/session'] = session;
-  return { rows, session, userId, sessionId, dependencies, get signedOut() { return signedOut; }, get revalidated() { return revalidated; } };
+  return { rows, events, session, userId, sessionId, dependencies, get signedOut() { return signedOut; }, get revalidated() { return revalidated; } };
 }
 
 async function callback(f, code = 'valid') {
@@ -108,6 +117,8 @@ test('owner can add and revoke a member; revocation invalidates existing tracked
   const actions = loadModule('app/users/actions.ts', f.dependencies);
   const add = new FormData(); add.set('email', 'Friend@example.com');
   await actions.addMember(add);
+  assert.ok(f.events.indexOf('insert:app_signup_permits') < f.events.indexOf('createUser'));
+  assert.equal(f.rows.app_signup_permits.length, 0);
   const member = f.rows.app_allowlist.find(row => row.role === 'member');
   assert.equal(member.email, 'friend@example.com');
   assert.equal(f.rows.app_entitlements.some(row => row.user_id === member.user_id), true);
@@ -121,6 +132,59 @@ test('owner can add and revoke a member; revocation invalidates existing tracked
   assert.equal(member.status, 'active');
   assert.ok(f.rows.app_sessions.find(row => row.user_id === member.user_id).revoked_at);
   assert.equal(f.revalidated, true);
+});
+
+test('signup setting does not affect Google authorization', async () => {
+  for (const disableSignup of [true, false]) {
+    const f = fixture({ disableSignup });
+    assert.equal((await callback(f)).url, 'https://ngxwall.vercel.app/');
+    assert.ok(await f.session.currentUser());
+  }
+});
+
+test('provisioning fails closed on duplicates and cleans only its own permit', async () => {
+  const f = fixture(); await callback(f);
+  const actions = loadModule('app/users/actions.ts', f.dependencies);
+  const add = new FormData(); add.set('email', 'friend@example.com');
+  f.rows.app_signup_permits.push({ email: 'friend@example.com', operation_id: 'existing' });
+  await assert.rejects(actions.addMember(add), /cleanup/);
+  assert.equal(f.rows.app_signup_permits[0].operation_id, 'existing');
+  assert.equal(f.events.includes('createUser'), false);
+  f.rows.app_signup_permits.length = 0;
+  const outcomes = await Promise.allSettled([actions.addMember(add), actions.addMember(add)]);
+  assert.equal(outcomes.filter(result => result.status === 'fulfilled').length, 1);
+  assert.equal(f.rows.app_signup_permits.length, 0);
+  assert.equal(f.events.filter(event => event === 'createUser').length, 1);
+});
+
+test('cleanup cannot delete a newer permit for the same email', async () => {
+  const f = fixture({ replacePermitBeforeCleanup: true }); await callback(f);
+  const actions = loadModule('app/users/actions.ts', f.dependencies);
+  const add = new FormData(); add.set('email', 'friend@example.com');
+  await actions.addMember(add);
+  assert.equal(f.rows.app_signup_permits.length, 1);
+  assert.equal(f.rows.app_signup_permits[0].operation_id, 'other-operation');
+});
+
+test('failed provisioning cleans permits and only deletes confirmed created users', async () => {
+  for (const config of [{ createError: true }, { failTable: 'app_allowlist' }, { failTable: 'app_entitlements' }]) {
+    const f = fixture(config); await callback(f);
+    const actions = loadModule('app/users/actions.ts', f.dependencies);
+    const add = new FormData(); add.set('email', 'friend@example.com');
+    await assert.rejects(actions.addMember(add), /Unable to add/);
+    assert.equal(f.rows.app_signup_permits.length, 0);
+    assert.equal(f.events.includes('deleteUser'), !config.createError);
+    assert.equal(f.rows.app_allowlist.some(row => row.email === 'friend@example.com'), false);
+  }
+});
+
+test('cleanup failures are surfaced for operator inspection', async () => {
+  for (const config of [{ createError: true, failPermitDelete: true }, { failTable: 'app_entitlements', failUserDelete: true }]) {
+    const f = fixture(config); await callback(f);
+    const actions = loadModule('app/users/actions.ts', f.dependencies);
+    const add = new FormData(); add.set('email', 'friend@example.com');
+    await assert.rejects(actions.addMember(add), /Check signup permit cleanup/);
+  }
 });
 
 test('member cannot invoke owner actions, and owner cannot be revoked', async () => {

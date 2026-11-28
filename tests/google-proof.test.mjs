@@ -25,10 +25,11 @@ test('Google token proves current authentication for email-primary linked user',
   assert.equal(await verifyGoogleProof('token', user, async () => ({ ok: false })), false);
 });
 
-test('project settings require Google only and disabled public signup', async () => {
+test('project settings require Google only regardless of the public signup flag', async () => {
   const settings = { disable_signup: true, external: { google: true, github: false, email: true, phone: false, anonymous: false } };
   assert.equal(googleOnlySettings(settings), true);
-  assert.equal(googleOnlySettings({ ...settings, disable_signup: false }), false);
+  assert.equal(googleOnlySettings({ ...settings, disable_signup: false }), true);
+  assert.equal(googleOnlySettings({ external: settings.external }), true);
   assert.equal(googleOnlySettings({ ...settings, external: { ...settings.external, github: true } }), false);
   assert.equal(googleOnlySettings({ ...settings, external: { ...settings.external, unknown: null } }), false);
   assert.equal(googleOnlySettings({ ...settings, external: {} }), false);
