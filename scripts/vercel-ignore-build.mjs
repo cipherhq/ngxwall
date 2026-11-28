@@ -1,17 +1,15 @@
-import { execFileSync } from 'node:child_process';
-
-// Vercel treats exit 0 as "skip". Unknown state always runs a build.
-if (process.env.VERCEL_ENV !== 'preview') process.exit(1);
-try {
-  const base = process.env.VERCEL_GIT_PREVIOUS_SHA;
-  if (!base || !/^[0-9a-f]{40}$/i.test(base)) process.exit(1);
-  const output = execFileSync('git', ['diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--name-only', '-z', base, 'HEAD', '--']);
-  if (!output.length || output[output.length - 1] !== 0) process.exit(1);
-  const paths = output.subarray(0, -1).toString('utf8').split('\0');
-  const docsOnly = paths.every(path => path && (path.startsWith('specs/') || path.startsWith('docs/') || path.startsWith('design/') || path.endsWith('.md')));
-  console.log(docsOnly ? 'Skipping documentation-only preview build.' : 'Building preview: application changes detected.');
-  process.exit(docsOnly ? 0 : 1);
-} catch {
-  console.log('Unable to verify diff; building preview.');
+// Vercel interprets exit 0 as "ignore this build" and exit 1 as "build".
+// Production and main must remain deployable; PR preview builds are disabled.
+const environment = process.env.VERCEL_ENV;
+const branch = process.env.VERCEL_GIT_COMMIT_REF;
+if (environment === 'production' || branch === 'main') {
+  console.log('Building production or main deployment.');
   process.exit(1);
 }
+if (environment === 'preview' && branch) {
+  console.log('Skipping non-main preview deployment.');
+  process.exit(0);
+}
+// If Vercel cannot identify the context, build rather than suppress a release.
+console.log('Deployment context is unknown; building.');
+process.exit(1);

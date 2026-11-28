@@ -1,25 +1,32 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
+import { resolve } from 'node:path';
 
 const script = resolve('scripts/vercel-ignore-build.mjs');
-test('preview skip is restricted to verified docs-only changes', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'ngxwall-ignore-'));
-  const git = (...args) => execFileSync('git', args, { cwd: dir, stdio: 'pipe' }).toString().trim();
-  const run = (env) => spawnSync(process.execPath, [script], { cwd: dir, env: { ...process.env, ...env } }).status;
-  try {
-    git('init'); git('config', 'user.email', 'test@example.test'); git('config', 'user.name', 'Test');
-    writeFileSync(join(dir, 'app.js'), 'app'); git('add', '.'); git('commit', '-m', 'base');
-    const base = git('rev-parse', 'HEAD');
-    mkdirSync(join(dir, 'design')); writeFileSync(join(dir, 'design', 'mock.html'), 'mock');
-    git('add', '.'); git('commit', '-m', 'docs');
-    assert.equal(run({ VERCEL_ENV: 'preview', VERCEL_GIT_PREVIOUS_SHA: base }), 0);
-    assert.equal(run({ VERCEL_ENV: 'production', VERCEL_GIT_PREVIOUS_SHA: base }), 1);
-    assert.equal(run({ VERCEL_ENV: 'preview', VERCEL_GIT_PREVIOUS_SHA: '' }), 1);
-    writeFileSync(join(dir, 'app.js'), 'changed'); git('add', '.'); git('commit', '-m', 'app');
-    assert.equal(run({ VERCEL_ENV: 'preview', VERCEL_GIT_PREVIOUS_SHA: base }), 1);
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+function run(environment, branch) {
+  const env = { ...process.env };
+  delete env.VERCEL_ENV;
+  delete env.VERCEL_GIT_COMMIT_REF;
+  if (environment !== undefined) env.VERCEL_ENV = environment;
+  if (branch !== undefined) env.VERCEL_GIT_COMMIT_REF = branch;
+  return spawnSync(process.execPath, [script], { env, encoding: 'utf8' });
+}
+
+test('non-main branch preview builds are skipped', () => {
+  const result = run('preview', 'stage/1-foundation');
+  assert.equal(result.status, 0);
+  assert.match(result.stdout, /Skipping non-main preview/);
+});
+
+test('production and main builds proceed', () => {
+  assert.equal(run('production', 'main').status, 1);
+  assert.equal(run('production', 'release').status, 1);
+  assert.equal(run('preview', 'main').status, 1);
+});
+
+test('unknown deployment context fails open to a build', () => {
+  assert.equal(run('preview', undefined).status, 1);
+  assert.equal(run(undefined, undefined).status, 1);
+  assert.equal(run('development', 'feature').status, 1);
 });
