@@ -2,6 +2,7 @@ import 'server-only';
 import { createServerClient } from '@supabase/ssr';
 import { createClient } from '@supabase/supabase-js';
 import { cookies } from 'next/headers';
+import { deploymentOrigin } from './validation.mjs';
 
 function required(name: string): string {
   const value = process.env[name];
@@ -32,9 +33,5 @@ export async function authClient() {
 }
 
 export function appOrigin(): string {
-  if (process.env.VERCEL_ENV === 'production') return 'https://ngxwall.vercel.app';
-  const host = process.env.VERCEL_URL;
-  if (process.env.VERCEL_ENV === 'preview' && host && /^[a-z0-9-]+\.vercel\.app$/i.test(host)) return `https://${host}`;
-  if (process.env.NODE_ENV !== 'production') return 'http://localhost:3000';
-  throw new Error('Missing approved deployment origin');
+  return deploymentOrigin(process.env);
 }

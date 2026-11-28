@@ -3,14 +3,12 @@
 import { revalidatePath } from 'next/cache';
 import { requireOwner } from '@/lib/auth/session';
 import { adminClient } from '@/lib/auth/supabase';
-
-const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+import { normalizeMemberEmail } from '@/lib/auth/validation.mjs';
 
 export async function addMember(form: FormData) {
   await requireOwner();
-  const raw = form.get('email');
-  const email = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
-  if (email.length > 254 || !emailPattern.test(email)) throw new Error('Enter a valid email address.');
+  const email = normalizeMemberEmail(form.get('email'));
+  if (!email) throw new Error('Enter a valid email address.');
   const admin = adminClient();
   const { data, error } = await admin.auth.admin.createUser({ email, email_confirm: true });
   if (error || !data.user) throw new Error('Unable to add this account.');

@@ -45,14 +45,14 @@ alter table public.app_feature_flags enable row level security;
 insert into public.app_feature_flags (plan_id, feature) values ('founder', 'app_access');
 revoke all on public.app_allowlist, public.app_sessions, public.app_plans, public.app_entitlements, public.app_feature_flags from public, anon, authenticated;
 
--- No grants until paper tables and their account-specific safeguards exist.
+-- Reject pre-existing roles: silently reusing a role could preserve elevated
+-- attributes, inherited memberships, or privileges from another application.
 do $$
 begin
-  if not exists (select 1 from pg_roles where rolname = 'ai_proposer') then
-    create role ai_proposer nologin noinherit nobypassrls;
+  if exists (select 1 from pg_roles where rolname in ('ai_proposer', 'auto_approver')) then
+    raise exception 'Restricted application roles already exist; audit and resolve before applying migration';
   end if;
-  if not exists (select 1 from pg_roles where rolname = 'auto_approver') then
-    create role auto_approver nologin noinherit nobypassrls;
-  end if;
+  create role ai_proposer nologin noinherit nobypassrls nosuperuser nocreatedb nocreaterole noreplication;
+  create role auto_approver nologin noinherit nobypassrls nosuperuser nocreatedb nocreaterole noreplication;
 end
 $$;
