@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ngxwall Paper account</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Space+Grotesk:wght@500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0B0F14}
+a{color:#58A6FF}a:hover{color:#79B8FF}
+</style>
+</helmet>
+<div style="width:390px;height:844px;box-sizing:border-box;background:#0B0F14;color:#E6EDF3;font-family:Inter,system-ui,sans-serif;display:flex;flex-direction:column;overflow:hidden">
+<header style="padding:16px 20px 10px;display:flex;justify-content:space-between;align-items:center">
+<h1 style="margin:0;font-family:'Space Grotesk',sans-serif;font-size:24px;font-weight:700">Paper accounts</h1>
+<span style="font-size:11px;color:#8B949E;border:1px solid #2A3340;border-radius:999px;padding:4px 8px">Dummy money</span>
+</header>
+<main style="flex:1;overflow-y:auto;padding:0 20px 20px;display:flex;flex-direction:column;gap:14px">
+<section style="background:#151B23;border-radius:16px;padding:16px">
+<div style="display:flex;justify-content:space-between;align-items:baseline"><span style="font-weight:600;font-size:15px">The race</span><span style="font-size:12px;color:#8B949E">Both started ₦1M on Sep 1</span></div>
+<div style="display:flex;flex-direction:column;gap:9px;margin-top:12px;font-size:12px;font-variant-numeric:tabular-nums">
+<div style="display:flex;align-items:center;gap:8px"><span style="width:80px;color:#E6EDF3;font-weight:600">AI account</span><div style="flex:1;height:10px;background:#1F2733;border-radius:5px"><div style="width:100%;height:10px;background:#A371F7;border-radius:5px"></div></div><span style="width:44px;text-align:right;font-weight:700">10.2%</span></div>
+<div style="display:flex;align-items:center;gap:8px"><span style="width:80px;color:#E6EDF3;font-weight:600">Yours</span><div style="flex:1;height:10px;background:#1F2733;border-radius:5px"><div style="width:84%;height:10px;background:#58A6FF;border-radius:5px"></div></div><span style="width:44px;text-align:right;font-weight:700">8.6%</span></div>
+<div style="display:flex;align-items:center;gap:8px"><span style="width:80px;color:#C9D1D9">NGX ASI</span><div style="flex:1;height:10px;background:#1F2733;border-radius:5px"><div style="width:50%;height:10px;background:#D29922;border-radius:5px"></div></div><span style="width:44px;text-align:right;font-weight:600">5.1%</span></div>
+<div style="display:flex;align-items:center;gap:8px"><span style="width:80px;color:#C9D1D9">T-bills</span><div style="flex:1;height:10px;background:#1F2733;border-radius:5px"><div style="width:43%;height:10px;background:#6E7681;border-radius:5px"></div></div><span style="width:44px;text-align:right;font-weight:600">4.4%</span></div>
+</div>
+<div style="font-size:12px;color:#C9D1D9;margin-top:10px">The AI is ahead by ₦16,000. Its max drawdown is 7.9% vs your 4.2%.</div>
+</section>
+<div role="tablist" aria-label="Account" style="display:flex;background:#151B23;border-radius:12px;padding:4px">
+<button role="tab" aria-selected="{{ mine }}" onClick="{{ showMine }}" style="flex:1;min-height:40px;border:none;border-radius:9px;background:{{ mineBg }};color:{{ mineColor }};font-weight:600;font-size:13px">Yours · you approve</button>
+<button role="tab" aria-selected="{{ ai }}" onClick="{{ showAi }}" style="flex:1;min-height:40px;border:none;border-radius:9px;background:{{ aiBg }};color:{{ aiColor }};font-weight:600;font-size:13px">AI · autonomous</button>
+</div>
+<sc-if value="{{ mine }}" hint-placeholder-val="{{ true }}">
+<div style="display:flex;align-items:baseline;gap:8px;font-variant-numeric:tabular-nums"><span style="font-family:'Space Grotesk',sans-serif;font-size:28px;font-weight:700">₦1,086,400</span><span style="color:#3FB950;font-weight:600;font-size:14px">▲8.6%</span></div>
+</sc-if>
+<sc-if value="{{ mine }}" hint-placeholder-val="{{ true }}">
+<div style="display:flex;flex-direction:column;gap:14px">
+<section style="display:flex;flex-direction:column;gap:8px">
+<div style="display:flex;justify-content:space-between;align-items:center"><span style="font-weight:600;font-size:15px">Waiting for you</span><span style="font-size:12px;color:#8B949E">2 of 5 max</span></div>
+<article style="background:#151B23;border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:10px;border:1px solid #1F6FEB">
+<div style="display:flex;justify-content:space-between;align-items:center"><span style="font-weight:700;font-size:15px"><span style="color:#56D364">BUY</span> 240 MTNN</span><span style="font-size:11px;color:#8B949E">Expires Mon 3:00pm</span></div>
+<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;font-size:12px;font-variant-numeric:tabular-nums">
+<div><div style="color:#8B949E;font-size:11px">Limit</div><div style="font-weight:600">₦248</div></div>
+<div><div style="color:#8B949E;font-size:11px">Stop</div><div style="font-weight:600;color:#F85149">₦228</div></div>
+<div><div style="color:#8B949E;font-size:11px">Targets</div><div style="font-weight:600;color:#3FB950">₦285 · ₦310</div></div>
+<div><div style="color:#8B949E;font-size:11px">Cost</div><div style="font-weight:600">₦59.5k</div></div>
+<div><div style="color:#8B949E;font-size:11px">Risk</div><div style="font-weight:600">₦4.8k</div></div>
+<div><div style="color:#8B949E;font-size:11px">Score</div><div style="font-weight:600">76</div></div>
+</div>
+<div style="font-size:12px;color:#C9D1D9;line-height:1.45">NCC tariff approval lifts data revenue outlook. 4 sources. <a href="Why.dc.html" style="font-weight:600">Why?</a></div>
+<sc-if value="{{ p1Open }}" hint-placeholder-val="{{ true }}">
+<div style="display:flex;gap:8px">
+<button onClick="{{ approve1 }}" style="flex:1;min-height:44px;border:none;border-radius:10px;background:#1F6FEB;color:#FFFFFF;font-weight:600;font-size:14px">Approve</button>
+<button style="min-height:44px;border:1px solid #2A3340;border-radius:10px;background:transparent;color:#E6EDF3;font-weight:600;font-size:14px;padding:0 14px">Edit qty</button>
+<button onClick="{{ reject1 }}" style="min-height:44px;border:1px solid #2A3340;border-radius:10px;background:transparent;color:#FF7B72;font-weight:600;font-size:14px;padding:0 14px">Reject</button>
+</div>
+</sc-if>
+<sc-if value="{{ p1Done }}" hint-placeholder-val="{{ false }}">
+<div style="font-size:13px;font-weight:600;color:#79B8FF;background:#0D2D52;border-radius:10px;padding:10px">{{ p1Label }}</div>
+</sc-if>
+</article>
+<article style="background:#151B23;border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:10px">
+<div style="display:flex;justify-content:space-between;align-items:center"><span style="font-weight:700;font-size:15px"><span style="color:#E3B341">TRIM</span> 4 of 12 SEPLAT</span><span style="font-size:11px;color:#8B949E">Expires Mon 3:00pm</span></div>
+<div style="font-size:12px;color:#C9D1D9;line-height:1.45">Hit the first take profit level, +16%. Sell a third at ₦5,600 limit, move the stop to break even.</div>
+<sc-if value="{{ p2Open }}" hint-placeholder-val="{{ true }}">
+<div style="display:flex;gap:8px">
+<button onClick="{{ approve2 }}" style="flex:1;min-height:44px;border:none;border-radius:10px;background:#1F6FEB;color:#FFFFFF;font-weight:600;font-size:14px">Approve</button>
+<button onClick="{{ reject2 }}" style="min-height:44px;border:1px solid #2A3340;border-radius:10px;background:transparent;color:#FF7B72;font-weight:600;font-size:14px;padding:0 14px">Reject</button>
+</div>
+</sc-if>
+<sc-if value="{{ p2Done }}" hint-placeholder-val="{{ false }}">
+<div style="font-size:13px;font-weight:600;color:#79B8FF;background:#0D2D52;border-radius:10px;padding:10px">{{ p2Label }}</div>
+</sc-if>
+</article>
+</section>
+<section style="background:#151B23;border-radius:16px;padding:14px">
+<div style="font-weight:600;font-size:14px;margin-bottom:10px">Your vetoes</div>
+<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;font-variant-numeric:tabular-nums">
+<div><div style="font-size:11px;color:#8B949E">Approved, 14 closed</div><div style="font-weight:700;color:#3FB950">+₦71.2k</div></div>
+<div><div style="font-size:11px;color:#8B949E">Rejected, 6 tracked</div><div style="font-weight:700;color:#E3B341">would be +₦16.0k</div></div>
+</div>
+<div style="font-size:12px;color:#C9D1D9;margin-top:8px">Your vetoes cost ₦16.0k so far. Hit rate 64%, average win 2.1× average loss.</div>
+</section>
+<section style="background:#151B23;border-radius:16px;padding:14px">
+<div style="font-weight:600;font-size:14px;margin-bottom:6px">Open positions</div>
+<div style="display:flex;flex-direction:column;font-size:13px;font-variant-numeric:tabular-nums">
+<div style="display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid #222A35"><span style="font-weight:600">ZENITHBANK <span style="color:#8B949E;font-weight:400">1,200</span></span><span style="color:#3FB950">▲6.4%</span></div>
+<div style="display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid #222A35"><span style="font-weight:600">SEPLAT <span style="color:#8B949E;font-weight:400">12</span></span><span style="color:#3FB950">▲16.0%</span></div>
+<div style="display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid #222A35"><span style="font-weight:600">DANGCEM <span style="color:#8B949E;font-weight:400">110</span></span><span style="color:#3FB950">▲3.2%</span></div>
+<div style="display:flex;justify-content:space-between;padding:8px 0"><span style="font-weight:600">Cash</span><span>₦910,100</span></div>
+</div>
+</section>
+</div>
+</sc-if>
+<sc-if value="{{ ai }}" hint-placeholder-val="{{ false }}">
+<div style="display:flex;flex-direction:column;gap:14px">
+<div style="display:flex;justify-content:space-between;align-items:center">
+<div style="display:flex;align-items:baseline;gap:8px;font-variant-numeric:tabular-nums"><span style="font-family:'Space Grotesk',sans-serif;font-size:28px;font-weight:700">₦1,102,400</span><span style="color:#3FB950;font-weight:600;font-size:14px">▲10.2%</span></div>
+<button onClick="{{ togglePause }}" style="min-height:40px;border:1px solid #2A3340;border-radius:10px;background:transparent;color:#E6EDF3;font-weight:600;font-size:13px;padding:0 14px">{{ pauseLabel }}</button>
+</div>
+<div style="font-size:12px;color:{{ statusColor }};background:#151B23;border-radius:10px;padding:10px">{{ statusText }}</div>
+<section style="background:#151B23;border-radius:16px;padding:14px;display:flex;flex-direction:column;gap:10px">
+<div style="display:flex;justify-content:space-between;align-items:center"><span style="font-weight:600;font-size:14px">Today's AI trades</span><span style="font-size:12px;color:#8B949E">2 of 3 daily max</span></div>
+<div style="display:flex;flex-direction:column;gap:4px;font-size:13px"><div style="display:flex;justify-content:space-between"><span style="font-weight:700"><span style="color:#56D364">BUY</span> 240 MTNN</span><span style="color:#8B949E;font-size:12px">Filled ₦248.50 · 10:42am</span></div><div style="font-size:12px;color:#C9D1D9">Auto approved: score 76, 4 sources, all caps passed. <a href="Why.dc.html" style="font-weight:600">Why?</a></div></div>
+<div style="height:1px;background:#222A35"></div>
+<div style="display:flex;flex-direction:column;gap:4px;font-size:13px"><div style="display:flex;justify-content:space-between"><span style="font-weight:700"><span style="color:#E3B341">TRIM</span> 4 SEPLAT</span><span style="color:#8B949E;font-size:12px">Filled ₦5,605 · 11:15am</span></div><div style="font-size:12px;color:#C9D1D9">First take profit level reached, +16%.</div></div>
+<div style="height:1px;background:#222A35"></div>
+<div style="display:flex;flex-direction:column;gap:4px;font-size:13px"><div style="display:flex;justify-content:space-between"><span style="font-weight:700;color:#8B949E">BLOCKED · BUY UBA</span><span style="color:#8B949E;font-size:12px">12:05pm</span></div><div style="font-size:12px;color:#C9D1D9">Rules check failed: banking would reach 34%, over the 30% cap.</div></div>
+</section>
+<section style="background:#151B23;border-radius:16px;padding:14px">
+<div style="font-weight:600;font-size:14px;margin-bottom:10px">Where you and the AI differ</div>
+<div style="font-size:13px;color:#C9D1D9;line-height:1.5">You rejected 6 trades the AI took. 4 of those made money for the AI (+₦28.4k), 2 lost (−₦12.4k).</div>
+</section>
+</div>
+</sc-if>
+</main>
+<nav aria-label="Main" style="height:68px;flex-shrink:0;display:flex;border-top:1px solid #222A35;background:#0F141B">
+<a href="Main.dc.html" style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;text-decoration:none;color:#8B949E;font-size:11px;font-weight:600"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>Wall</a>
+<a href="News.dc.html" style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;text-decoration:none;color:#8B949E;font-size:11px;font-weight:600"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/></svg>News</a>
+<a href="Screener.dc.html" style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;text-decoration:none;color:#8B949E;font-size:11px;font-weight:600"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4"/></svg>Screener</a>
+<a href="Forecast.dc.html" style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;text-decoration:none;color:#8B949E;font-size:11px;font-weight:600"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg>Forecast</a>
+<a href="Paper.dc.html" aria-current="page" style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;text-decoration:none;color:#58A6FF;font-size:11px;font-weight:600"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18M16 14.5h2"/></svg>Paper</a></nav>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+renderVals() {
+const s = this.state || {};
+const mine = (s.tab || 'mine') === 'mine';
+return {
+mine: mine, ai: !mine,
+mineBg: mine ? '#1F2733' : 'transparent', mineColor: mine ? '#E6EDF3' : '#8B949E',
+aiBg: mine ? 'transparent' : '#1F2733', aiColor: mine ? '#8B949E' : '#E6EDF3',
+showMine: () => this.setState({ tab: 'mine' }),
+showAi: () => this.setState({ tab: 'ai' }),
+pauseLabel: s.paused ? 'Resume' : 'Pause',
+statusText: s.paused ? 'Paused. No new AI trades until you resume. Stops and take profits still run.' : 'Trading on its own within your rules. Kill switch at 15% drawdown.',
+statusColor: s.paused ? '#E3B341' : '#8B949E',
+togglePause: () => this.setState({ paused: !s.paused }),
+p1Open: !s.p1, p1Done: !!s.p1, p1Label: s.p1 === 'ok' ? 'Approved. Order sent to the fill engine.' : 'Rejected. Tracked in the shadow ledger.',
+p2Open: !s.p2, p2Done: !!s.p2, p2Label: s.p2 === 'ok' ? 'Approved. Order sent to the fill engine.' : 'Rejected. Tracked in the shadow ledger.',
+approve1: () => this.setState({ p1: 'ok' }),
+reject1: () => this.setState({ p1: 'no' }),
+approve2: () => this.setState({ p2: 'ok' }),
+reject2: () => this.setState({ p2: 'no' })
+};
+}
+}
+</script>
+</body>
+</html>

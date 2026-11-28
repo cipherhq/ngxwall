@@ -1,0 +1,3 @@
+import { Card, Empty, PageHeading } from '@/components/market-ui';
+const sections = ['What changed', 'Buy now', 'Take profit / trim', 'Sell watch', 'Hold', 'Bull / base / bear', 'Risks and calendar', 'Scorecard'];
+export default function Forecast() { return <><PageHeading eyebrow="YOUR MARKET OUTLOOK" title="Forecast" description="A cited view of what changed and what to watch."/><Card title="Latest forecast" kicker="Research for your next decision"><Empty what="The latest forecast report" source="market and news sources are"/></Card><div className="forecast-grid">{sections.map(title=><Card key={title} title={title}><Empty what={`${title} insights`} source="forecast reports are"/></Card>)}</div></>; }
