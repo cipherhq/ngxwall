@@ -15,17 +15,33 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          fetch-depth: 0
           persist-credentials: false
+      - name: Test change classifier
+        run: python3 -m unittest discover -s scripts -p test_docs_only.py
+      - name: Classify changed files
+        id: changes
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 scripts/classify_docs_only.py "$BASE_SHA" "$HEAD_SHA"
       - uses: actions/setup-node@v4
+        if: steps.changes.outputs.docs_only != 'true'
         with:
           node-version: '22'
           cache: npm
       - run: npm ci
+        if: steps.changes.outputs.docs_only != 'true'
       - run: npm run typecheck
+        if: steps.changes.outputs.docs_only != 'true'
       - run: npm run lint
+        if: steps.changes.outputs.docs_only != 'true'
       - run: npm test
+        if: steps.changes.outputs.docs_only != 'true'
       - run: npm run build
+        if: steps.changes.outputs.docs_only != 'true'
       - name: Require RLS in migrations
+        if: steps.changes.outputs.docs_only != 'true'
         run: python3 scripts/check_migration_rls.py
   secrets:
     name: secrets

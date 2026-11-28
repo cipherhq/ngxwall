@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ngxwall Screener</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Space+Grotesk:wght@500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0B0F14}
+a{color:#58A6FF}a:hover{color:#79B8FF}
+</style>
+</helmet>
+<div style="width:390px;height:844px;box-sizing:border-box;background:#0B0F14;color:#E6EDF3;font-family:Inter,system-ui,sans-serif;display:flex;flex-direction:column;overflow:hidden">
+<header style="padding:16px 20px 8px;display:flex;flex-direction:column;gap:12px">
+<div style="display:flex;justify-content:space-between;align-items:center">
+<h1 style="margin:0;font-family:'Space Grotesk',sans-serif;font-size:24px;font-weight:700">Screener</h1>
+<div role="group" aria-label="View" style="display:flex;background:#151B23;border-radius:10px;padding:3px">
+<button style="border:none;border-radius:8px;background:#1F2733;color:#E6EDF3;font-size:12px;font-weight:600;padding:6px 10px">Table</button>
+<button style="border:none;border-radius:8px;background:transparent;color:#8B949E;font-size:12px;font-weight:600;padding:6px 10px">Heatmap</button>
+</div>
+</div>
+<label style="display:flex;align-items:center;gap:8px;background:#151B23;border-radius:10px;padding:0 12px;height:44px">
+<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#8B949E" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
+<span style="position:absolute;left:-9999px">Search stocks</span>
+<input placeholder="Search ticker or company" style="flex:1;background:transparent;border:none;outline:none;color:#E6EDF3;font-size:14px;font-family:inherit">
+</label>
+<div style="display:flex;gap:8px;overflow-x:auto">
+<button style="flex-shrink:0;border:1px solid #2A3340;background:#0D2D52;color:#79B8FF;border-radius:999px;padding:7px 12px;font-size:12px;font-weight:600">Top score</button>
+<button style="flex-shrink:0;border:1px solid #2A3340;background:transparent;color:#C9D1D9;border-radius:999px;padding:7px 12px;font-size:12px;font-weight:600">Dividend</button>
+<button style="flex-shrink:0;border:1px solid #2A3340;background:transparent;color:#C9D1D9;border-radius:999px;padding:7px 12px;font-size:12px;font-weight:600">Momentum</button>
+<button style="flex-shrink:0;border:1px solid #2A3340;background:transparent;color:#C9D1D9;border-radius:999px;padding:7px 12px;font-size:12px;font-weight:600">Value</button>
+<button style="flex-shrink:0;border:1px solid #2A3340;background:transparent;color:#C9D1D9;border-radius:999px;padding:7px 12px;font-size:12px;font-weight:600">+ Filter</button>
+</div>
+<div style="display:flex;gap:6px;flex-wrap:wrap;font-size:11px;color:#8B949E">
+<span style="background:#151B23;border-radius:6px;padding:4px 8px">Liquid only ✕</span>
+<span style="background:#151B23;border-radius:6px;padding:4px 8px">P/E under 10 ✕</span>
+<span style="background:#151B23;border-radius:6px;padding:4px 8px">Yield over 6% ✕</span>
+<span style="padding:4px 0">14 of 152 stocks</span>
+</div>
+</header>
+<main style="flex:1;overflow-y:auto;padding:0 20px 16px">
+<div style="display:grid;grid-template-columns:1.6fr 1fr 0.8fr 0.6fr;gap:0 8px;font-size:11px;color:#8B949E;padding:8px 0;border-bottom:1px solid #222A35;position:sticky;top:0;background:#0B0F14">
+<span>Stock</span><span style="text-align:right">Price</span><span style="text-align:right">Yield</span><span style="text-align:right">Score</span>
+</div>
+<a href="Stock.dc.html" style="display:grid;grid-template-columns:1.6fr 1fr 0.8fr 0.6fr;gap:0 8px;align-items:center;padding:12px 0;border-bottom:1px solid #1A212B;text-decoration:none;color:#E6EDF3;font-variant-numeric:tabular-nums"><span><span style="display:block;font-weight:700;font-size:14px">ZENITHBANK</span><span style="font-size:11px;color:#8B949E">Banking · Liquid</span></span><span style="text-align:right"><span style="display:block;font-weight:600;font-size:14px">₦48.90</span><span style="font-size:11px;color:#3FB950">▲1.24%</span></span><span style="text-align:right;font-size:13px">9.2%</span><span style="text-align:right"><span style="background:#0D2D52;color:#79B8FF;border-radius:6px;padding:3px 6px;font-weight:700;font-size:12px">81</span></span></a>
+<a href="Stock.dc.html" style="display:grid;grid-template-columns:1.6fr 1fr 0.8fr 0.6fr;gap:0 8px;align-items:center;padding:12px 0;border-bottom:1px solid #1A212B;text-decoration:none;color:#E6EDF3;font-variant-numeric:tabular-nums"><span><span style="display:block;font-weight:700;font-size:14px">GTCO</span><span style="font-size:11px;color:#8B949E">Banking · Liquid</span></span><span style="text-align:right"><span style="display:block;font-weight:600;font-size:14px">₦62.15</span><span style="font-size:11px;color:#3FB950">▲0.88%</span></span><span style="text-align:right;font-size:13px">8.4%</span><span style="text-align:right"><span style="background:#0D2D52;color:#79B8FF;border-radius:6px;padding:3px 6px;font-weight:700;font-size:12px">77</span></span></a>
+<a href="Stock.dc.html" style="display:grid;grid-template-columns:1.6fr 1fr 0.8fr 0.6fr;gap:0 8px;align-items:center;padding:12px 0;border-bottom:1px solid #1A212B;text-decoration:none;color:#E6EDF3;font-variant-numeric:tabular-nums"><span><span style="display:block;font-weight:700;font-size:14px">DANGCEM</span><span style="font-size:11px;color:#8B949E">Industrial · Liquid</span></span><span style="text-align:right"><span style="display:block;font-weight:600;font-size:14px">₦478.0</span><span style="font-size:11px;color:#3FB950">▲2.40%</span></span><span style="text-align:right;font-size:13px">6.3%</span><span style="text-align:right"><span style="background:#0D2D52;color:#79B8FF;border-radius:6px;padding:3px 6px;font-weight:700;font-size:12px">74</span></span></a>
+<a href="Stock.dc.html" style="display:grid;grid-template-columns:1.6fr 1fr 0.8fr 0.6fr;gap:0 8px;align-items:center;padding:12px 0;border-bottom:1px solid #1A212B;text-decoration:none;color:#E6EDF3;font-variant-numeric:tabular-nums"><span><span style="display:block;font-weight:700;font-size:14px">UBA</span><span style="font-size:11px;color:#8B949E">Banking · Liquid</span></span><span style="text-align:right"><span style="display:block;font-weight:600;font-size:14px">₦36.40</span><span style="font-size:11px;color:#8B949E">0.00%</span></span><span style="text-align:right;font-size:13px">7.1%</span><span style="text-align:right"><span style="background:#3D2E0A;color:#E3B341;border-radius:6px;padding:3px 6px;font-weight:700;font-size:12px">69</span></span></a>
+<a href="Stock.dc.html" style="display:grid;grid-template-columns:1.6fr 1fr 0.8fr 0.6fr;gap:0 8px;align-items:center;padding:12px 0;border-bottom:1px solid #1A212B;text-decoration:none;color:#E6EDF3;font-variant-numeric:tabular-nums"><span><span style="display:block;font-weight:700;font-size:14px">PRESCO</span><span style="font-size:11px;color:#8B949E">Agric · Medium</span></span><span style="text-align:right"><span style="display:block;font-weight:600;font-size:14px">₦612.0</span><span style="font-size:11px;color:#F85149">▼2.10%</span></span><span style="text-align:right;font-size:13px">6.8%</span><span style="text-align:right"><span style="background:#3D2E0A;color:#E3B341;border-radius:6px;padding:3px 6px;font-weight:700;font-size:12px">68</span></span></a>
+<a href="Stock.dc.html" style="display:grid;grid-template-columns:1.6fr 1fr 0.8fr 0.6fr;gap:0 8px;align-items:center;padding:12px 0;border-bottom:1px solid #1A212B;text-decoration:none;color:#E6EDF3;font-variant-numeric:tabular-nums"><span><span style="display:block;font-weight:700;font-size:14px">SEPLAT</span><span style="font-size:11px;color:#8B949E">Oil &amp; gas · Liquid</span></span><span style="text-align:right"><span style="display:block;font-weight:600;font-size:14px">₦5,420</span><span style="font-size:11px;color:#3FB950">▲0.40%</span></span><span style="text-align:right;font-size:13px">6.1%</span><span style="text-align:right"><span style="background:#3D2E0A;color:#E3B341;border-radius:6px;padding:3px 6px;font-weight:700;font-size:12px">64</span></span></a>
+<a href="Stock.dc.html" style="display:grid;grid-template-columns:1.6fr 1fr 0.8fr 0.6fr;gap:0 8px;align-items:center;padding:12px 0;border-bottom:1px solid #1A212B;text-decoration:none;color:#E6EDF3;font-variant-numeric:tabular-nums"><span><span style="display:block;font-weight:700;font-size:14px">NESTLE</span><span style="font-size:11px;color:#8B949E">Consumer · Low</span></span><span style="text-align:right"><span style="display:block;font-weight:600;font-size:14px">₦1,180</span><span style="font-size:11px;color:#F85149">▼0.90%</span></span><span style="text-align:right;font-size:13px">6.0%</span><span style="text-align:right"><span style="background:#1F2733;color:#C9D1D9;border-radius:6px;padding:3px 6px;font-weight:700;font-size:12px">52</span></span></a>
+<div style="margin-top:14px;font-size:11px;color:#8B949E;line-height:1.5">Score blends news sentiment, momentum, volume and fundamentals. Tap a stock for the why, the risks and a trade plan.</div>
+</main>
+<nav aria-label="Main" style="height:68px;flex-shrink:0;display:flex;border-top:1px solid #222A35;background:#0F141B">
+<a href="Main.dc.html" style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;text-decoration:none;color:#8B949E;font-size:11px;font-weight:600"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>Wall</a>
+<a href="News.dc.html" style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;text-decoration:none;color:#8B949E;font-size:11px;font-weight:600"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/></svg>News</a>
+<a href="Screener.dc.html" aria-current="page" style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;text-decoration:none;color:#58A6FF;font-size:11px;font-weight:600"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4"/></svg>Screener</a>
+<a href="Forecast.dc.html" style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;text-decoration:none;color:#8B949E;font-size:11px;font-weight:600"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg>Forecast</a>
+<a href="Paper.dc.html" style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;text-decoration:none;color:#8B949E;font-size:11px;font-weight:600"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18M16 14.5h2"/></svg>Paper</a></nav>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>
