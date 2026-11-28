@@ -13,8 +13,11 @@ begin
       raise exception 'role % has unsafe attributes or is missing', role_name;
     end if;
     if exists (select 1 from pg_auth_members m join pg_roles r on r.oid = m.member where r.rolname = role_name)
-       or exists (select 1 from pg_auth_members m join pg_roles r on r.oid = m.roleid where r.rolname = role_name) then
+       or exists (select 1 from pg_auth_members m join pg_roles r on r.oid = m.roleid join pg_roles member on member.oid = m.member where r.rolname = role_name and not (member.rolname = 'postgres' and m.admin_option and not m.inherit_option and not m.set_option)) then
       raise exception 'role % has membership edges', role_name;
+    end if;
+    if exists (select 1 from pg_roles actor where actor.rolname in ('anon', 'authenticated', 'authenticator') and (pg_has_role(actor.oid, role_row.oid, 'MEMBER') or pg_has_role(actor.oid, 'postgres', 'MEMBER'))) then
+      raise exception 'public-facing role can assume restricted or owner role';
     end if;
     foreach table_name in array array['app_allowlist','app_sessions','app_plans','app_entitlements','app_feature_flags'] loop
       if has_table_privilege(role_name, 'public.' || table_name, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') then
