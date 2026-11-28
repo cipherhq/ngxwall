@@ -20,6 +20,12 @@ export async function currentUser(): Promise<AppUser | null> {
     admin.from('app_entitlements').select('plan_id').eq('user_id', userResult.user.id).maybeSingle(),
   ]);
   if (!entitlement) return null;
+  // Member provisioning keeps a permit as a durable fence until activation is
+  // confirmed. Fail closed if a lookup fails, including during cleanup.
+  if (allowed?.role === 'member') {
+    const { data: permit, error: permitError } = await admin.from('app_signup_permits').select('email').eq('email', allowed.email).maybeSingle();
+    if (permitError || permit) return null;
+  }
   const { data: flag } = await admin.from('app_feature_flags').select('enabled').eq('plan_id', entitlement.plan_id).eq('feature', 'app_access').maybeSingle();
   if (!canAccess({ identity: { id: userResult.user.id, email: userResult.user.email, provider: 'google-verified-session' }, allowlist: allowed, session, entitlement, flag }) || !allowed || (allowed.role !== 'owner' && allowed.role !== 'member')) return null;
   return { id: allowed.user_id, email: allowed.email, role: allowed.role };

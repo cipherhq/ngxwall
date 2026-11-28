@@ -19,7 +19,7 @@ function loadModule(path, dependencies) {
   return exports;
 }
 
-function fixture({ allowed = true, role = 'owner', googleSub = 'google-123', linkedSub = 'google-123', emailVerified = true, oauth = true, googleOnly = true, disableSignup = true, createError = false, failTable = '', failPermitDelete = false, failUserDelete = false, replacePermitBeforeCleanup = false } = {}) {
+function fixture({ allowed = true, role = 'owner', googleSub = 'google-123', linkedSub = 'google-123', emailVerified = true, oauth = true, googleOnly = true, disableSignup = true, createError = false, failTable = '', failPermitDelete = false, failUserDelete = false, replacePermitBeforeCleanup = false, activationAmbiguous = false, permitLookupError = false } = {}) {
   const userId = '11111111-1111-4111-8111-111111111111';
   const sessionId = '22222222-2222-4222-8222-222222222222';
   const user = { id: userId, email: 'owner@example.com', app_metadata: { provider: 'google' }, user_metadata: { full_name: 'Owner' }, identities: [{ provider: 'google', user_id: userId, identity_data: { sub: linkedSub } }] };
@@ -49,9 +49,9 @@ function fixture({ allowed = true, role = 'owner', googleSub = 'google-123', lin
         select: () => query,
         eq: (key, value) => { const previous = matches; matches = row => previous(row) && row[key] === value; return query; },
         is: (key, value) => { const previous = matches; matches = row => previous(row) && (row[key] ?? null) === value; return query; },
-        maybeSingle: async () => { const row = table.find(matches); if (row && patch) Object.assign(row, patch); return { data: row ?? null, error: null }; },
+        maybeSingle: async () => { const row = table.find(matches); if (row && patch) Object.assign(row, patch); if (name === 'app_allowlist' && patch?.status === 'active' && activationAmbiguous) return { data: null, error: new Error('response lost') }; if (name === 'app_signup_permits' && permitLookupError) return { data: null, error: new Error('lookup failed') }; return { data: row ?? null, error: null }; },
         insert: async data => { events.push(`insert:${name}`); if (name === failTable || (name === 'app_signup_permits' && table.some(row => row.email === data.email))) return { error: new Error('insert failed') }; table.push({ ...data, ...(name === 'app_sessions' ? { expires_at: '2099-01-01T00:00:00Z', revoked_at: null } : {}) }); return { error: null }; },
-        delete: () => { deleting = true; if (name === 'app_signup_permits' && replacePermitBeforeCleanup) table.push({ email: 'friend@example.com', operation_id: 'other-operation' }); return query; },
+        delete: () => { deleting = true; if (name === 'app_signup_permits' && replacePermitBeforeCleanup) table.splice(0, table.length, { email: 'friend@example.com', operation_id: 'other-operation' }); return query; },
         update: data => { patch = data; return query; },
         then: (resolve, reject) => { if (deleting) { events.push(`delete:${name}`); if (name === 'app_signup_permits' && failPermitDelete) return Promise.resolve({ error: new Error('delete failed') }).then(resolve, reject); for (let i = table.length - 1; i >= 0; i--) if (matches(table[i])) table.splice(i, 1); } else for (const row of table.filter(matches)) Object.assign(row, patch); return Promise.resolve({ error: null }).then(resolve, reject); },
       };
@@ -185,6 +185,26 @@ test('cleanup failures are surfaced for operator inspection', async () => {
     const add = new FormData(); add.set('email', 'friend@example.com');
     await assert.rejects(actions.addMember(add), /Check signup permit cleanup/);
   }
+});
+
+test('member access fails closed while a provisioning permit exists or lookup fails', async () => {
+  const f = fixture({ role: 'member' }); await callback(f);
+  assert.ok(await f.session.currentUser());
+  f.rows.app_signup_permits.push({ email: 'owner@example.com', operation_id: 'pending' });
+  assert.equal(await f.session.currentUser(), null);
+  const broken = fixture({ role: 'member', permitLookupError: true }); await callback(broken);
+  assert.equal(await broken.session.currentUser(), null);
+});
+
+test('ambiguous activation and failed deletion retain the durable fence', async () => {
+  const f = fixture({ activationAmbiguous: true, failUserDelete: true }); await callback(f);
+  const actions = loadModule('app/users/actions.ts', f.dependencies);
+  const add = new FormData(); add.set('email', 'friend@example.com');
+  await assert.rejects(actions.addMember(add), /Check signup permit cleanup/);
+  const member = f.rows.app_allowlist.find(row => row.email === 'friend@example.com');
+  assert.equal(member.status, 'active'); // activation committed, response lost
+  assert.ok(f.rows.app_entitlements.find(row => row.user_id === member.user_id));
+  assert.ok(f.rows.app_signup_permits.find(row => row.email === member.email));
 });
 
 test('member cannot invoke owner actions, and owner cannot be revoked', async () => {
