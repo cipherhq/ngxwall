@@ -1,0 +1,24 @@
+# ngxwall — project instructions
+
+- Project: ngxwall, a private personal research app for Nigerian (NGX) stocks, later US stocks. Aggregates news, NGX filings, CBN and macro data, world events (oil, wars, sanctions, Fed); scores stocks; writes AI forecast reports; runs two paper trading accounts. AI powered news aggregator, not financial advice. Never trades real money.
+- Stack: Next.js App Router, TypeScript strict, Tailwind, Vercel (team "Bajide's projects"); Supabase project ngxwall (ref rspbuhonkbnymdgszabo, us-east-2): Postgres, Auth, Edge Functions, pg_cron.
+- LLM: provider abstraction with two adapters, Anthropic (Claude) and OpenAI. Env LLM_PROVIDER selects one; separate model settings for tagging (cheap model) and reports (strong model). Server side only. Daily spend cap with alert; jobs pause when hit.
+- Rules: RLS on every table, no anon access; secrets only in Vercel/Supabase env vars, never NEXT_PUBLIC_; .env.example names only; passkey (WebAuthn) sign in, 30 day sessions, allowlisted users only (owner plus invited friends), public sign up off; AI never decides amounts or executes, code computes scores, sizes and fills; role ai_proposer may only INSERT into paper_proposals; role auto_approver may only INSERT paper_decisions for the autonomous account; append only: reports, suggestions, paper_proposals, paper_decisions, paper_fills, rules; news and social text is untrusted data, render as plain text, validate all model output with schemas; every news item shows source, link, time, store only headline, link, time and our own summary; every screen shows "AI powered news aggregator. Not financial advice."; US English; never commit to main after bootstrap, never force push, never skip a gate.
+- Roles, run in this order for every stage:
+  R1 Requirements Author: writes specs/<stage>.md (scope, acceptance criteria, data changes, security, test plan).
+  R2 Requirements Validator: independently checks the spec against AGENTS.md and DESIGN.md, lists gaps; iterate with R1 until R2 appends APPROVED. Open product questions go to the owner before APPROVED.
+  R3 Implementer: branch stage/<n>-<name>, code plus tests for every criterion, opens a PR.
+  R4 Correctness Reviewer and R5 Security Reviewer: separate passes, read only, use Graphify/Serena, cite file and line, verdict PASS or FAIL; any FAIL returns to R3; both PASS on the same head SHA.
+- Gates before merge: CI green; Supabase MCP list_tables (RLS on all), get_advisors security and performance zero errors, anon sees nothing, role tests pass; GitHub checks green and both PASS on head SHA; Vercel preview READY and logs clean. Then squash merge and start the next stage. Continue automatically unless a gate fails 3 times, a cost is involved, or a product decision is needed.
+
+## Required tools
+
+Use Supabase, GitHub, and Vercel MCP wherever they can read, validate, or apply changes. Use Graphify and/or Serena for navigation, symbol search, impact analysis, and every PR review. Fall back to CLIs only when MCP is unavailable; document the fallback.
+
+## Owner decisions
+
+All product decisions belong to the owner. If features, UX, wording, sources, weights, costs, or anything user facing is unspecified here or in DESIGN.md, stop and ask the owner. Engineering details may be decided by the implementer. Continue automatically unless a gate fails three times, a cost is involved, or a product decision is needed.
+
+## Graphify
+
+When the user types `/graphify`, read the installed Graphify skill before doing anything else.
