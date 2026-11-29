@@ -15,7 +15,14 @@ function bar(value:string|null){
  const whole=BigInt(value.split('.')[0]);return whole>=100n?100:Number(whole);
 }
 export function GoalSummary({state,compact=false}:{state:GoalState;compact?:boolean}){
- return <Card title="Your goal" kicker="Private · Real portfolio, not paper money">
+ if(compact)return <Card title="Your goal" kicker="Private · Real portfolio, not paper money" className="goal-overview">
+ <div className="goal-topline"><div><p className="source-note">{state.goal?`${state.goal.startDate} → ${state.goal.endDate}`:'Configure your starting amount, target and dates'}</p><p className="goal-value">{state.goal?money(state.currentValue):'—'}</p></div><dl className="goal-key-stats"><div><dt>Target</dt><dd>{state.goal?money(state.goal.targetValue):'Not set'}</dd></div><div><dt>To go</dt><dd>{state.goal?money(state.remaining):'Unavailable'}</dd></div></dl></div>
+ <div className="goal-plot-frame">{state.history.length>=2?<GoalObservationPlot history={state.history}/>:<p>{state.unavailable?'Your goal is temporarily unavailable.':state.goal?'Recorded values appear after two eligible session observations. No history is estimated.':'Set your starting amount, target and dates to track your own portfolio. No history is estimated.'}</p>}</div>
+ <div className="chart-legend"><span>● Your marked value</span><span>ASI / USD references require matching observations</span></div>
+ <div className="goal-footer"><SectionLink href="/goal">{state.goal?'View your goal':'Set your goal'}</SectionLink><details className="goal-provenance"><summary>Sources and progress</summary><p className="source-note">Source: NGX, end of day · Verified stock close dates: {(state.markDates??[]).join(', ')||'None available'} · Cash recorded as of {state.cashAsOf??'not configured'}.</p><p className="source-note">{state.goal?`${state.goal.startDate} → ${state.goal.endDate} · Starting reference ${money(state.goal.startValue)} · Progress ${pct(state.progressPct)}. `:''}Progress includes your manual holding and cash updates. It is not an investment return or a forecast.</p>{state.reasons.map((reason,i)=><p className="source-note" key={i}>{reason}</p>)}</details></div>
+ </Card>;
+
+ return <Card title="Your goal" kicker="Private · Real portfolio, not paper money" className={compact?'goal-overview':''}>
  {state.unavailable?<p role="status">Your goal is temporarily unavailable.</p>:!state.goal?<><p className="filter-hint">Set your starting amount, target and dates to track your own portfolio.</p><SectionLink href="/goal">Set your goal</SectionLink></>:<>
  <p className="source-note">{state.goal.startDate} → {state.goal.endDate} · Starting reference {money(state.goal.startValue)}</p>
  <dl className="tracking-summary"><div><dt>Current marked value</dt><dd>{money(state.currentValue)}</dd></div><div><dt>Your target</dt><dd>{money(state.goal.targetValue)}</dd></div><div><dt>Remaining</dt><dd>{money(state.remaining)}</dd></div><div><dt>Progress from starting reference</dt><dd>{pct(state.progressPct)}</dd></div></dl>
@@ -26,6 +33,7 @@ export function GoalSummary({state,compact=false}:{state:GoalState;compact?:bool
  {state.reasons.map((reason,i)=><p className="source-note" key={i}>{reason}</p>)}
  {compact&&<SectionLink href="/goal">View your goal</SectionLink>}
  </>}
+
  </Card>;
 }
 export function PortfolioSummary({state}:{state:PortfolioState}){
