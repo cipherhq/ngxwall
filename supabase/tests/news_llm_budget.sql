@@ -69,11 +69,37 @@ end $$;
 -- Alert persistence failure rolls back reservation and no dispatch token returns.
 create function public.synthetic_alert_failure() returns trigger language plpgsql as $$ begin if new.kind='llm_cap' then raise exception 'Synthetic alert unavailable';end if;return new;end $$;
 create trigger synthetic_alert_failure before insert on public.app_operational_alerts for each row execute function public.synthetic_alert_failure();
+-- Failure after a provider dispatch must pause durably even before lease expiry.
+do $$ declare r uuid; maximum bigint; paused boolean; admitted uuid;
+begin
+ maximum:=public.llm_cost_micro('openai','gpt-4.1-mini-2025-04-14',1047576,1600,0);
+ r:=public.llm_reserve('20000000-0000-4000-8000-000000000008','openai','gpt-4.1-mini-2025-04-14','2026-11-29-standard');
+ if r is null or not (select lease_expires_at>clock_timestamp() from public.llm_reservations where id=r) then raise exception 'Unexpired failure fixture not admitted';end if;
+ perform public.llm_mark_uncertain(r);
+ if (select state from public.llm_reservations where id=r)<>'uncertain' or not (select safety_paused from public.llm_settings where id) then raise exception 'Alert outage rolled back unexpired uncertainty fence';end if;
+ if (select maximum_micro from public.llm_reservations where id=r)<>maximum or public.llm_reserve('20000000-0000-4000-8000-000000000009','openai','gpt-4.1-mini-2025-04-14','2026-11-29-standard') is not null then raise exception 'Alert outage admitted another paid call';end if;
+ perform public.llm_owner_reconcile('30000000-0000-4000-8000-000000000001',r,100,100,0,'verified-unexpired-failure');
+ -- Expiry scanning must preserve the same durable pause when alert insertion fails.
+ r:=public.llm_reserve('20000000-0000-4000-8000-000000000009','openai','gpt-4.1-mini-2025-04-14','2026-11-29-standard');
+ if r is null then raise exception 'Expiry fixture not admitted';end if;
+ update public.llm_reservations set lease_expires_at=clock_timestamp()-interval '1 second' where id=r;
+ paused:=public.llm_expire_uncertain();
+ if not paused or (select state from public.llm_reservations where id=r)<>'uncertain' or not (select safety_paused from public.llm_settings where id) then raise exception 'Alert outage rolled back expiry fence';end if;
+ if public.llm_reserve('20000000-0000-4000-8000-000000000010','openai','gpt-4.1-mini-2025-04-14','2026-11-29-standard') is not null then raise exception 'Expiry alert outage admitted another call';end if;
+ perform public.llm_owner_reconcile('30000000-0000-4000-8000-000000000001',r,100,100,0,'verified-expired-failure');
+ -- The independent expired-reservation guard in reserve has the same semantics.
+ r:=public.llm_reserve('20000000-0000-4000-8000-000000000010','openai','gpt-4.1-mini-2025-04-14','2026-11-29-standard');
+ if r is null then raise exception 'Reserve-expiry fixture not admitted';end if;
+ update public.llm_reservations set lease_expires_at=clock_timestamp()-interval '1 second' where id=r;
+ admitted:=public.llm_reserve('20000000-0000-4000-8000-000000000011','openai','gpt-4.1-mini-2025-04-14','2026-11-29-standard');
+ if admitted is not null or (select state from public.llm_reservations where id=r)<>'uncertain' or not (select safety_paused from public.llm_settings where id) then raise exception 'Alert outage rolled back reserve expiry fence';end if;
+ perform public.llm_owner_reconcile('30000000-0000-4000-8000-000000000001',r,100,100,0,'verified-reserve-expiry');
+end $$;
 do $$ declare before_count integer; denied boolean:=false;
 begin
  select count(*) into before_count from public.llm_reservations;
  update public.llm_days set committed_micro=3000000,reserved_micro=0,paused=false where wat_day=(clock_timestamp() at time zone 'Africa/Lagos')::date;
- begin perform public.llm_reserve('20000000-0000-4000-8000-000000000008','openai','gpt-4.1-mini-2025-04-14','2026-11-29-standard');exception when others then denied:=true;end;
+ begin perform public.llm_reserve('20000000-0000-4000-8000-000000000012','openai','gpt-4.1-mini-2025-04-14','2026-11-29-standard');exception when others then denied:=true;end;
  if not denied or (select count(*) from public.llm_reservations)<>before_count then raise exception 'Alert failure admitted a call';end if;
 end $$;
 rollback;

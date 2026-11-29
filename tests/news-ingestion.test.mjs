@@ -34,9 +34,19 @@ test('redirects never contact unverified hosts or fetch article links',async()=>
  calls=0;const r=await downloadFeed(source,{fetchImpl:async()=>{calls++;return new Response(rss(item()),{headers:{'content-type':'application/rss+xml',etag:'"new"'}})},now});assert.equal(calls,1);assert.equal(r.records.length,1);assert.equal(r.etag,'"new"');
  await assert.rejects(downloadFeed(source,{fetchImpl:async()=>new Response('abc',{headers:{'content-length':String(MAX_FEED_BYTES+1)}}),now}),/Oversized/);
 });
-test('backoff is bounded exponential and honors Retry-After',()=>{assert.equal(retryDelay(0),1800);assert.equal(retryDelay(2),7200);assert.equal(retryDelay(100),57600);assert.equal(retryDelay(0,'7200'),7200);assert.equal(retryDelay(0,'Sun, 29 Nov 2026 14:00:00 GMT',now.getTime()),7200);assert.equal(retryDelay(100,'9999999'),86400);});
+test('backoff is bounded exponential and honors Retry-After',()=>{assert.equal(retryDelay(0),1800);assert.equal(retryDelay(2),7200);assert.equal(retryDelay(100),57600);assert.equal(retryDelay(0,'7200'),7200);assert.equal(retryDelay(0,'Sun, 29 Nov 2026 14:00:00 GMT',now.getTime()),7200);assert.equal(retryDelay(100,'9999999'),9999999);});
 test('source stop denies a redirected request before any second network send',async()=>{
  let sends=0,admissions=0;
  await assert.rejects(downloadFeed(source,{now,beforeFetch:async()=>{admissions++;if(admissions>1)throw Error('Stopped source')},fetchImpl:async()=>{sends++;return new Response(null,{status:302,headers:{location:'https://rss.punchng.com/new-feed'}})}}),/Stopped source/);
  assert.equal(admissions,2);assert.equal(sends,1);
+});
+
+test('Retry-After longer than a day is honored and unrepresentable delays pause indefinitely',()=>{
+ assert.equal(retryDelay(0,'172800',now.getTime()),172800);
+ assert.equal(retryDelay(0,'Tue, 01 Dec 2026 12:00:00 GMT',now.getTime()),172800);
+ assert.equal(retryDelay(0,'2147483647',now.getTime()),2147483647);
+ assert.equal(retryDelay(0,'2147483648',now.getTime()),null);
+ assert.equal(retryDelay(0,'99999999999999999999999999999',now.getTime()),null);
+ assert.equal(retryDelay(0,'Wed, 01 Jan 2100 00:00:00 GMT',now.getTime()),null);
+ assert.equal(retryDelay(0,'not a retry date',now.getTime()),1800);
 });

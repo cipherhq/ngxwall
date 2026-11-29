@@ -7,7 +7,7 @@ begin
  if exists(select 1 from pg_class c join pg_namespace n on n.oid=c.relnamespace where n.nspname='public' and c.relname like 'news_%' and c.relkind='r' and (not c.relrowsecurity or has_table_privilege('anon',c.oid,'select,insert,update,delete') or has_table_privilege('authenticated',c.oid,'select,insert,update,delete'))) then raise exception 'News RLS or API grants unsafe';end if;
  if has_function_privilege('anon','public.news_claim_source(text)','execute') or has_function_privilege('authenticated','public.news_finish_source(text,uuid,jsonb,boolean,text,text,integer)','execute') or not has_function_privilege('service_role','public.news_claim_source(text)','execute') then raise exception 'News RPC grants unsafe';end if;
  if public.news_claim_source('nairametrics') is not null then raise exception 'Disabled source claimed';end if;
- update public.news_sources set enabled=true where id in ('nairametrics','punch');
+ update public.news_sources set enabled=true,next_poll_at=clock_timestamp()-interval '1 minute',lease_token=null,lease_expires_at=null where id in ('nairametrics','punch');
  token:=public.news_claim_source('nairametrics');if token is null or public.news_claim_source('nairametrics') is not null then raise exception 'News exclusive claim failed';end if;
  if not public.news_admit_source('nairametrics',token) then raise exception 'Active admission denied';end if;
  payload:=jsonb_build_array(jsonb_build_object('headline','Synthetic market event','url','https://nairametrics.com/synthetic/','publishedAt',clock_timestamp()-interval '1 hour','normalizedHeadline','synthetic market event','itemKey',repeat('a',64)));
@@ -29,6 +29,11 @@ begin
  select count(*) into count_before from public.app_operational_alerts;
  update public.news_sources set next_poll_at=clock_timestamp()-interval '1 minute' where id='punch';token:=public.news_claim_source('punch');perform public.news_fail_source('punch',token,3600);
  if (select count(*) from public.app_operational_alerts)<>count_before then raise exception 'Repeated failure alert';end if;
+ update public.news_sources set next_poll_at=clock_timestamp()-interval '1 minute' where id='punch';token:=public.news_claim_source('punch');perform public.news_fail_source('punch',token,172800);
+ if (select next_poll_at<clock_timestamp()+interval '172799 seconds' from public.news_sources where id='punch') or public.news_claim_source('punch') is not null then raise exception 'Long Retry-After shortened';end if;
+ update public.news_sources set next_poll_at=clock_timestamp()-interval '1 minute' where id='punch';token:=public.news_claim_source('punch');perform public.news_fail_source('punch',token,null);
+ if (select next_poll_at is distinct from 'infinity'::timestamptz from public.news_sources where id='punch') or public.news_claim_source('punch') is not null then raise exception 'Unrepresentable Retry-After did not pause';end if;
+
  update public.news_sources set next_poll_at=clock_timestamp()-interval '1 minute' where id='punch';token:=public.news_claim_source('punch');perform public.news_finish_source('punch',token,'[]',true,null,null,0);
  if not exists(select 1 from public.app_operational_alerts where id=alert_id and resolved_at is not null and acknowledged_at is null) then raise exception 'Source recovery lost history';end if;
  update public.news_sources set next_poll_at=clock_timestamp()-interval '1 minute' where id='punch';token:=public.news_claim_source('punch');

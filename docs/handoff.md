@@ -27,3 +27,9 @@ Workers: news_ingestion owns lib/news except tagging, ingestion migration/tests/
 - Post-merge enable validated sources, run one bounded RSS import, verify real News/Wall display, deployment/logs/auth/privacy and database gates. Do not trigger another NGX import.
 - Choose routine product details matching mockups/decisions, record spec Assumptions, continue. Ask only for new costs, weaker security/privacy, deletion or irreversible actions. AGENTS.md was reconciled to this direct owner guidance for Stage 3.
 - User wants a Claude handover prepared near 95% token usage; no exact usage meter is available. Keep this file current before handover.
+
+## Stage 3 review checkpoint
+
+PR #10 is open: https://github.com/cipherhq/ngxwall/pull/10. Initial head 85443a6da3748f899318cb9f04b3c26f1c74f30d passed CI and R5, but R4 correctly failed it for (1) uncertainty/pause rolling back when alert insertion fails and (2) publisher Retry-After delays above one day being shortened. R3 fixes and regression tests are underway; this is one failed review round. Do not merge the initial head. Refresh Graphify and obtain independent R4/R5 PASS plus green CI on the replacement head. No Stage 3 production migration/activation has happened. Source and budget workers are handling their respective fixes; root handles commits and release verification.
+
+Combined local checks on the initial implementation: typecheck/lint, 129 Node tests, 11 Python tests, normal production build, compiled PDF runtime and unchanged RLS guard passed. Disposable source SQL and budget SQL/race passed; the additional combined-failure cases are necessary. Source concurrency tests leave next_poll_at advanced in the disposable news database; reset that synthetic state inside a rolled-back transaction before rerunning fresh-state ingestion SQL fixtures. Never reset production data.

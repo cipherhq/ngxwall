@@ -108,10 +108,11 @@ declare s public.news_sources%rowtype; aid uuid;
 begin
  select * into s from public.news_sources where id=p_source and enabled and lease_token=p_token and lease_expires_at>clock_timestamp() for update;
  if not found then return false;end if;
- if p_delay not between 1800 and 86400 then raise exception 'Invalid backoff';end if;
+ -- NULL is a deliberate fail-closed pause for an unrepresentable Retry-After.
+ if p_delay is not null and p_delay<1800 then raise exception 'Invalid backoff';end if;
  aid:=s.active_alert_id;
  if aid is null then insert into public.app_operational_alerts(kind,detail) values('job_failed','News source '||s.name||' failed. Showing the last available stories.') returning id into aid;end if;
- update public.news_sources set failures=failures+1,last_failure_at=clock_timestamp(),next_poll_at=clock_timestamp()+make_interval(secs=>p_delay),active_alert_id=aid,lease_token=null,lease_expires_at=null where id=p_source;
+ update public.news_sources set failures=failures+1,last_failure_at=clock_timestamp(),next_poll_at=case when p_delay is null then 'infinity'::timestamptz else clock_timestamp()+make_interval(secs=>p_delay) end,active_alert_id=aid,lease_token=null,lease_expires_at=null where id=p_source;
  return true;
 end $$;
 create function public.news_set_source_enabled(p_actor uuid,p_source text,p_enabled boolean) returns boolean language plpgsql security definer set search_path='' as $$

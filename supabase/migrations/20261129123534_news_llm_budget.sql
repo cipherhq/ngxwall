@@ -115,7 +115,12 @@ begin
  if expired then
   update public.llm_reservations set state='uncertain' where state='reserved' and lease_expires_at<=clock_timestamp();
   update public.llm_settings set safety_paused=true where id;
-  insert into public.app_operational_alerts(kind,detail) values('llm_cap','LLM usage is uncertain. Tagging is paused until owner reconciliation.');
+  -- An alert outage must never undo the durable financial safety fence.
+  begin
+   insert into public.app_operational_alerts(kind,detail) values('llm_cap','LLM usage is uncertain. Tagging is paused until owner reconciliation.');
+  exception when others then
+   raise warning 'LLM uncertainty alert persistence failed';
+  end;
   return null;
  end if;
  if clock_timestamp()>='2026-12-06T00:00:00Z'::timestamptz or p_version<>'2026-11-29-standard' then return null; end if;
@@ -154,7 +159,12 @@ begin
  update public.llm_reservations set state='uncertain' where id=p_reservation and state='reserved';
  if found then
   update public.llm_settings set safety_paused=true where id;
-  insert into public.app_operational_alerts(kind,detail) values('llm_cap','LLM usage is uncertain. Tagging is paused until owner reconciliation.');
+  -- An alert outage must never undo the durable financial safety fence.
+  begin
+   insert into public.app_operational_alerts(kind,detail) values('llm_cap','LLM usage is uncertain. Tagging is paused until owner reconciliation.');
+  exception when others then
+   raise warning 'LLM uncertainty alert persistence failed';
+  end;
  end if;
 end $$;
 revoke all on function public.llm_mark_uncertain(uuid) from public,anon,authenticated;
@@ -255,7 +265,12 @@ begin
  get diagnostics changed=row_count;
  if changed>0 then
   update public.llm_settings set safety_paused=true where id;
-  insert into public.app_operational_alerts(kind,detail) values('llm_cap','LLM usage is uncertain. Tagging is paused until owner reconciliation.');
+  -- An alert outage must never undo the durable financial safety fence.
+  begin
+   insert into public.app_operational_alerts(kind,detail) values('llm_cap','LLM usage is uncertain. Tagging is paused until owner reconciliation.');
+  exception when others then
+   raise warning 'LLM uncertainty alert persistence failed';
+  end;
  end if;
  select safety_paused into paused from public.llm_settings where id;
  return coalesce(paused,true);
