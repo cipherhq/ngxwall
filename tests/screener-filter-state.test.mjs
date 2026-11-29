@@ -32,3 +32,8 @@ test('query text stays escaped and unrelated keys never become successful hidden
  const html=await render({q:'<img src=x onerror=alert(1)>',pe_min:'"><script>alert(1)</script>',unknown:'secret'},true);
  assert.doesNotMatch(html,/<script>alert|<img src=x/);assert.match(html,/&lt;script&gt;/);assert.equal(hidden(html,'unknown').length,0);assert.match(html,/href="\/screener" class="text-link">Clear/);
 });
+
+test('an active sector missing from a populated dropdown remains selected and does not broaden results',async()=>{
+ const html=await render({q:'ALPHA',sector:'Telecom'});assert.equal(isOpen(html),true);assert.match(html,/<option value="Telecom" selected="">Telecom · Unavailable in current data<\/option>/);assert.equal(hidden(html,'sector').length,0);assert.match(html,/No stocks match these filters/);
+ const escaped=await render({sector:'"><script>alert(1)</script>'});assert.doesNotMatch(escaped,/<script>alert/);assert.match(escaped,/&lt;script&gt;/);
+});

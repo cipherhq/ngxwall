@@ -14,6 +14,7 @@ function value(v:number|null, format:(n:number)=>string = n=>n.toLocaleString('e
 function Range({name,label,disabled,signed=false,params}:{name:string;label:string;disabled:boolean;signed?:boolean;params:Params}) { return <label>{label}<input name={name} type="number" min={signed ? undefined : 0} step="any" defaultValue={single(params[name])} disabled={disabled}/></label>; }
 function ScreenControls({params,prices,enabled,children}:{params:Params;prices:PublicPrice[];enabled:boolean;children?:ReactNode}) {
   const sectors=[...new Set(prices.map(p=>p.sector).filter((v):v is string=>Boolean(v)))].sort();
+  const missingSector=activeAdvanced(params,'sector')&&!sectors.includes(single(params.sector));
   const has=(key:keyof PublicPrice)=>prices.some(p=>p[key]!==null && p[key]!==undefined);
   const volume=prices.some(p=>p.volume!==null && p.avgVolume20!==null && p.avgVolume20>0);
   const range=prices.some(p=>p.high52!==null && p.low52!==null);
@@ -36,7 +37,7 @@ function ScreenControls({params,prices,enabled,children}:{params:Params;prices:P
     liquid: !has('liquid'),
   };
   return <form className="screener-form" action="/screener" method="get">
-    <label className="screener-search">Search stocks<input name="q" maxLength={100} defaultValue={single(params.q)} placeholder="Ticker or company"/></label>{children}<details className="advanced-filters" open={advancedFields.some(key=>activeAdvanced(params,key))}><summary>+ Filter</summary><div className="screener-form"><label>Sector<select name="sector" defaultValue={single(params.sector)} disabled={disabledFields.sector}><option value="">All sectors</option>{sectors.map(s=><option key={s} value={s}>{s}</option>)}</select></label>
+    <label className="screener-search">Search stocks<input name="q" maxLength={100} defaultValue={single(params.q)} placeholder="Ticker or company"/></label>{children}<details className="advanced-filters" open={advancedFields.some(key=>activeAdvanced(params,key))}><summary>+ Filter</summary><div className="screener-form"><label>Sector<select name="sector" defaultValue={single(params.sector)} disabled={disabledFields.sector}><option value="">All sectors</option>{missingSector&&<option value={single(params.sector)}>{single(params.sector)} · Unavailable in current data</option>}{sectors.map(s=><option key={s} value={s}>{s}</option>)}</select></label>
     <Range name="cap_min" label="Market cap minimum (₦)" params={params} disabled={disabledFields.cap_min}/><Range name="cap_max" label="Market cap maximum (₦)" params={params} disabled={disabledFields.cap_max}/>
     <Range name="price_min" label="Minimum price (₦)" params={params} disabled={disabledFields.price_min}/><Range name="price_max" label="Maximum price (₦)" params={params} disabled={disabledFields.price_max}/>
     <Range name="change_min" label="Minimum change (%)" params={params} signed disabled={disabledFields.change_min}/><Range name="change_max" label="Maximum change (%)" params={params} signed disabled={disabledFields.change_max}/>
