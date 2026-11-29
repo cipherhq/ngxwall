@@ -61,3 +61,11 @@ test('fixed sector validation works without instrument sectors and never forces 
  assert.throws(()=>validateTag({...tag,sectors:['Unverified']},'article',known,new Set(['Unverified'])),/sector/);
  assert.throws(()=>validateTag({...tag,tickers:[{symbol:'CBN',direction:'up'}]},'article',known,new Set()),/ticker/);
 });
+
+test('compatibility markup is normalized before stripping and never rejects valid headlines',()=>{
+ for(const text of ['＜p＞Rates rose＜/p＞','&#xff1c;p&#xff1e;Rates rose&#xff1c;/p&#xff1e;']){
+  const parsed=parseFeed(rss(`<description><![CDATA[${text}]]></description>`),['punchng.com'],now);
+  assert.equal(parsed.records.length,1);assert.equal(parsed.rejected,0);assert.equal(parsed.records[0].excerpt,'Rates rose');
+ }
+ assert.equal(feedExcerpt('＜script＞hidden()＜/script＞Visible'),'Visible');
+});
