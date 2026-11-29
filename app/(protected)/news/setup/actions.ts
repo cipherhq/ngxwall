@@ -1,4 +1,8 @@
 'use server';
+import {headers} from 'next/headers';
+import {appOrigin} from '@/lib/auth/supabase';
+import {startQualityPass} from '@/lib/news/quality';
+import {runNewsIngestion} from '@/lib/news/ingest';
 import { redirect } from 'next/navigation';
 import { requireOwner } from '@/lib/auth/session';
 import { reconcileUsage, resumeTagging, setDailyCap as updateCap } from '@/lib/llm/admin';
@@ -33,4 +37,15 @@ export async function resumeNewsTagging():Promise<void> {
   await requireOwner();
   try { await resumeTagging(); } catch { redirect('/news/setup?state=failed'); }
   redirect('/news/setup?state=saved');
+}
+
+/** One owner-authorized pass; ordinary source claims/backoff still apply. */
+export async function startNewsQualityPass():Promise<void>{
+ await requireOwner();
+ try{
+  if((await headers()).get('origin')!==appOrigin())throw Error('Same origin required');
+  await runNewsIngestion();
+  await startQualityPass();
+ }catch{redirect('/news/setup?state=quality_unavailable');}
+ redirect('/news/setup?state=quality_started');
 }

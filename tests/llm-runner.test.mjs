@@ -3,15 +3,15 @@ function load(path,deps,globals={}){const src=readFileSync(new URL(`../${path}`,
 function fixture(){
  const s={configured:true,paused:false,grant:'reservation',calls:[],providerCalls:0,providerFail:false,usageInvalid:false,invalidTag:false,truncated:false,settleError:false};
  const tag={article_id:'article',summary:'Headline evidence only.',why:'Headline evidence.',tickers:[],sectors:[],event_type:'other',sentiment:0,impact:1,horizon:1,confidence:.2};
- const db={async rpc(name,args){s.calls.push({name,args});if(name==='llm_expire_uncertain')return{data:s.paused,error:null};if(name==='news_pending_tag_articles')return{data:[{id:'article',headline:'A headline'}],error:null};if(name==='llm_reserve')return{data:s.grant,error:null};if(name==='llm_settle')return{data:args.p_tag!==null,error:s.settleError?Error('db'):null};return{data:null,error:null}}};
- const provider={async tag(){s.providerCalls++;if(s.providerFail)throw Error('secret');return {text:s.truncated?null:s.invalidTag?'not json':JSON.stringify(tag),input:s.usageInvalid?1047577:100,output:s.truncated?1600:100,cached:0,requestId:'provider-id'}}};
- const m=load('lib/news/tagging.ts',{'server-only':{},'@/lib/auth/supabase':{adminClient:()=>db},'@/lib/llm/policy.mjs':{...policy,config:()=>s.configured?{provider:'openai',model:'gpt-4.1-mini-2025-04-14',key:'mock',price:{input:400000,output:1600000,cached:100000,maxInput:1047576}}:null},'@/lib/llm/providers':{openaiProvider:provider,anthropicProvider:provider},'@/lib/market/pagination.mjs':{fetchCompletePages:async()=>[{symbol:'ALPHA',sector:null}]}},{console:{error:()=>{}}});return{s,m};
+ const db={async rpc(name,args){s.calls.push({name,args});if(name==='llm_expire_uncertain')return{data:s.paused,error:null};if(name==='news_quality_pending_article')return{data:[s.article??{id:'article',headline:'A headline',excerpt:'Bounded feed context',source_name:'Publisher',source_type:'news',published_at:'2026-11-29T11:00:00Z',context_id:'context-id'}],error:null};if(name==='llm_reserve_quality')return{data:s.grant,error:null};if(name==='llm_settle')return{data:args.p_tag!==null,error:s.settleError?Error('db'):null};return{data:null,error:null}}};
+ const provider={async tag(request){s.request=request;s.providerCalls++;if(s.providerFail)throw Error('secret');return {text:s.truncated?null:s.invalidTag?'not json':JSON.stringify(tag),input:s.usageInvalid?1047577:100,output:s.truncated?1600:100,cached:0,requestId:'provider-id'}}};
+ const m=load('lib/news/tagging.ts',{'server-only':{},'@/lib/auth/supabase':{adminClient:()=>db},'@/lib/llm/policy.mjs':{...policy,config:()=>s.configured?{provider:'openai',model:'gpt-4.1-mini-2025-04-14',key:'mock',price:{input:400000,output:1600000,cached:100000,maxInput:1047576}}:null},'@/lib/llm/providers':{openaiProvider:provider,anthropicProvider:provider},'@/lib/market/pagination.mjs':{fetchCompletePages:async()=>s.instruments??[{symbol:'ALPHA',name:'Alpha PLC',sector:null}]}},{console:{error:()=>{}}});return{s,m};
 }
 test('no configuration, financial pause or denied reservation causes a provider call',async()=>{
  for(const mode of ['configured','paused','grant']){const{s,m}=fixture();s[mode]=mode==='configured'?false:mode==='paused'?true:null;assert.equal((await m.runPendingNewsTags()).status,'paused');assert.equal(s.providerCalls,0);if(mode==='configured')assert.equal(s.calls.length,0);}
 });
 test('reserve precedes exactly one model call and valid measured output settles with original reservation',async()=>{
- const{s,m}=fixture();assert.equal((await m.runPendingNewsTags()).status,'tagged');assert.equal(s.providerCalls,1);const names=s.calls.map(x=>x.name);assert.deepEqual(names,['llm_expire_uncertain','news_pending_tag_articles','llm_reserve','llm_settle']);const settlement=s.calls.at(-1).args;assert.equal(settlement.p_reservation,'reservation');assert.equal(settlement.p_request,'provider-id');assert.equal(settlement.p_input,100);assert.equal(settlement.p_tag.article_id,'article');
+ const{s,m}=fixture();assert.equal((await m.runPendingNewsTags()).status,'tagged');assert.equal(s.providerCalls,1);const names=s.calls.map(x=>x.name);assert.deepEqual(names,['llm_expire_uncertain','news_quality_pending_article','llm_reserve_quality','llm_settle']);const settlement=s.calls.at(-1).args;assert.equal(settlement.p_reservation,'reservation');assert.equal(settlement.p_request,'provider-id');assert.equal(settlement.p_input,100);assert.equal(settlement.p_tag.article_id,'article');
 });
 test('invalid model JSON never persists, but measurable billing is settled',async()=>{
  const{s,m}=fixture();s.invalidTag=true;assert.equal((await m.runPendingNewsTags()).status,'invalid');assert.equal(s.calls.at(-1).args.p_tag,null);assert.equal(s.calls.at(-1).name,'llm_settle');
@@ -31,4 +31,18 @@ test('measured output-limit response settles actual cost without publishing or g
  assert.equal((await m.runPendingNewsTags()).status,'invalid');assert.equal(s.providerCalls,1);
  const settlement=s.calls.at(-1);assert.equal(settlement.name,'llm_settle');assert.equal(settlement.args.p_tag,null);assert.equal(settlement.args.p_output,1600);assert.equal(settlement.args.p_input,100);
  assert.equal(s.calls.some(call=>call.name==='llm_mark_uncertain'),false);
+});
+
+
+test('tagger supplies bounded context and company reference, pins the same context at admission',async()=>{
+ const{s,m}=fixture();assert.equal((await m.runPendingNewsTags()).status,'tagged');
+ const prompt=JSON.parse(s.request.user);assert.equal(prompt.excerpt,'Bounded feed context');assert.equal(prompt.source.name,'Publisher');assert.equal(prompt.published_at,'2026-11-29T11:00:00Z');assert.equal(prompt.known_companies[0].name,'Alpha PLC');assert.equal(prompt.known_sectors.length,11);
+ const reserve=s.calls.find(c=>c.name==='llm_reserve_quality');assert.equal(reserve.args.p_context_id,'context-id');assert.equal(reserve.args.p_policy_version,'rss-context-v2');assert.equal(reserve.args.p_version,policy.PRICING_VERSION);assert.equal(s.providerCalls,1);
+});
+test('unavailable evidence or oversized complete reference fails before reservation/provider',async()=>{
+ for(const mode of ['context','reference']){
+  const{s,m}=fixture();if(mode==='context')s.article={id:'article',headline:'Headline',excerpt:'x'.repeat(501),source_name:'Publisher',source_type:'news',published_at:'2026-11-29T11:00:00Z'};
+  else s.instruments=Array.from({length:2000},(_,i)=>({symbol:`T${i}`,name:`Company ${i} ${'X'.repeat(140)}`}));
+  assert.equal((await m.runPendingNewsTags()).status,'unavailable');assert.equal(s.providerCalls,0);assert.equal(s.calls.some(c=>c.name==='llm_reserve_quality'),false);
+ }
 });
