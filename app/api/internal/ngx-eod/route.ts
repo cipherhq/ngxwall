@@ -4,6 +4,7 @@ import { isSchedulerAuthorized } from '@/lib/market/scheduler-auth.mjs';
 import { runScheduledImport } from '@/lib/market/scheduler-runner.mjs';
 import { importOfficialEod } from '@/lib/market/official';
 import { officialSummaryUrl } from '@/lib/market/official-parser.mjs';
+import { emitAlert } from '@/lib/alerts';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -33,5 +34,6 @@ export async function GET(request:NextRequest) {
       if(r.error) throw new Error('Failed to record job result');
     },
   });
+  if (status === 503) await emitAlert({ kind: 'job_failed', detail: 'The scheduled NGX price job failed. Check market setup and import status.' });
   return new NextResponse(status===401?'Unauthorized':status===503?'Temporarily unavailable':null,{status,headers:{'Cache-Control':'no-store'}});
 }

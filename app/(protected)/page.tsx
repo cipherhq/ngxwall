@@ -1,11 +1,14 @@
 import { Card, Empty, PageHeading, SectionLink } from '@/components/market-ui';
 import { getPublicMarket } from '@/lib/market/queries';
+import { getOwnerAlerts, hasOperationalAlert } from '@/lib/alerts';
+import { requireUser } from '@/lib/auth/session';
 const indicators = ['NGX ASI', 'NGX 30', 'USD / NGN', 'T-bill', 'Inflation', 'Brent'];
 export default async function Wall() {
-  const market = await getPublicMarket();
+  const user = await requireUser();
+  const [market, indicator, ownerAlerts] = await Promise.all([getPublicMarket(), hasOperationalAlert(), user.role === 'owner' ? getOwnerAlerts() : Promise.resolve(null)]);
   const sectors=[...new Set(market.prices.map(p=>p.sector).filter((s):s is string=>Boolean(s)))].sort();
   return <><PageHeading eyebrow="YOUR MARKET, CLEARER" title="The Wall" description="Your market at a glance."/>
-    {market.latestImportFailed && <div className="status-banner" role="status">The latest price import failed. Showing the last available data.</div>}
+    {(indicator || market.latestImportFailed) && <div className="status-banner" role="status">{user.role === 'owner' ? <>{market.latestImportFailed ? 'The latest price import failed. Showing the last available data.' : ownerAlerts?.[0]?.detail ?? 'An operational event needs attention.'} <SectionLink href="/alerts">View alerts</SectionLink></> : 'An operational event needs attention.'}</div>}
     <div className="market-strip" aria-label="Market indicators">{indicators.map(name => <div className="market-cell" key={name}><span>{name}</span><strong>—</strong></div>)}</div>
     {!market.prices.length && <p className="price-unavailable">Price unavailable. Last known date unavailable.</p>}
     <div className="wall-grid"><div className="stack"><Card title="The brief" kicker="What matters to the market today"><Empty what="A brief of market developments" source="news and market sources are"/><SectionLink href="/forecast">View forecast</SectionLink></Card>

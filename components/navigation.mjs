@@ -6,6 +6,6 @@ export function personalNavigation(role) {
     { label: 'Saved screens', href: '/screens' },
     { label: 'Rules', href: '/rules' },
   ];
-  if (role === 'owner') links.push({ label: 'Import prices', href: '/market-import' }, { label: 'Users', href: '/users' });
+  if (role === 'owner') links.push({ label: 'Import prices', href: '/market-import' }, { label: 'Alerts', href: '/alerts' }, { label: 'Users', href: '/users' });
   return links;
 }

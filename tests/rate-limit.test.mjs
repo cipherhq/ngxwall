@@ -65,15 +65,12 @@ test('proxy limits auth and writes and leaves ordinary reads unaffected', async 
 });
 
 
-test('outage alert uses only owner address and cross-instance idempotency key', async () => {
-  const requests = [];
-  const env = { RESEND_API_KEY:'test-key', ALERT_FROM_ADDRESS:'onboarding@resend.dev', OWNER_EMAIL:'owner@example.test' };
-  const { alertOwnerOfProtectionFailure } = load('lib/rate-limit/alert.ts', {}, { process:{env}, fetch:async (url, options) => { requests.push({url,options}); return {ok:true}; } });
+test('outage alert uses in-app sink and is throttled per instance', async () => {
+  const events = [];
+  const { alertOwnerOfProtectionFailure } = load('lib/rate-limit/alert.ts', {'@/lib/alerts':{emitAlert:async event => { events.push(event); return true; }}});
   await alertOwnerOfProtectionFailure(); await alertOwnerOfProtectionFailure();
-  assert.equal(requests.length, 1);
-  assert.equal(requests[0].url, 'https://api.resend.com/emails');
-  assert.match(requests[0].options.headers['Idempotency-Key'], /^ngxwall-protection-\d+$/);
-  assert.deepEqual(JSON.parse(requests[0].options.body).to, ['owner@example.test']);
+  assert.equal(events.length, 1);
+  assert.equal(events[0].kind, 'protection_unavailable');
 });
 
 
