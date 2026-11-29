@@ -40,7 +40,7 @@ These are versioned verification facts, not perpetual pricing assumptions. Keep 
 
 ### Owner invocation and privacy
 
-8. Add a minimal owner-only POST action/control to tag the next already queued story. Require current active owner session, same-origin protection, existing 30-per-rolling-minute write limiter, no arbitrary model/article/provider/URL parameter, no secret returned, `maxDuration=60`, and the existing single-call runner. Empty body and no query parameters are sufficient. Member/anonymous/CSRF requests do not reach the runner. Reader GETs cannot initiate LLM work.
+8. Add a minimal owner-only POST action/control to tag the next already queued story. Require current active owner session, same-origin protection, existing 30-per-rolling-minute write limiter, no arbitrary model/article/provider/URL parameter, and the existing single-call runner. Never return credentials. Set the function maxDuration to 60 seconds. Empty body and no query parameters are sufficient. Member/anonymous/CSRF requests do not reach the runner. Reader GETs cannot initiate LLM work.
 9. A successful owner action reports a sanitized outcome and fresh counts/status. A paused, uncertain, unavailable or rate-limited result stops repeated dispatch; honor Retry-After before any further owner action. Invalid schema/output is billed and reported accurately, with no fabricated tag or unbounded retry loop. Normal scheduled tagging remains available under the same oldest-first and financial controls.
 10. Preserve private access, server-only secrets, per-user isolation, RLS and denied anon/authenticated Data API access, immutable histories, mandatory disclaimer and in-app-only alerts. Do not use email, change NGX scheduling/collection or re-import prices.
 
