@@ -11,6 +11,7 @@ insert into public.market_eod_prices(market,symbol,currency,trade_date,close,vol
 do $$declare u uuid:='77000000-0000-4000-8000-000000000002';owner_id uuid:='77000000-0000-4000-8000-000000000001';other_id uuid:='77000000-0000-4000-8000-000000000003';today text:=(clock_timestamp()at time zone'Africa/Lagos')::date::text;h uuid;closed_id uuid;c uuid;g uuid;v uuid;v2 uuid;v3 uuid;x jsonb;n integer;
 begin
  x:=public.portfolio_read_state(u);if x->>'totalValue'is not null or x->'cash'<>'null'::jsonb then raise exception 'Empty cash silently initialized';end if;
+ x:=public.portfolio_read_goal(u);if x->'markDates'<>'[]'::jsonb or x->>'cashAsOf'is not null or x->>'currentValue'is not null then raise exception 'Unknown current-mark provenance fabricated';end if;
  h:=public.portfolio_save_revision(u,'holding',jsonb_build_object('symbol','PORTTEST','quantity','3','totalCost','20.00','asOf',today,'expectedRevision',null));
  x:=public.portfolio_read_state(u);if x->>'totalValue'is not null or(x->'positions'->0->>'value')::numeric<>30.0153 then raise exception 'Position precision/cash prerequisite failed: %',x;end if;
  c:=public.portfolio_save_revision(u,'cash',jsonb_build_object('amount','100.01','asOf',today,'expectedRevision',null));
@@ -28,7 +29,8 @@ begin
  x:=public.portfolio_read_state(u);if x->'positions'->0->>'quantity'<>'0'or(x->>'totalValue')::numeric<>100.01 then raise exception 'Older asserted date resurrected holding';end if;
  h:=public.portfolio_save_revision(u,'holding',jsonb_build_object('symbol','PORTTEST','quantity','3','totalCost','20','asOf',today,'expectedRevision',closed_id));
  g:=public.portfolio_save_revision(u,'goal',jsonb_build_object('startValue','100','targetValue','200','startDate','2026-01-01','endDate','2027-12-31','expectedRevision',null));
- x:=public.portfolio_read_goal(u);if(x->>'progressPct')::numeric<>30.0253 or(x->>'remaining')::numeric<>69.9747 or x->>'valueChangePct'is not null then raise exception 'Goal progress/reference formula failed: %',x;end if;
+ x:=public.portfolio_read_goal(u);if x->'markDates'<>jsonb_build_array(today)or x->>'cashAsOf'<>today or x->>'asOf'is null then raise exception 'Goal current-mark provenance missing';end if;
+ if(x->>'progressPct')::numeric<>30.0253 or(x->>'remaining')::numeric<>69.9747 or x->>'valueChangePct'is not null then raise exception 'Goal progress/reference formula failed: %',x;end if;
  c:=public.portfolio_save_revision(u,'cash',jsonb_build_object('amount','0','asOf',today,'expectedRevision',c));
  x:=public.portfolio_read_goal(u);if(x->>'progressPct')::numeric<>-69.9847 then raise exception 'Negative target progress clamped or wrong';end if;
  c:=public.portfolio_save_revision(u,'cash',jsonb_build_object('amount','200','asOf',today,'expectedRevision',c));

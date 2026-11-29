@@ -19,7 +19,8 @@ export function GoalSummary({state,compact=false}:{state:GoalState;compact?:bool
  {state.unavailable?<p role="status">Your goal is temporarily unavailable.</p>:!state.goal?<><p className="filter-hint">Set your starting amount, target and dates to track your own portfolio.</p><SectionLink href="/goal">Set your goal</SectionLink></>:<>
  <p className="source-note">{state.goal.startDate} → {state.goal.endDate} · Starting reference {money(state.goal.startValue)}</p>
  <dl className="tracking-summary"><div><dt>Current marked value</dt><dd>{money(state.currentValue)}</dd></div><div><dt>Your target</dt><dd>{money(state.goal.targetValue)}</dd></div><div><dt>Remaining</dt><dd>{money(state.remaining)}</dd></div><div><dt>Progress from starting reference</dt><dd>{pct(state.progressPct)}</dd></div></dl>
- <div className="goal-progress" role="img" aria-label={`Progress toward your goal: ${pct(state.progressPct)}`}><span style={{width:`${bar(state.progressPct)}%`}}/></div>
+ <p className="source-note">Source: NGX, end of day · Verified stock close dates: {(state.markDates??[]).join(', ')||'None available'} · Cash recorded as of {state.cashAsOf??'not configured'}.</p>
+ {state.progressPct!==null&&<div className="goal-progress" role="img" aria-label={`Progress toward your goal: ${pct(state.progressPct)}`}><span style={{width:`${bar(state.progressPct)}%`}}/></div>}
  <p className="filter-hint">Progress includes your manual holding and cash updates. It is not an investment return or a forecast.</p>
  {!compact&&<p className="source-note">Your starting amount is your entered reference; it does not create historical portfolio observations.</p>}
  {state.reasons.map((reason,i)=><p className="source-note" key={i}>{reason}</p>)}
