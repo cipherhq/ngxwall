@@ -34,3 +34,14 @@ test('strong report model reserves full documented context plus separate bounded
  assert.ok(reportConfig({LLM_PROVIDER:'anthropic',LLM_REPORT_MODEL:'claude-sonnet-5-5',ANTHROPIC_API_KEY:'fake'},now));assert.equal(reportConfig({},now),null);
  const prompt=makeReportPrompt(snapshot());assert.match(prompt.system,/untrusted quoted data/);assert.doesNotMatch(prompt.system,/expose credentials/);assert.equal(JSON.parse(prompt.user).quoted_untrusted_evidence[0].headline,source.headline);
 });
+
+test('report prompt supplies the exact strict JSON contract without changing policy or immutable fingerprints',()=>{
+ const frozen=snapshot(),before=fingerprint(frozen),prompt=makeReportPrompt(frozen);
+ assert.match(prompt.system,/exactly one valid JSON object/);assert.match(prompt.system,/all keys and string values double quoted/);assert.match(prompt.system,/No Markdown, code fences, surrounding explanation/);assert.match(prompt.system,/No extra properties/);
+ assert.match(prompt.system,/Each non-stock array item is exactly \{"text":"supported claim","evidence":\["supplied source ID"\]\}/);
+ assert.match(prompt.system,/Each stock array item in buyNow,trim,sellWatch,hold is exactly \{"text":"supported claim","evidence":\["supplied source ID"\],"symbol":"eligible symbol"\}/);
+ assert.match(prompt.system,/allowedActions is an input constraint, never an output property/);assert.match(prompt.system,/placeholders?.*illustrative only, never evidence/);assert.match(prompt.system,/never copy placeholder IDs/);
+ for(const word of ['percent','percentage','million','billion','trillion','naira','dollar','dollars','share','shares','quantity','zero','one','two','three','four','five','six','seven','eight','nine','ten','hundred','thousand'])assert.match(prompt.system,new RegExp('\\b'+word+'\\b'));
+ const example=JSON.parse(prompt.system.slice(prompt.system.lastIndexOf(': ')+2));assert.deepEqual(Object.keys(example),['headline','whatChanged','buyNow','trim','sellWatch','hold','bull','base','bear','risks','calendar','scorecard']);assert.deepEqual(Object.keys(example.headline),['text','evidence']);assert.ok(Object.entries(example).filter(([key])=>key!=='headline').every(([,value])=>Array.isArray(value)&&value.length===0));assert.equal(JSON.stringify(example).includes('allowedActions'),false);
+ assert.throws(()=>validateReport(example,frozen));assert.equal(JSON.parse(prompt.user).policy,'cited-report-v1');assert.equal(fingerprint(frozen),before);
+});
