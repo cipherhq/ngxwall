@@ -1,2 +1,2 @@
-// Reverted activation after late outcome review findings; history remains intact.
-export const OUTCOMES_ENABLED=false;
+// Enabled only with the reviewed corrected evaluator; durable admission stop is cleared separately after migration verification.
+export const OUTCOMES_ENABLED=true;
