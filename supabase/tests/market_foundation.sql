@@ -75,10 +75,12 @@ end $$;
 do $$
 declare a uuid; denied boolean:=false; payload jsonb;
 begin
+ a:=public.market_claim_scheduler_slot('2025-01-06','16:30');
+ if a is null then raise exception 'pre-stop claim failed'; end if;
  update public.market_feature_flags set enabled=false where name='ngx_collection_enabled';
+ if public.market_claim_scheduler_slot('2025-01-06','17:00') is not null or public.market_claim_scheduler_slot('2025-01-07','16:30') is not null then raise exception 'claim allowed after stop'; end if;
  payload := '[{"market":"NGX","currency":"NGN","symbol":"OFFCSV","name":"OFF TEST","sector":null,"tradeDate":"2025-01-06","close":12.5,"open":null,"high":null,"low":null,"volume":100,"changePct":null,"marketCap":null}]'::jsonb;
  if public.import_market_csv(payload,'https://doclib.ngxgroup.com/test.csv')<>1 then raise exception 'CSV blocked while auto disabled'; end if;
- a:=public.market_claim_scheduler_slot('2025-01-06','16:30');
  begin perform public.market_import_scheduled('2025-01-06','16:30',a,payload,'https://doclib.ngxgroup.com/test.pdf'); exception when others then denied:=true; end;
  if not denied then raise exception 'automatic import not blocked'; end if;
  update public.market_feature_flags set enabled=true where name='ngx_collection_enabled';

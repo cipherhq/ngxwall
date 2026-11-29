@@ -149,6 +149,10 @@ begin
   if p_trade_date is null or p_slot not in ('16:30','17:00','18:00') then
     raise exception 'Invalid schedule claim' using errcode = '22023';
   end if;
+  -- Lock the gate before the daily claim lock. A stop obtains FOR UPDATE,
+  -- so it cannot complete while a pre-stop claim transaction is still active.
+  perform 1 from public.market_feature_flags where name='ngx_collection_enabled' and enabled for share;
+  if not found then return null; end if;
   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('ngx-eod:' || p_trade_date::text,0));
   update public.market_scheduler_claims set status='expired'
     where market='NGX' and trade_date=p_trade_date and status='running' and lease_expires_at <= clock_timestamp();

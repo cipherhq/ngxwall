@@ -1,8 +1,8 @@
 import 'server-only';
 import { adminClient } from '@/lib/auth/supabase';
 
-/** A stop remains draining until the entire outbound request and its cache
- * write finish. A failed release leaves the stop pending, never falsely safe. */
+/** Stops drain admitted work. A permit abandoned by a terminated Vercel
+ * invocation is ignored after the owner-approved lease-start + 90s bound. */
 export async function withNgxRequestPermit<T>(date:string,slot:string,leaseToken:string,work:(token:string)=>Promise<T>):Promise<T> {
   const db=adminClient();
   const started=await db.rpc('market_begin_ngx_request',{p_trade_date:date,p_slot:slot,p_lease_token:leaseToken});

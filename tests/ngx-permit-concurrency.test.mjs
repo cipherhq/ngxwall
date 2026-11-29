@@ -32,12 +32,12 @@ test('stop drains admitted HTTP and cache writes and blocks later requests', {sk
   assert.equal(await sql(beginPermit(date,'16:30',lease)),'');
   assert.equal(await sql('select public.market_ngx_collection_state();'),'draining');
   await assert.rejects(sql('select public.market_set_ngx_collection(true);'),/draining/);
-  // An already admitted worker can finish its cache write, but stopping is
-  // still pending until that worker releases the durable permit.
-  await sql(put(token));
+  // An admitted request may finish, but cache writes after stop are denied.
+  await assert.rejects(sql(put(token)),/collection is disabled/);
   assert.equal(await sql('select public.market_ngx_collection_state();'),'draining');
   assert.equal(await sql(`select public.market_end_ngx_request('${token}'::uuid);`),'t');
   assert.equal(await sql('select public.market_ngx_collection_state();'),'stopped');
+  await sql('select public.market_set_ngx_collection(true);');
   await assert.rejects(sql(put(token)),/permit missing/);
  } finally {
   if(token) await sql(`select public.market_end_ngx_request('${token}'::uuid);`);
@@ -72,15 +72,37 @@ test('stop remains draining while an admitted cache write is in flight', {skip:!
   const lease=await claim(date);token=await sql(beginPermit(date,'16:30',lease));
   const writing=sql(`begin; ${put(token)} select pg_sleep(1); commit;`);
   await new Promise(resolve=>setTimeout(resolve,200));
-  assert.equal(await sql('select public.market_set_ngx_collection(false);'),'draining');
+  const stopping=sql('select public.market_set_ngx_collection(false);');
   const releasing=sql(`select public.market_end_ngx_request('${token}'::uuid);`);
+  assert.equal(await Promise.race([stopping.then(()=>true),new Promise(resolve=>setTimeout(()=>resolve(false),150))]),false,'stop must wait for the active cache transaction');
   assert.equal(await Promise.race([releasing.then(()=>true),new Promise(resolve=>setTimeout(()=>resolve(false),150))]),false,'permit release must wait for its cache write');
-  await writing;assert.equal(await releasing,'t');
+  await writing;assert.equal(await releasing,'t');assert.ok(['draining','stopped'].includes(await stopping));
   assert.equal(await sql('select public.market_ngx_collection_state();'),'stopped');
-  await assert.rejects(sql(put(token)),/permit missing/);
+  await assert.rejects(sql(put(token)),/collection is disabled/);
  } finally {
   if(token) await sql(`select public.market_end_ngx_request('${token}'::uuid);`);
   await sql(`delete from public.market_document_cache where source_url='${url}'; delete from public.market_scheduler_claims where trade_date='${date}'; select public.market_set_ngx_collection(false);`);
+ }
+});
+
+test('abandoned permits expire at lease start plus ninety seconds', {skip:!enabled,timeout:60000},async()=>{
+ const date='2025-12-05';let token;
+ try {
+  await sql('select public.market_set_ngx_collection(true);');
+  const lease=await claim(date);token=await sql(beginPermit(date,'16:30',lease));
+  assert.match(token,/^[0-9a-f-]{36}$/);
+  assert.equal(await sql(`select round(extract(epoch from (p.expires_at-c.started_at))) from public.market_ngx_request_permits p join public.market_scheduler_claims c on c.trade_date='${date}' and c.slot='16:30' where p.id='${token}'::uuid;`),'90');
+  assert.equal(await sql('select public.market_set_ngx_collection(false);'),'draining');
+  await sql(`update public.market_ngx_request_permits set expires_at=clock_timestamp()-interval '1 second' where id='${token}'::uuid;`);
+  assert.equal(await sql('select public.market_ngx_collection_state();'),'stopped');
+  assert.equal(await sql(beginPermit(date,'16:30',lease)),'');
+  await sql('select public.market_set_ngx_collection(true);');
+  await assert.rejects(sql(put(token)),/permit missing/);
+  await sql(`update public.market_scheduler_claims set started_at=clock_timestamp()-interval '91 seconds' where trade_date='${date}' and slot='16:30';`);
+  assert.equal(await sql(beginPermit(date,'16:30',lease)),'','old invocation cannot obtain a new permit');
+ } finally {
+  if(token) await sql(`select public.market_end_ngx_request('${token}'::uuid);`);
+  await sql(`delete from public.market_scheduler_claims where trade_date='${date}'; select public.market_set_ngx_collection(false);`);
  }
 });
 

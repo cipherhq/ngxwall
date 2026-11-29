@@ -7,6 +7,9 @@ import { officialSummaryUrl } from '@/lib/market/official-parser.mjs';
 import { emitAlert } from '@/lib/alerts';
 
 export const runtime = 'nodejs';
+// Owner-approved permit expiry relies on Vercel terminating this invocation
+// within 60 seconds; do not call the importer from longer-lived runtimes.
+export const maxDuration = 60;
 export const dynamic = 'force-dynamic';
 /** A scheduler carrying the server secret may trigger only a configured EOD
  * slot on a verified trading day. The request cannot specify a date or URL. */

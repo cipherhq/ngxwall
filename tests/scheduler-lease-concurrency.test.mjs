@@ -115,3 +115,22 @@ test('failed duplicate slots are suppressed and at most three leases are issued'
     await sql(`delete from public.market_import_runs where source_url='${url}'; delete from public.market_scheduler_claims where trade_date in ('${failedDate}','${expiredDate}');`);
   }
 });
+
+test('stopping collection fences retry claims across transactions', { skip: !enabled, timeout: 60000 }, async () => {
+  const tradeDate = '2025-11-07';
+  try {
+    await sql(`update public.market_feature_flags set enabled=true where name='ngx_collection_enabled';`);
+    const first=await sql(`select public.market_claim_scheduler_slot('${tradeDate}','16:30');`);
+    assert.match(first,/^[0-9a-f-]{36}$/);
+    await sql(`select public.market_finish_scheduler_slot('${tradeDate}','16:30','${first}'::uuid,'failed','${url}');`);
+    // Hold the stop transaction's exclusive flag lock while a retry races it.
+    const stop=sql(`begin; update public.market_feature_flags set enabled=false where name='ngx_collection_enabled'; select pg_sleep(1); commit;`);
+    const retry=new Promise(resolve=>setTimeout(resolve,250)).then(()=>sql(`select public.market_claim_scheduler_slot('${tradeDate}','17:00');`));
+    const [stopped,claim]=await Promise.all([stop,retry]);
+    assert.equal(stopped,'');assert.equal(claim,'');
+    assert.equal(await sql(`select count(*) from public.market_scheduler_claims where trade_date='${tradeDate}' and slot='17:00';`),'0');
+    assert.equal(await sql(`select public.market_claim_scheduler_slot('${tradeDate}','18:00');`),'');
+  } finally {
+    await sql(`delete from public.market_import_runs where source_url='${url}'; delete from public.market_scheduler_claims where trade_date='${tradeDate}'; update public.market_feature_flags set enabled=false where name='ngx_collection_enabled';`);
+  }
+});

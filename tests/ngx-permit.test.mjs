@@ -19,3 +19,10 @@ test('outbound work holds a permit until completion and fails closed',async()=>{
  await assert.rejects(invoke(async()=>{throw Error('fetch failed')}),/fetch failed/);assert.equal(releases,2);
  releaseOk=false;await assert.rejects(invoke(async()=>{work++}),/release failed/);assert.equal(releases,3);
 });
+
+test('the scheduler and outbound fetch keep the approved duration bounds',()=>{
+ const route=readFileSync(new URL('../app/api/internal/ngx-eod/route.ts',import.meta.url),'utf8');
+ const download=readFileSync(new URL('../lib/market/download.mjs',import.meta.url),'utf8');
+ assert.match(route,/export const maxDuration\s*=\s*60\s*;/);
+ assert.match(download,/AbortSignal\.timeout\(30000\)/);
+});
