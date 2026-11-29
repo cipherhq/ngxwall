@@ -5,6 +5,9 @@ import { Card, PageHeading } from '@/components/market-ui';
 import { getPublicMarket, type PublicPrice } from '@/lib/market/queries';
 
 type Params = Record<string, string | string[] | undefined>;
+const advancedFields = ['sector','cap_min','cap_max','price_min','price_max','change_min','change_max','volume_min','pe_min','pe_max','yield_min','position','within_pct','score_min','sentiment','liquid'] as const;
+const presetIds = ['score','dividend','momentum','value'];
+function activeAdvanced(params:Params,key:typeof advancedFields[number]) { return Object.hasOwn(params,key)&&typeof params[key]==='string'&&params[key].trim()!==''; }
 function single(value: string | string[] | undefined) { return typeof value === 'string' ? value : ''; }
 function numberFilter(value: string, signed=false): number | null { if (!value.trim()) return null; const n = Number(value); return Number.isFinite(n) && (signed || n >= 0) ? n : null; }
 function value(v:number|null, format:(n:number)=>string = n=>n.toLocaleString('en-US')) { return v===null ? '—' : format(v); }
@@ -14,19 +17,37 @@ function ScreenControls({params,prices,enabled,children}:{params:Params;prices:P
   const has=(key:keyof PublicPrice)=>prices.some(p=>p[key]!==null && p[key]!==undefined);
   const volume=prices.some(p=>p.volume!==null && p.avgVolume20!==null && p.avgVolume20>0);
   const range=prices.some(p=>p.high52!==null && p.low52!==null);
+  const disabledFields = {
+    sector: !enabled||!sectors.length,
+    cap_min: !enabled||!has('marketCap'),
+    cap_max: !enabled||!has('marketCap'),
+    price_min: !enabled,
+    price_max: !enabled,
+    change_min: !enabled||!has('changePct'),
+    change_max: !enabled||!has('changePct'),
+    volume_min: !enabled||!volume,
+    pe_min: !enabled||!has('pe'),
+    pe_max: !enabled||!has('pe'),
+    yield_min: !enabled||!has('dividendYield'),
+    position: !enabled||!range,
+    within_pct: !enabled||!range,
+    score_min: !has('score'),
+    sentiment: !has('sentiment'),
+    liquid: !has('liquid'),
+  };
   return <form className="screener-form" action="/screener" method="get">
-    <label className="screener-search">Search stocks<input name="q" maxLength={100} defaultValue={single(params.q)} placeholder="Ticker or company"/></label>{children}<details className="advanced-filters" open={Object.keys(params).some(k=>!['q','preset','view'].includes(k))}><summary>+ Filter</summary><div className="screener-form"><label>Sector<select name="sector" defaultValue={single(params.sector)} disabled={!enabled || !sectors.length}><option value="">All sectors</option>{sectors.map(s=><option key={s} value={s}>{s}</option>)}</select></label>
-    <Range name="cap_min" label="Market cap minimum (₦)" params={params} disabled={!enabled||!has('marketCap')}/><Range name="cap_max" label="Market cap maximum (₦)" params={params} disabled={!enabled||!has('marketCap')}/>
-    <Range name="price_min" label="Minimum price (₦)" params={params} disabled={!enabled}/><Range name="price_max" label="Maximum price (₦)" params={params} disabled={!enabled}/>
-    <Range name="change_min" label="Minimum change (%)" params={params} signed disabled={!enabled||!has('changePct')}/><Range name="change_max" label="Maximum change (%)" params={params} signed disabled={!enabled||!has('changePct')}/>
-    <Range name="volume_min" label="Volume / 20-day average minimum" params={params} disabled={!enabled||!volume}/>
-    <Range name="pe_min" label="P/E minimum" params={params} signed disabled={!enabled||!has('pe')}/><Range name="pe_max" label="P/E maximum" params={params} signed disabled={!enabled||!has('pe')}/>
-    <Range name="yield_min" label="Minimum dividend yield (%)" params={params} disabled={!enabled||!has('dividendYield')}/>
-    <label>52-week position<select name="position" defaultValue={single(params.position)} disabled={!enabled||!range}><option value="">Any position</option><option value="high">Near high</option><option value="low">Near low</option></select></label><Range name="within_pct" label="Within (%) of 52-week level" params={params} disabled={!enabled||!range}/>
-    <Range name="score_min" label="Minimum signal score" params={params} disabled={!has('score')}/>
-    <label>News sentiment<select name="sentiment" defaultValue={single(params.sentiment)} disabled={!has('sentiment')}><option value="">Any sentiment</option><option value="positive">Positive</option><option value="neutral">Neutral</option><option value="negative">Negative</option></select></label>
-    <label>Liquidity<select name="liquid" defaultValue={single(params.liquid)} disabled={!has('liquid')}><option value="">All stocks</option><option value="yes">Liquid only</option></select></label>
-    </div></details><input type="hidden" name="view" value={single(params.view)==='heatmap'?'heatmap':'table'}/><button type="submit">Apply</button><Link href="/screener" className="text-link">Clear</Link>
+    <label className="screener-search">Search stocks<input name="q" maxLength={100} defaultValue={single(params.q)} placeholder="Ticker or company"/></label>{children}<details className="advanced-filters" open={advancedFields.some(key=>activeAdvanced(params,key))}><summary>+ Filter</summary><div className="screener-form"><label>Sector<select name="sector" defaultValue={single(params.sector)} disabled={disabledFields.sector}><option value="">All sectors</option>{sectors.map(s=><option key={s} value={s}>{s}</option>)}</select></label>
+    <Range name="cap_min" label="Market cap minimum (₦)" params={params} disabled={disabledFields.cap_min}/><Range name="cap_max" label="Market cap maximum (₦)" params={params} disabled={disabledFields.cap_max}/>
+    <Range name="price_min" label="Minimum price (₦)" params={params} disabled={disabledFields.price_min}/><Range name="price_max" label="Maximum price (₦)" params={params} disabled={disabledFields.price_max}/>
+    <Range name="change_min" label="Minimum change (%)" params={params} signed disabled={disabledFields.change_min}/><Range name="change_max" label="Maximum change (%)" params={params} signed disabled={disabledFields.change_max}/>
+    <Range name="volume_min" label="Volume / 20-day average minimum" params={params} disabled={disabledFields.volume_min}/>
+    <Range name="pe_min" label="P/E minimum" params={params} signed disabled={disabledFields.pe_min}/><Range name="pe_max" label="P/E maximum" params={params} signed disabled={disabledFields.pe_max}/>
+    <Range name="yield_min" label="Minimum dividend yield (%)" params={params} disabled={disabledFields.yield_min}/>
+    <label>52-week position<select name="position" defaultValue={single(params.position)} disabled={disabledFields.position}><option value="">Any position</option><option value="high">Near high</option><option value="low">Near low</option></select></label><Range name="within_pct" label="Within (%) of 52-week level" params={params} disabled={disabledFields.within_pct}/>
+    <Range name="score_min" label="Minimum signal score" params={params} disabled={disabledFields.score_min}/>
+    <label>News sentiment<select name="sentiment" defaultValue={single(params.sentiment)} disabled={disabledFields.sentiment}><option value="">Any sentiment</option><option value="positive">Positive</option><option value="neutral">Neutral</option><option value="negative">Negative</option></select></label>
+    <label>Liquidity<select name="liquid" defaultValue={single(params.liquid)} disabled={disabledFields.liquid}><option value="">All stocks</option><option value="yes">Liquid only</option></select></label>
+    </div></details>{advancedFields.filter(key=>disabledFields[key]&&activeAdvanced(params,key)).map(key=><input key={key} type="hidden" name={key} value={single(params[key])}/>)}{Object.hasOwn(params,'preset')&&presetIds.includes(single(params.preset))&&<input type="hidden" name="preset" value={single(params.preset)}/>}<input type="hidden" name="view" value={single(params.view)==='heatmap'?'heatmap':'table'}/><button type="submit">Apply</button><Link href="/screener" className="text-link">Clear</Link>
   </form>;
 }
 export default async function Screener({ searchParams }: { searchParams: Promise<Params> }) {
