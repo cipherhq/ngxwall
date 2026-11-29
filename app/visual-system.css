@@ -892,3 +892,5 @@ th,td {
 @media(max-width:699px){.compact-news .news-analysis-tags a,.news-summary summary,.compact-news .news-sources a{min-height:44px}}
 .wall-ideas>.card{height:auto}
 .wall-news>.card{height:auto}
+.chart-periods .period-unavailable{flex:1;min-height:36px;display:grid;place-items:center;font-size:11px;color:var(--muted);opacity:.65;cursor:not-allowed}
+@media(max-width:699px){.chart-periods .period-unavailable{min-height:44px}}

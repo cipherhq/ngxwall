@@ -39,7 +39,7 @@ test('Stock period query rejects inherited keys and selects only observed closes
   assert.match(html,/Verified closing prices from 2026-09-01 to 2026-11-24/);assert.doesNotMatch(html,/NaN|Invalid Date/);
  }
  const html=await harness(f).page('app/(protected)/stock/page.tsx',{symbol:'ALPHA',period:'1M'});
- assert.match(html,/Verified closing prices from 2026-11-20 to 2026-11-24/);
+ assert.match(html,/Verified closing prices from 2026-11-20 to 2026-11-24/);assert.match(html,/latest 260 verified closes/);assert.match(html,/aria-disabled="true"[^>]*title="Five-year history is unavailable/);assert.doesNotMatch(html,/href="[^"]*period=5Y/);const fallback=await harness(f).page('app/(protected)/stock/page.tsx',{symbol:'ALPHA',period:'5Y'});assert.match(fallback,/<a (?=[^>]*href="[^"]*period=1Y")(?=[^>]*aria-current="page")/);
 });
 
 test('Wall sector coverage keeps an amber Stale badge with the actual as-of date',async()=>{
