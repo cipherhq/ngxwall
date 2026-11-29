@@ -4,4 +4,3 @@ export function officialSummaryUrl(date:string):string;
 export function officialSharesUrl(date:string):string;
 export function summaryReportDate(text:string,printedDate:string):string;
 export function parseOfficialSummary(text:string,date:string,instrumentMap:Map<string,Array<{symbol:string;sector:string|null}>>,verifiedUniverse:Set<string>,printedDate?:string):MarketRecord[];
-export function parseOfficialSummaryDetailed(text:string,date:string,instrumentMap:Map<string,Array<{symbol:string;sector:string|null}>>,verifiedUniverse:Set<string>,printedDate?:string):{records:MarketRecord[];mutualFundsSkipped:number};
