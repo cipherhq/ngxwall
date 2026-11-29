@@ -6,7 +6,7 @@ import {fixture,populated,harness} from './stage7-ui.test.mjs';
 const screens=['','news','screener','stock','why','forecast','paper','paper/mine'];
 function realistic(){
  const f=populated();f.user.email='owner@example.test';f.portfolio.positions[0].name='Alpha Company';f.portfolio.positions[0].quantity='100';f.goal.currentValue='1142000.00';f.goal.progressPct='14.200000';f.goal.goal.startValue='1000000.00';f.goal.goal.targetValue='2000000.00';f.goal.history[0].value='1100000.00';f.goal.history[1].value='1142000.00';f.paper.account={id:'synthetic-paper',openedAt:'2026-11-24T10:00:00Z',availableCash:'850000.00',reservedCash:'100000.00',cash:'950000.00',openingCash:'1000000.00',equity:'1040000.00',realizedPnl:'10000.00',unrealizedPnl:'30000.00',drawdown:'2.00',valuationDate:'2026-11-24',paused:false};
- f.news[0].headline='Alpha Company publishes quarterly results';
+ f.news[0].headline='Alpha Company publishes quarterly results';f.news=Array.from({length:5},(_,i)=>({...f.news[0],id:'synthetic-story-'+i,headline:['Alpha Company publishes quarterly results','Central bank publishes a monetary policy update','New company filing records a dividend declaration','Manufacturers report changes in operating demand','Oil-market developments affect sector outlook'][i]}));
  f.signals[0]={...f.signals[0],policyVersion:'synthetic',coverage:100,asOf:'2026-11-24T16:00:00Z',components:[{name:'News',value:32,max:40,reason:'Synthetic corroborated evidence'},{name:'Momentum',value:20,max:25,reason:'Synthetic verified observations'},{name:'Fundamentals',value:16,max:20,reason:'Synthetic sourced inputs'},{name:'Volume',value:8,max:10,reason:'Synthetic observations'},{name:'Liquidity',value:5,max:5,reason:'Synthetic observations'}],checklist:[{label:'Fresh prices',status:'pass',detail:'Synthetic close'},{label:'Independent evidence',status:'pass',detail:'Synthetic corroboration'}],reasons:[],evidence:[],fundamental:null};
  f.market.prices=['Banking','Telecom','Industrial goods','Oil & gas','Consumer goods','Agriculture','Insurance','Healthcare'].map((sector,i)=>({...f.market.prices[0],symbol:i?'TEST'+i:'ALPHA',name:'Synthetic '+sector,sector,marketCap:10000000000/(i+1),score:81-i,dividendYield:6+i/10,pe:8,liquid:true,changePct:i%3===0?-1.2:0.8})); f.signals=Array.from({length:4},(_,i)=>({...f.signals[0],symbol:i?'TEST'+i:'ALPHA',name:'Synthetic company '+i}));
  f.history=[{tradeDate:'2026-11-23',price:105},{tradeDate:'2026-11-24',price:108}];
@@ -52,4 +52,9 @@ test('Wall sector coverage keeps an amber Stale badge with the actual as-of date
 test('Stock consolidated plan keeps explicit shared AI research scope',async()=>{
  const html=await harness(realistic()).page('app/(protected)/stock/page.tsx',{symbol:'ALPHA'});
  assert.match(html,/<h3 class="plan-scope">AI paper account levels<\/h3>/);
+});
+
+test('Wall bounds the five-story fixture to two enriched previews while News retains all five',async()=>{
+ const html=await harness(realistic()).page('app/(protected)/page.tsx');
+ assert.equal((html.match(/class="news-story"/g)||[]).length,2);assert.equal((html.match(/class="news-summary"/g)||[]).length,2);assert.equal((html.match(/Why it matters:/g)||[]).length,2);assert.equal((html.match(/Event type: earnings/g)||[]).length,2);assert.equal((html.match(/href="https:\/\/example.test\/story"/g)||[]).length,2);assert.match(html,/Latest 2 stories · View all news for the complete feed/);const all=await harness(realistic()).page('app/(protected)/news/page.tsx');assert.equal((all.match(/class="news-story"/g)||[]).length,5);
 });
