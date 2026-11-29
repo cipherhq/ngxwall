@@ -34,7 +34,7 @@ export async function runPendingNewsTags():Promise<TagRun>{
   const actual=costMicro(setup.price,result.input,result.output,result.cached);
   if(actual>maximum)throw Error('Usage exceeds reserved maximum');
   let tag:Tag|null=null;
-  try{tag=validateTag(JSON.parse(result.text),article.id,symbols,sectors);}catch{/* Invalid model text is never persisted. Billing still settles. */}
+  if(result.text!==null)try{tag=validateTag(JSON.parse(result.text),article.id,symbols,sectors);}catch{/* Invalid model text is never persisted. Billing still settles. */}
   const settled=await db.rpc('llm_settle',{p_reservation:reservation,p_input:result.input,p_output:result.output,p_cached:result.cached,p_request:result.requestId,p_tag:tag});
   if(settled.error)throw Error('Usage settlement unavailable');
   return {status:settled.data===true?'tagged':'invalid',count:settled.data===true?1:0};

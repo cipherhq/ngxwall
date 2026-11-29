@@ -15,3 +15,16 @@ test('network, HTTP and oversized failures remain sanitized and cannot be retrie
  let calls=0;const m=load(async()=>{calls++;return new Response('secret error',{status:500})});await assert.rejects(m.openaiProvider.tag(r),/Provider request failed/);assert.equal(calls,1);
  const huge=load(async()=>new Response('x'.repeat(70000)));await assert.rejects(huge.openaiProvider.tag(r),/too large/);
 });
+
+test('OpenAI output token limit keeps measured billing separate from invalid content',async()=>{
+ const data={id:'response-limit',model:'snapshot',choices:[{finish_reason:'length',message:{content:'{"article_id":"possibly-valid-but-truncated"}'}}],usage:{prompt_tokens:140,completion_tokens:1600,prompt_tokens_details:{cached_tokens:0}}};
+ const m=load(async()=>Response.json(data));const result=await m.openaiProvider.tag(r);
+ assert.equal(result.text,null);assert.equal(result.input,140);assert.equal(result.output,1600);assert.equal(result.requestId,'response-limit');
+ const unknown=load(async()=>Response.json({...data,usage:{prompt_tokens:140}}));await assert.rejects(unknown.openaiProvider.tag(r),/usage/);
+});
+test('Anthropic max_tokens keeps measured billing separate from invalid content',async()=>{
+ const data={id:'anthropic-limit',model:'snapshot',stop_reason:'max_tokens',content:[{type:'text',text:'{"article_id":"possibly-valid-but-truncated"}'}],usage:{input_tokens:140,output_tokens:1600}};
+ const m=load(async()=>Response.json(data));const result=await m.anthropicProvider.tag(r);
+ assert.equal(result.text,null);assert.equal(result.input,140);assert.equal(result.output,1600);assert.equal(result.cached,0);assert.equal(result.requestId,'anthropic-limit');
+ const unknown=load(async()=>Response.json({...data,usage:{input_tokens:140}}));await assert.rejects(unknown.anthropicProvider.tag(r),/usage/);
+});
