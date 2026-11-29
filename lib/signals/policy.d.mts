@@ -15,6 +15,7 @@ export type SignalSource={id:string;name:string;publisher_group:string;independe
 export type SignalArticle={id:string;market?:string;currency?:string;source_id:string;cluster_id:string;headline:string;url:string;published_at:string};
 export type StoredSignalTag={id:string;article_id:string;created_at:string;sentiment:number|string;impact:number;horizon:number;confidence:number|string;tickers:Array<{symbol:string;direction:'up'|'down'|'neutral'}>};
 export type SignalInput={symbol:string;name:string;sector:string|null;market:string;currency:string;price:number;tradeDate:string;stale:boolean;volume:number|null};
+export function isValidSignalTag(value:unknown):boolean;
 export function safeEvidenceUrl(value:unknown):string|null;
 export function averageDailyValue20(tradeDate:string,calendar:CalendarRow[],rows:PriceHistory[]):number|null;
 export function latestFundamental(symbol:string,snapshots:FundamentalRow[],now?:Date):Fundamental|null;

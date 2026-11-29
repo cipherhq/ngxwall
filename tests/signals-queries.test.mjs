@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {readFileSync} from 'node:fs';import {runInNewContext} from 'node:vm';import ts from 'typescript';
-import {fetchCompletePages} from '../lib/market/pagination.mjs';import {computeSignal} from '../lib/signals/policy.mjs';import {watDate} from '../lib/market/validation.mjs';
+import {fetchCompletePages} from '../lib/market/pagination.mjs';import {computeSignal,newsContribution,isValidSignalTag,safeEvidenceUrl} from '../lib/signals/policy.mjs';import {watDate} from '../lib/market/validation.mjs';
 function fixture(){
  const now=new Date(),today=watDate(now),calendar=[];
  for(let i=-64;i<=0;i++){const d=new Date(today+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+i);calendar.push({calendar_date:d.toISOString().slice(0,10),is_trading_day:![0,6].includes(d.getUTCDay())});}
@@ -11,8 +11,8 @@ function fixture(){
  const rows={market_calendar:calendar,market_eod_prices:prior.map((p,i)=>({market:'NGX',currency:'NGN',symbol:'ALPHA',trade_date:p.calendar_date,close:i===0?100:120,volume:1000000})),news_articles:articles,news_tags:tags,news_sources:sourceRows,market_fundamental_snapshots:[{id:'f',market:'NGX',currency:'NGN',symbol:'ALPHA',pe:5,dividend_yield:10,as_of:tradeDate,source_url:'https://example.test/filing',created_at:new Date(now.getTime()-30000).toISOString()}]};
  const market={enabled:true,prices:[{symbol:'ALPHA',name:'Alpha Plc',sector:'Banking',market:'NGX',currency:'NGN',price:120,volume:2000000,stale:false,tradeDate}],latestImportFailed:false};
  const state={authorized:true,fail:null,calls:[],rows};
- const db={from(table){assert.ok(table in rows);state.calls.push(table);const q={select(){return q},eq(){return q},gte(){return q},lte(){return q},order(){return q},in(){return q},range(start,end){return Promise.resolve(state.fail===table?{error:Error('outage'),data:null,count:null}:{error:null,data:rows[table].slice(start,end+1),count:rows[table].length});},then(resolve){resolve(state.fail===table?{error:Error('outage'),data:null}:{error:null,data:rows[table]});}};return q;}};
- const deps={'server-only':{},react:{cache:fn=>fn},'next/cache':{unstable_noStore(){}},'@/lib/auth/session':{requireUser:async()=>{if(!state.authorized)throw Error('redirect:/login');return {id:'member'};}},'@/lib/auth/supabase':{adminClient:()=>db},'@/lib/market/queries':{getBaseMarket:async()=>market},'@/lib/rules/queries':{getHouseRules:async()=>({revision:2,rules:{stopPct:10,target1Pct:15,target2Pct:30,pauseNewTrades:false}})},'@/lib/market/pagination.mjs':{fetchCompletePages},'@/lib/market/validation.mjs':{watDate},'./policy.mjs':{computeSignal}};
+ const db={from(table){assert.ok(table in rows);state.calls.push(table);const q={select(){return q},eq(){return q},gte(){return q},lte(){return q},lt(){return q},order(){return q},in(){return q},range(start,end){return Promise.resolve(state.fail===table?{error:Error('outage'),data:null,count:null}:{error:null,data:rows[table].slice(start,end+1),count:rows[table].length});},then(resolve){resolve(state.fail===table?{error:Error('outage'),data:null}:{error:null,data:rows[table]});}};return q;}};
+ const deps={'server-only':{},react:{cache:fn=>fn},'next/cache':{unstable_noStore(){}},'@/lib/auth/session':{requireUser:async()=>{if(!state.authorized)throw Error('redirect:/login');return {id:'member'};}},'@/lib/auth/supabase':{adminClient:()=>db},'@/lib/market/queries':{getBaseMarket:async()=>market},'@/lib/rules/queries':{getHouseRules:async()=>({revision:2,rules:{stopPct:10,target1Pct:15,target2Pct:30,pauseNewTrades:false}})},'@/lib/market/pagination.mjs':{fetchCompletePages},'@/lib/market/validation.mjs':{watDate},'./policy.mjs':{computeSignal,newsContribution,isValidSignalTag,safeEvidenceUrl}};
  const src=readFileSync(new URL('../lib/signals/queries.ts',import.meta.url),'utf8'),compiled=ts.transpileModule(src,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,esModuleInterop:true}}).outputText,exports={};
  runInNewContext(`(function(exports,require){${compiled}\n})`,{Date,Intl,Map,Set,Number,console:{error(){}}})(exports,name=>{assert.ok(name in deps,name);return deps[name]});return {state,queries:exports};
 }
@@ -24,4 +24,37 @@ test('anonymous access fails before any stored input read and backend failures a
 });
 test('query ticker indexing never resurrects older tag associations removed by a newer tag',async()=>{
  const {state,queries}=fixture();state.rows.news_tags.push({...state.rows.news_tags[0],id:'newer',created_at:new Date(Date.now()-1000).toISOString(),tickers:[]});const r=await queries.getSignals();assert.equal(r.unavailable,false);assert.equal(r.signals[0].score,null);assert.equal(r.signals[0].evidence.length,1);
+});
+test('chart retains dated exact-ticker stories older than seven days without changing scoring eligibility',async()=>{
+ const {state,queries}=fixture(),now=new Date(),old=new Date(now.getTime()-10*86400000).toISOString();
+ state.rows.news_articles=state.rows.news_articles.map(a=>({...a,market:'NGX',currency:'NGN',published_at:old}));state.rows.news_tags=state.rows.news_tags.map(t=>({...t,horizon:0,confidence:.2}));state.rows.news_sources.forEach(s=>s.independence_verified=false);
+ const from=watDate(new Date(now.getTime()-20*86400000)),to=watDate(now);
+ const result=await queries.getChartEvidence('ALPHA',from,to);assert.equal(result.unavailable,false);assert.equal(result.evidence.length,2);assert.ok(result.evidence.every(e=>e.eligible===false));assert.ok(state.calls.every(table=>['news_articles','news_tags','news_sources'].includes(table)));assert.equal((await queries.getSignals()).signals[0].components[0].value,null);
+});
+test('chart is independent of unavailable market/fundamentals/house data and latest tag removal wins',async()=>{
+ const {state,queries}=fixture(),today=watDate(new Date());state.rows.news_articles.forEach(a=>{a.market='NGX';a.currency='NGN'});state.fail='market_fundamental_snapshots';
+ let result=await queries.getChartEvidence('ALPHA',today,today);assert.equal(result.unavailable,false);assert.equal(result.evidence.length,2);assert.ok(state.calls.every(table=>['news_articles','news_tags','news_sources'].includes(table)));
+ state.rows.news_tags.push({...state.rows.news_tags[0],id:'newest',created_at:new Date(Date.now()-1000).toISOString(),tickers:[]});result=await queries.getChartEvidence('ALPHA',today,today);assert.equal(result.evidence.length,1);
+});
+test('chart suppresses future publication/tag, unsafe source URL, malformed tags and out-of-range WAT date',async()=>{
+ const {state,queries}=fixture(),now=new Date(),today=watDate(now);state.rows.news_articles.forEach(a=>{a.market='NGX';a.currency='NGN'});
+ const baseArticle={...state.rows.news_articles[0]},baseTag={...state.rows.news_tags[0]};
+ for(const article of [{published_at:new Date(now.getTime()+60000).toISOString()},{url:'javascript:alert(1)'},{published_at:new Date(now.getTime()-3*86400000).toISOString()}]){
+  state.rows.news_articles=[{...baseArticle,...article}];state.rows.news_tags=[baseTag];const result=await queries.getChartEvidence('ALPHA',today,today);assert.equal(result.unavailable,false);assert.equal(result.evidence.length,0);
+ }
+ state.rows.news_articles=[baseArticle];for(const tag of [{created_at:new Date(now.getTime()+60000).toISOString()},{impact:99},{tickers:[{symbol:'OTHER',direction:'up'}]}]){
+  state.rows.news_tags=[{...baseTag,...tag}];assert.equal((await queries.getChartEvidence('ALPHA',today,today)).evidence.length,0);
+ }
+});
+test('chart pagination overflow, source/tag outage and invalid range fail visibly; anon cannot read',async()=>{
+ const {state,queries}=fixture(),today=watDate(new Date());state.rows.news_articles.forEach(a=>{a.market='NGX';a.currency='NGN'});
+ for(const table of ['news_articles','news_sources','news_tags']){state.fail=table;assert.equal((await queries.getChartEvidence('ALPHA',today,today)).unavailable,true);}state.fail=null;
+ const original=state.rows.news_articles;state.rows.news_articles=Array.from({length:10001},(_,i)=>({...original[0],id:'article'+i}));assert.equal((await queries.getChartEvidence('ALPHA',today,today)).unavailable,true);
+ assert.equal((await queries.getChartEvidence('ALPHA','2026-02-30',today)).unavailable,true);assert.equal((await queries.getChartEvidence('bad symbol',today,today)).unavailable,true);
+ state.authorized=false;state.calls=[];await assert.rejects(queries.getChartEvidence('ALPHA',today,today),/redirect/);assert.equal(state.calls.length,0);
+});
+test('chart bounds use publication WAT date rather than UTC date at midnight',async()=>{
+ const {state,queries}=fixture();state.rows.news_articles=[{...state.rows.news_articles[0],market:'NGX',currency:'NGN',published_at:'2026-11-19T23:30:00Z'}];state.rows.news_tags=[state.rows.news_tags[0]];
+ assert.equal((await queries.getChartEvidence('ALPHA','2026-11-20','2026-11-20')).evidence.length,1);
+ assert.equal((await queries.getChartEvidence('ALPHA','2026-11-19','2026-11-19')).evidence.length,0);
 });

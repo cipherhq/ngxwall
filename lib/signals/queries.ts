@@ -7,7 +7,7 @@ import {getBaseMarket,type PublicMarket} from '@/lib/market/queries';
 import {getHouseRules} from '@/lib/rules/queries';
 import {fetchCompletePages} from '@/lib/market/pagination.mjs';
 import {watDate} from '@/lib/market/validation.mjs';
-import {computeSignal,type StockSignal,type SignalArticle,type StoredSignalTag,type SignalSource,type FundamentalRow,type CalendarRow,type PriceHistory} from './policy.mjs';
+import {computeSignal,newsContribution,isValidSignalTag,safeEvidenceUrl,type SignalEvidence,type StockSignal,type SignalArticle,type StoredSignalTag,type SignalSource,type FundamentalRow,type CalendarRow,type PriceHistory} from './policy.mjs';
 export type {StockSignal} from './policy.mjs';
 export type SignalResult={signals:StockSignal[];unavailable:boolean;market:PublicMarket};
 /** Shared, server-only, request-scoped computation. No imports, model calls,
@@ -63,4 +63,43 @@ export const getSignals=cache(async function getSignals():Promise<SignalResult>{
 export async function getSignal(symbol:string):Promise<StockSignal|null>{
  await requireUser();if(!/^[A-Z0-9][A-Z0-9.-]{0,19}$/.test(symbol))return null;
  return (await getSignals()).signals.find(s=>s.symbol===symbol)??null;
+}
+
+export type ChartEvidenceResult={evidence:SignalEvidence[];unavailable:boolean};
+/** Chart attribution follows the displayed historical range, not the shorter
+ * scoring window. All reads are stored-only and independent of signal inputs. */
+export async function getChartEvidence(symbol:string,fromDate:string,toDate:string):Promise<ChartEvidenceResult>{
+ await requireUser();noStore();
+ const failure:ChartEvidenceResult={evidence:[],unavailable:true};
+ const validDate=(value:string)=>/^\d{4}-\d{2}-\d{2}$/.test(value)&&Number.isFinite(Date.parse(value+'T00:00:00Z'))&&new Date(value+'T00:00:00Z').toISOString().slice(0,10)===value;
+ if(!/^[A-Z0-9][A-Z0-9.-]{0,19}$/.test(symbol)||!validDate(fromDate)||!validDate(toDate)||fromDate>toDate)return failure;
+ try{
+  const db=adminClient(),now=new Date(),nowMs=now.getTime();
+  const exclusiveEnd=new Date(toDate+'T00:00:00Z');exclusiveEnd.setUTCDate(exclusiveEnd.getUTCDate()+1);
+  const [articles,sources]=await Promise.all([
+   fetchCompletePages((start,end)=>db.from('news_articles').select('id,market,currency,source_id,cluster_id,headline,url,published_at',{count:'exact'}).eq('market','NGX').eq('currency','NGN').gte('published_at',fromDate+'T00:00:00+01:00').lt('published_at',exclusiveEnd.toISOString().slice(0,10)+'T00:00:00+01:00').lte('published_at',now.toISOString()).order('published_at').order('id').range(start,end),{maxRows:10000}),
+   fetchCompletePages((start,end)=>db.from('news_sources').select('id,name,publisher_group,independence_verified,source_type',{count:'exact'}).order('id').range(start,end),{maxRows:1000}),
+  ]);
+  if(!articles||!sources)throw Error('Chart provenance unavailable');
+  const tags:StoredSignalTag[]=[];
+  for(let offset=0;offset<articles.length;offset+=200){
+   const ids=articles.slice(offset,offset+200).map(a=>a.id);
+   const batch=await fetchCompletePages((start,end)=>db.from('news_tags').select('id,article_id,created_at,sentiment,impact,horizon,confidence,tickers',{count:'exact'}).in('article_id',ids).lte('created_at',now.toISOString()).order('created_at',{ascending:false}).order('id').range(start,end),{maxRows:10000});
+   if(!batch)throw Error('Chart analysis unavailable');tags.push(...batch as StoredSignalTag[]);
+   if(tags.length>50000)throw Error('Chart analysis bound exceeded');
+  }
+  const latest=new Map<string,StoredSignalTag>();
+  tags.sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at)||b.id.localeCompare(a.id));
+  for(const tag of tags)if(Date.parse(tag.created_at)<=nowMs&&!latest.has(tag.article_id))latest.set(tag.article_id,tag);
+  const knownSources=new Set(sources.map(source=>source.id));
+  const displayed=(articles as SignalArticle[]).filter(article=>{
+   const published=Date.parse(article.published_at),tag=latest.get(article.id);
+   if(!Number.isFinite(published)||published>nowMs||article.market!=='NGX'||article.currency!=='NGN'||!knownSources.has(article.source_id)||!safeEvidenceUrl(article.url)||!tag||!isValidSignalTag(tag))return false;
+   const date=watDate(new Date(published));
+   return date>=fromDate&&date<=toDate&&tag.tickers.some(t=>t.symbol===symbol);
+  });
+  // This projection retains old, low-confidence and uncorroborated stories;
+  // their separate eligibility/reason fields still explain scoring exclusions.
+  return {evidence:newsContribution(symbol,displayed,[...latest.values()],sources as SignalSource[],now).evidence,unavailable:false};
+ }catch{console.error('Stored chart evidence unavailable');return failure;}
 }
