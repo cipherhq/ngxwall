@@ -33,7 +33,8 @@ function fixture() {
    assert.equal(name,'import_market_csv');state.price=20;return Promise.resolve({data:1,error:null});
   }};
  const deps={'server-only':{},'@/lib/auth/supabase':{adminClient:()=>db},'@/lib/auth/session':{requireUser:async()=>{if(!state.authorized)throw Error('redirect:/login');return {id:'member'}}},'next/cache':cache,'./validation.mjs':{isStale,averagePriorVolume20,momentumPrior20,watDate:()=>state.day,parseMarketCsv:()=>[{symbol:'ABC'}]},'./pagination.mjs':{fetchCompletePages}};
- const queries=load('lib/market/queries.ts',deps);
+ let queries;deps['@/lib/signals/queries']={getSignals:async()=>({signals:[],unavailable:false,market:await queries.getBaseMarket()})};
+ const loadedQueries=load('lib/market/queries.ts',deps);queries=loadedQueries;
  const importer=load('lib/market/import.ts',{...deps,'@/lib/auth/session':{requireOwner:async()=>({id:'owner'})}});
  return {state,cache,queries,importer};
 }

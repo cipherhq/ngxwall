@@ -18,7 +18,7 @@ const components = {
 function load(path, market={enabled:false,prices:[],latestImportFailed:false}) {
   const input=readFileSync(new URL(`../${path}`,import.meta.url),'utf8');
   const js=ts.transpileModule(input,{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022,esModuleInterop:true}}).outputText;
-  const dependencies={'react/jsx-runtime':jsx,'next/link':{__esModule:true,default:Link},'@/lib/news/queries':{getNews:async()=>({stories:[],hasMore:false,unavailable:false})},'@/components/news-cards':{NewsCards:()=>null},'@/components/market-ui':components,'@/lib/auth/session':{requireUser:async()=>({role:'member'})},'@/lib/alerts':{getWallOperationalAlert:async()=>({active:false,detail:null})},'@/components/market-heatmap':{MarketHeatmap:()=>null},'@/lib/market/missed-run':{detectMissedRuns:async()=>{}},'@/lib/market/queries':{getPublicMarket:async()=>market,getPublicStock:async()=>null,getPublicStockHistory:async()=>[]}};
+  const dependencies={'react/jsx-runtime':jsx,'next/link':{__esModule:true,default:Link},'@/lib/signals/queries':{getSignals:async()=>({signals:[],unavailable:false}),getSignal:async()=>null},'@/components/signal-research':{TopIdeas:()=>null,SignalSummary:()=>null,SignalLevels:()=>null,RulesChecklist:()=>null},'@/components/stock-price-chart':{StockPriceChart:()=>null},'@/lib/news/queries':{getNews:async()=>({stories:[],hasMore:false,unavailable:false})},'@/components/news-cards':{NewsCards:()=>null},'@/components/market-ui':components,'@/lib/auth/session':{requireUser:async()=>({role:'member'})},'@/lib/alerts':{getWallOperationalAlert:async()=>({active:false,detail:null})},'@/components/market-heatmap':{MarketHeatmap:()=>null},'@/lib/market/missed-run':{detectMissedRuns:async()=>{}},'@/lib/market/queries':{getPublicMarket:async()=>market,getPublicStock:async()=>null,getPublicStockHistory:async()=>[]}};
   const require=name=>{if(!(name in dependencies))throw Error(`Unexpected dependency ${name}`);return dependencies[name];};
   const exports={};runInNewContext(`(function(exports,require){${js}\n})`,{ URLSearchParams })(exports,require);return exports.default;
 }
@@ -47,4 +47,12 @@ test('Screener applies public filters and respects disabled price output',async(
 test('all market pages use the protected dynamic shell',()=>{
  const layout=readFileSync(new URL('../app/(protected)/layout.tsx',import.meta.url),'utf8');
  assert.match(layout,/AppShell/);assert.match(layout,/force-dynamic/);assert.match(layout,/force-no-store/);
+});
+
+test('score presets exclude missing metrics and signal outage is distinct from missing evidence',async()=>{
+ const row=(symbol,score)=>({symbol,name:symbol,sector:null,price:10,marketCap:null,changePct:null,volume:null,avgVolume20:null,momentum20Pct:null,pe:null,dividendYield:null,high52:null,low52:null,score,sentiment:null,liquid:null,tradeDate:'2026-11-27',asOfLabel:'Close, Nov 27',stale:false});
+ const Page=load('app/(protected)/screener/page.tsx',{enabled:true,prices:[row('COMPLETE',75),row('MISSING',null)],latestImportFailed:false});
+ const html=renderToStaticMarkup(await Page({searchParams:Promise.resolve({preset:'score'})}));assert.match(html,/COMPLETE/);assert.doesNotMatch(html,/MISSING/);
+ const Outage=load('app/(protected)/screener/page.tsx',{enabled:true,prices:[row('STORED',null)],latestImportFailed:false,signalsUnavailable:true});
+ const unavailable=renderToStaticMarkup(await Outage({searchParams:Promise.resolve({})}));assert.match(unavailable,/Signal analysis is temporarily unavailable/);assert.match(unavailable,/STORED/);
 });
