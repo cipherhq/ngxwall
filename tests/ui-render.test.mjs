@@ -29,7 +29,7 @@ function load(path, user) {
 async function shell(role) {
   const user = role ? { role, email: 'person@example.test' } : null;
   const Shell = load('components/app-shell.tsx', user);
-  return renderToStaticMarkup(await Shell({ children: React.createElement('h1', null, 'Wall') }));
+  return renderToStaticMarkup(await Shell({ children: React.createElement('h1', null, 'Private page') }));
 }
 
 test('rendered mobile owner menu has personal links, sign-out and disclaimer', async () => {
@@ -37,7 +37,7 @@ test('rendered mobile owner menu has personal links, sign-out and disclaimer', a
   const menu = html.match(/<details class="mobile-account">([\s\S]*?)<\/details>/)?.[1];
   assert.ok(menu);
   assert.match(menu, /aria-label="Open account menu"/);
-  for (const path of ['/portfolio', '/rules', '/users']) assert.ok(menu.includes(`href="${path}"`));
+  for (const path of ['/portfolio', '/goal', '/paper/mine', '/screens', '/rules', '/market-import', '/users']) assert.ok(menu.includes(`href="${path}"`));
   assert.match(menu, /<form action="\/auth\/signout" method="post"/);
   assert.ok(html.includes(notice));
   if (process.env.UI_TEST_HTML) {

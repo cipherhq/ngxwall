@@ -21,6 +21,12 @@ class MigrationGuardTests(unittest.TestCase):
             with self.subTest(sql=sql):
                 self.assertTrue(missing_rls(sql))
 
+    def test_static_function_execute_grants_and_dynamic_execution(self):
+        self.assertEqual(missing_rls('grant execute on function public.f(text, boolean) to service_role;'), [])
+        self.assertEqual(missing_rls('revoke all on function public.f(text) from public, anon;'), [])
+        self.assertTrue(missing_rls("grant execute on function public.f(text) to x; do $$ begin execute 'select 1'; end $$;"))
+        self.assertTrue(missing_rls("grant execute on function public.f(text); execute 'select 1';"))
+
     def test_static_table_creation_in_do_block_is_rejected(self):
         sql = 'do $$ begin create table public.t (id int); end $$;'
         self.assertTrue(missing_rls(sql))

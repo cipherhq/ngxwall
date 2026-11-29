@@ -1,0 +1,17 @@
+import { Card, PageHeading } from '@/components/market-ui';
+import { requireOwner } from '@/lib/auth/session';
+import { uploadPrices } from './actions';
+import Link from 'next/link';
+
+export const dynamic = 'force-dynamic';
+export default async function MarketImport({searchParams}:{searchParams:Promise<{status?:string;count?:string}>}) {
+  await requireOwner();
+  const {status,count} = await searchParams;
+  const imported = typeof count === 'string' && /^\d{1,5}$/.test(count) ? Number(count) : null;
+  return <><PageHeading eyebrow="MARKET DATA" title="Import closing prices" description="Upload an NGX end-of-day CSV when the official import is unavailable."/>
+    <Card title="CSV upload" kicker="Owner only"><p className="filter-hint">Use an official NGX price-list source. Files must be UTF-8 CSV, no larger than 900 KB (900,000 bytes), with this header:</p><p className="csv-header"><code>symbol,name,sector,market,currency,trade_date,close,open,high,low,volume,change_pct,market_cap</code></p><p><Link href="/market-setup">Market setup and trading holidays</Link></p>
+      {status === 'error' && <p role="alert" className="form-status">Import failed. Check the CSV and source URL, then try again.</p>}
+      {status === 'success' && imported !== null && <p role="status" className="form-status">Imported {imported} price {imported === 1 ? 'record' : 'records'}.</p>}
+      <form action={uploadPrices} className="saved-form"><label htmlFor="source-url">Official NGX source URL</label><input id="source-url" name="source" type="url" placeholder="https://doclib.ngxgroup.com/..." maxLength={1000} required/><label htmlFor="price-file">CSV file</label><input id="price-file" name="file" type="file" accept=".csv,text/csv" required/><button type="submit">Import prices</button></form>
+    </Card></>;
+}

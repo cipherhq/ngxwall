@@ -15,11 +15,11 @@ function loadModule(path, dependencies) {
   const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true } }).outputText;
   const exports = {};
   const require = name => { if (!(name in dependencies)) throw new Error(`Unexpected dependency: ${name}`); return dependencies[name]; };
-  runInNewContext(`(function (exports, require) { ${compiled}\n})`, { URL, Date, crypto: webcrypto, Error, process: { env: { SUPABASE_URL: 'https://supabase.example.test', SUPABASE_PUBLISHABLE_KEY: 'test-key' } } })(exports, require);
+  runInNewContext(`(function (exports, require) { ${compiled}\n})`, { URL, Date, crypto: webcrypto, Error, console, process: { env: { SUPABASE_URL: 'https://supabase.example.test', SUPABASE_PUBLISHABLE_KEY: 'test-key' } } })(exports, require);
   return exports;
 }
 
-function fixture({ allowed = true, role = 'owner', googleSub = 'google-123', linkedSub = 'google-123', emailVerified = true, oauth = true, googleOnly = true, disableSignup = true, createError = false, failTable = '', failPermitDelete = false, failUserDelete = false, replacePermitBeforeCleanup = false, activationAmbiguous = false, permitLookupError = false } = {}) {
+function fixture({ allowed = true, role = 'owner', googleSub = 'google-123', linkedSub = 'google-123', emailVerified = true, oauth = true, googleOnly = true, disableSignup = true, createError = false, failTable = '', failPermitDelete = false, failUserDelete = false, replacePermitBeforeCleanup = false, activationAmbiguous = false, permitLookupError = false, alertThrows = false } = {}) {
   const userId = '11111111-1111-4111-8111-111111111111';
   const sessionId = '22222222-2222-4222-8222-222222222222';
   const user = { id: userId, email: 'owner@example.com', app_metadata: { provider: 'google' }, user_metadata: { full_name: 'Owner' }, identities: [{ provider: 'google', user_id: userId, identity_data: { sub: linkedSub } }] };
@@ -30,6 +30,7 @@ function fixture({ allowed = true, role = 'owner', googleSub = 'google-123', lin
   };
   let signedOut = false, revalidated = false;
   const events = [];
+  const alerts = [];
   const admin = {
     auth: { admin: {
       createUser: async ({ email }) => {
@@ -82,6 +83,7 @@ function fixture({ allowed = true, role = 'owner', googleSub = 'google-123', lin
     'next/cache': { revalidatePath: () => { revalidated = true; } },
     'next/navigation': { redirect: path => { throw new Error(`redirect:${path}`); } },
     'server-only': {},
+    '@/lib/alerts': { emitAlert: async alert => { alerts.push(alert); if (alertThrows) throw new Error('unavailable'); return true; } },
     '@/lib/auth/supabase': { authClient: async () => auth, adminClient: () => admin, appOrigin: () => 'https://ngxwall.vercel.app' },
     './supabase': { authClient: async () => auth, adminClient: () => admin },
     './access-policy.mjs': { canAccess },
@@ -91,7 +93,7 @@ function fixture({ allowed = true, role = 'owner', googleSub = 'google-123', lin
   };
   const session = loadModule('lib/auth/session.ts', dependencies);
   dependencies['@/lib/auth/session'] = session;
-  return { rows, events, session, userId, sessionId, dependencies, get signedOut() { return signedOut; }, get revalidated() { return revalidated; } };
+  return { rows, events, alerts, session, userId, sessionId, dependencies, get signedOut() { return signedOut; }, get revalidated() { return revalidated; } };
 }
 
 async function callback(f, code = 'valid') {
@@ -110,6 +112,17 @@ test('callback establishes an allowlisted session and rejects and signs out an u
   assert.equal(denied.url, 'https://ngxwall.vercel.app/login?error=denied');
   assert.equal(unknown.signedOut, true);
   assert.equal(unknown.rows.app_sessions.length, 0);
+  assert.equal(unknown.alerts.length, 0);
+  assert.equal(authorized.alerts.length, 0);
+});
+
+test('active-account proof anomaly creates a privacy-safe alert and still signs out', async () => {
+ const f=fixture({linkedSub:'different-google-sub'});const denied=await callback(f);
+ assert.match(denied.url,/error=denied/);assert.equal(f.signedOut,true);assert.equal(f.rows.app_sessions.length,0);
+ assert.equal(f.alerts.length,1);assert.equal(f.alerts[0].kind,'auth_anomaly');
+ const text=JSON.stringify(f.alerts[0]);assert.doesNotMatch(text,/owner@example|google-123|different-google-sub|test-google-token/);
+ const ordinary=fixture();await callback(ordinary,'bad-code');assert.equal(ordinary.alerts.length,0);
+ const unavailable=fixture({linkedSub:'other',alertThrows:true});await callback(unavailable);assert.equal(unavailable.signedOut,true);assert.equal(unavailable.rows.app_sessions.length,0);
 });
 
 test('owner can add and revoke a member; revocation invalidates existing tracked sessions after restore', async () => {

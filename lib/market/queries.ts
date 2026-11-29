@@ -1,0 +1,107 @@
+import 'server-only';
+import { adminClient } from '@/lib/auth/supabase';
+import { unstable_noStore as noStore } from 'next/cache';
+import { requireUser } from '@/lib/auth/session';
+import { isStale, watDate } from './validation.mjs';
+import { fetchCompletePages } from './pagination.mjs';
+
+// This is the complete allowlisted public projection. Do not add user or
+// account fields here. Numeric prices and capitalization are NGN major units;
+// volume is shares and changePct is percentage points.
+export type PublicPrice = {
+  symbol: string;
+  name: string;
+  sector: string | null;
+  market: string;
+  currency: string;
+  price: number;
+  changePct: number | null;
+  volume: number | null;
+  marketCap: number | null;
+  avgVolume20: number | null;
+  momentum20Pct: number | null;
+  pe: number | null;
+  dividendYield: number | null;
+  high52: number | null;
+  low52: number | null;
+  score: number | null;
+  sentiment: 'positive' | 'neutral' | 'negative' | null;
+  liquid: boolean | null;
+  tradeDate: string;
+  sourceLabel: 'Source: NGX, end of day';
+  stale: boolean;
+  asOfLabel: string;
+};
+export type PublicMarket = { enabled: boolean; prices: PublicPrice[]; latestImportFailed: boolean };
+const disabled = (): PublicMarket => ({ enabled: false, prices: [], latestImportFailed: false });
+function decimal(value: unknown): number | null {
+  if (value === null || value === undefined || value === '') return null;
+  const n = Number(value);
+  return Number.isFinite(n) && Math.abs(n) <= Number.MAX_SAFE_INTEGER ? n : null;
+}
+function formatClose(date: string): string {
+  const d = new Date(`${date}T12:00:00Z`);
+  return `Close, ${new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'Africa/Lagos' }).format(d)}`;
+}
+
+// Shared market data is served only after an active allowlist check. The
+// public_prices flag controls anonymous publication, never private access.
+async function readMarket(today:string):Promise<PublicMarket> {
+  const db=adminClient();
+  const since = new Date(`${today}T00:00:00Z`); since.setUTCDate(since.getUTCDate() - 32);
+  const [instruments, prices, calendar, importRun] = await Promise.all([
+    fetchCompletePages((start,end)=>db.from('market_instruments').select('market,symbol,currency,name,sector',{count:'exact'}).eq('market','NGX').order('symbol').range(start,end),{maxRows:2000}),
+    fetchCompletePages((start,end)=>db.rpc('market_eod_summary',{p_today:today},{count:'exact'}).order('symbol').range(start,end),{maxRows:2000}),
+    fetchCompletePages((start,end)=>db.from('market_calendar').select('calendar_date,is_trading_day',{count:'exact'}).eq('market','NGX').gte('calendar_date',since.toISOString().slice(0,10)).lte('calendar_date',today).order('calendar_date').range(start,end),{maxRows:40}),
+    db.from('market_import_runs').select('status').eq('market','NGX').order('observed_at',{ascending:false}).limit(1),
+  ]);
+  if (!instruments || !prices || !calendar || importRun.error) throw new Error('Market data unavailable');
+  const metadata = new Map(instruments.map(x=>[x.symbol,x]));
+  const seen = new Set<string>(); const projected: PublicPrice[] = [];
+  type SummaryRow = {symbol:string; currency:string; trade_date:string; close:unknown; change_pct:unknown; volume:unknown; market_cap:unknown; avg_volume20:unknown; momentum20_pct:unknown; high52:unknown; low52:unknown};
+  for (const row of prices as SummaryRow[]) {
+    if (seen.has(row.symbol)) continue;
+    const item = metadata.get(row.symbol); const price = decimal(row.close);
+    if (!item || item.currency !== 'NGN' || row.currency !== 'NGN' || !price || price <= 0 || !/^\d{4}-\d{2}-\d{2}$/.test(row.trade_date)) continue;
+    seen.add(row.symbol);
+    projected.push({ symbol: item.symbol, name: item.name, sector: item.sector, market: 'NGX', currency: 'NGN', price,
+    changePct: decimal(row.change_pct), volume: decimal(row.volume), marketCap: decimal(row.market_cap),
+    avgVolume20: decimal(row.avg_volume20),
+    momentum20Pct: decimal(row.momentum20_pct),
+    pe: null, dividendYield: null, high52: decimal(row.high52), low52: decimal(row.low52), score: null, sentiment: null, liquid: null, tradeDate: row.trade_date,
+    sourceLabel: 'Source: NGX, end of day', stale: isStale(row.trade_date,today,calendar), asOfLabel: formatClose(row.trade_date) });
+  }
+  return {enabled:true,prices:projected,latestImportFailed:importRun.data?.[0]?.status === 'failed'};
+}
+export async function getPublicMarket():Promise<PublicMarket> {
+  await requireUser();
+  try {
+    noStore();
+    return await readMarket(watDate());
+  } catch { return disabled(); }
+}
+
+export async function getPublicStock(symbol: string): Promise<PublicPrice | null> {
+  if (!/^[A-Z0-9][A-Z0-9.-]{0,19}$/.test(symbol)) return null;
+  const data = await getPublicMarket();
+  return data.prices.find(price => price.symbol === symbol) ?? null;
+}
+
+async function readStockHistory(symbol:string,today:string):Promise<Array<{tradeDate:string;price:number}>> {
+  const db=adminClient();
+  const result=await fetchCompletePages((start,end)=>db.from('market_eod_prices').select('trade_date,close',{count:'exact'}).eq('market','NGX').eq('currency','NGN').eq('symbol',symbol).lte('trade_date',today).order('trade_date',{ascending:false}).range(start,end),{maxRows:260,allowPrefix:true});
+  if (!result) throw new Error('Market history unavailable');
+  return result.flatMap(row=>{
+    const price=decimal(row.close);
+    return price && price>0 && /^\d{4}-\d{2}-\d{2}$/.test(row.trade_date) ? [{tradeDate:row.trade_date,price}] : [];
+  }).reverse();
+}
+/** EOD history is available only to active allowlisted sessions. */
+export async function getPublicStockHistory(symbol:string):Promise<Array<{tradeDate:string;price:number}>> {
+  await requireUser();
+  if (!/^[A-Z0-9][A-Z0-9.-]{0,19}$/.test(symbol)) return [];
+  try {
+    noStore();
+    return await readStockHistory(symbol,watDate());
+  } catch { return []; }
+}

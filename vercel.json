@@ -1,4 +1,9 @@
 {
   "framework": "nextjs",
-  "ignoreCommand": "node scripts/vercel-ignore-build.mjs"
+  "ignoreCommand": "node scripts/vercel-ignore-build.mjs",
+  "crons": [
+    { "path": "/api/internal/ngx-eod", "schedule": "30 15 * * *" },
+    { "path": "/api/internal/ngx-eod", "schedule": "0 16 * * *" },
+    { "path": "/api/internal/ngx-eod", "schedule": "0 17 * * *" }
+  ]
 }
