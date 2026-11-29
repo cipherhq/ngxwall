@@ -1,6 +1,7 @@
 import 'server-only';
 import {requireOwner} from '@/lib/auth/session';
 import {adminClient} from '@/lib/auth/supabase';
+import {emitAlert} from '@/lib/alerts';
 import {readSharedReportPositionsForJob} from '@/lib/paper/report-input';
 import {readSignalsForJob} from '@/lib/signals/queries';
 import {fetchCompletePages} from '@/lib/market/pagination.mjs';
@@ -21,16 +22,24 @@ export async function runForecastJob(trigger:'manual'|'scheduled'='scheduled'):P
  const calendar=await db.from('market_calendar').select('calendar_date,is_trading_day').eq('market','NGX').eq('calendar_date',watDate(now));if(calendar.error)throw Error('Calendar unavailable');
  const slot=trigger==='manual'?`${watDate(now)}:manual:${Math.floor(now.getTime()/900000)}`:reportSlot(now,calendar.data??[]);if(!slot)return {status:'skipped',count:0};
  const setup=reportConfig(process.env,now);if(!setup){await status('Report model configuration or verified pricing is unavailable.');return {status:'unavailable',count:0};}
- const [signals,articles,tags,sources,previous,positions,house]=await Promise.all([
+ const [signals,articles,sources,previous,positions,house]=await Promise.all([
  readSignalsForJob(now),
  fetchCompletePages((a,b)=>db.from('news_articles').select('id,headline,url,source_id,published_at',{count:'exact'}).eq('market','NGX').eq('currency','NGN').gte('published_at',new Date(now.getTime()-7*86400000).toISOString()).lte('published_at',now.toISOString()).order('published_at',{ascending:false}).order('id').range(a,b),{maxRows:10000}),
- fetchCompletePages((a,b)=>db.from('news_latest_tags').select('id,article_id,summary,impact,created_at',{count:'exact'}).lte('created_at',now.toISOString()).order('article_id').range(a,b),{maxRows:10000}),
  db.from('news_sources').select('id,name'),
  db.from('forecast_reports').select('snapshot').order('created_at',{ascending:false}).limit(1),
  readSharedReportPositionsForJob(),
  db.from('strategy_rule_versions').select('revision').eq('scope','house').is('user_id',null).lte('created_at',now.toISOString()).order('revision',{ascending:false}).limit(1),
  ]);
- if(!articles||!tags||sources.error||previous.error||house.error)throw Error('Report evidence unavailable');
+ if(!articles||sources.error||previous.error||house.error)throw Error('Report evidence unavailable');
+ // The view is lifetime-wide. Restrict every complete page/count to the bounded
+ // selected article IDs, so historical tags cannot exhaust this report's bound.
+ const tags:Array<{article_id:string;summary:string;impact:number}>=[];
+ for(let offset=0;offset<articles.length;offset+=200){
+  const articleIds=articles.slice(offset,offset+200).map(a=>a.id);
+  const batch=await fetchCompletePages((a,b)=>db.from('news_latest_tags').select('article_id,summary,impact',{count:'exact'}).in('article_id',articleIds).lte('created_at',now.toISOString()).order('article_id').range(a,b),{maxRows:200});
+  if(!batch)throw Error('Report analysis unavailable');tags.push(...batch);
+ }
+
  const byArticle=new Map(tags.map(t=>[t.article_id,t])),bySource=new Map((sources.data??[]).map(s=>[s.id,s.name]));
  const evidence:ReportSource[]=articles.flatMap(a=>{const t=byArticle.get(a.id),url=safeEvidenceUrl(a.url),sourceName=bySource.get(a.source_id);return t&&Number.isInteger(t.impact)&&t.impact>=1&&url&&sourceName?[{id:a.id,headline:a.headline,summary:t.summary,url,sourceName,publishedAt:a.published_at,impact:t.impact}]:[];}).slice(0,24).sort((a,b)=>a.id.localeCompare(b.id));
  const ids=new Set(evidence.map(e=>e.id));
@@ -51,5 +60,5 @@ export async function runForecastJob(trigger:'manual'|'scheduled'='scheduled'):P
  if(costMicro(setup.price,result.input,result.output,result.cached,MAX_REPORT_OUTPUT_TOKENS)>maximum)throw Error('Usage exceeds reservation');
  let content:ReportContent|null=null;if(result.text!==null)try{content=validateReport(JSON.parse(result.text),snapshot);}catch{/* Never retain invalid output or model reasoning. */}
  const settle=await db.rpc('forecast_settle',{p_reservation:reservation,p_input:result.input,p_output:result.output,p_cached:result.cached,p_request:result.requestId,p_content:content});if(settle.error)throw Error('Report settlement unavailable');return {status:settle.data?'reported':'invalid',count:settle.data?1:0};
- }catch{if(reservation){const r=await db.rpc('llm_mark_uncertain',{p_reservation:reservation});if(r.error)console.error('Forecast usage fence unavailable');return {status:'uncertain',count:0};}try{await status('Forecast job failed before dispatch. Stored evidence or configuration could not be verified.');}catch{console.error('Forecast status unavailable');}console.error('Forecast job unavailable');return {status:'unavailable',count:0};}
+ }catch{try{if(!await emitAlert({kind:'job_failed',detail:'Forecast processing failed. Stored inputs, reservations or publication could not be verified.'}))console.error('Forecast job failure alert unavailable');}catch{console.error('Forecast job failure alert unavailable');}if(reservation){const r=await db.rpc('llm_mark_uncertain',{p_reservation:reservation});if(r.error)console.error('Forecast usage fence unavailable');return {status:'uncertain',count:0};}try{await status('Forecast job failed before dispatch. Stored evidence or configuration could not be verified.');}catch{console.error('Forecast status unavailable');}console.error('Forecast job unavailable');return {status:'unavailable',count:0};}
 }

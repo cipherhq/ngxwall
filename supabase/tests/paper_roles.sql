@@ -7,7 +7,7 @@ select public.paper_initialize('85000000-0000-4000-8000-000000000002','mine');
 select public.paper_initialize('85000000-0000-4000-8000-000000000003','mine');
 do $$declare t text;r text;f record;p jsonb;k text;bad jsonb;
 begin
- foreach t in array array['paper_accounts','paper_execution_policies','paper_controls','paper_opportunities','paper_proposals','paper_decisions','paper_order_events','paper_fills','paper_ledger','paper_shadow','paper_corporate_cash','paper_valuations','paper_job_claims','paper_engine_controls','paper_work_cursors']loop
+ foreach t in array array['paper_accounts','paper_execution_policies','paper_controls','paper_opportunities','paper_proposals','paper_decisions','paper_order_events','paper_fills','paper_ledger','paper_shadow','paper_corporate_cash','paper_valuations','paper_job_claims','paper_engine_controls','paper_work_cursors','paper_admissions']loop
   if not(select relrowsecurity from pg_class where oid=('public.'||t)::regclass)then raise exception'RLS missing %',t;end if;
   foreach r in array array['anon','authenticated']loop if has_table_privilege(r,'public.'||t,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')then raise exception'Data API open %',t;end if;end loop;
   foreach r in array array['ai_proposer','auto_approver']loop

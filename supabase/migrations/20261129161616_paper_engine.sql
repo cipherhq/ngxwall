@@ -188,6 +188,12 @@ begin
  end;
  return n;
 end$$;
+create table public.paper_admissions(id uuid primary key default gen_random_uuid(),account_id uuid not null references public.paper_accounts(id),opportunity_id uuid not null references public.paper_opportunities(id),created_at timestamptz not null default clock_timestamp());
+alter table public.paper_admissions enable row level security;
+create index paper_admission_scope_idx on public.paper_admissions(account_id,opportunity_id,created_at desc);
+revoke all on public.paper_admissions from public,anon,authenticated,service_role,ai_proposer,auto_approver;
+grant select on public.paper_admissions to service_role;
+create trigger paper_admission_immutable before update or delete on public.paper_admissions for each row execute function public.strategy_reject_mutation();
 create function public.paper_proposal_guard()returns trigger language plpgsql security definer set search_path='' as $$
 declare a public.paper_accounts;o public.paper_opportunities;n integer;rules jsonb;expected timestamptz;cap bigint;
 begin
@@ -200,7 +206,7 @@ begin
  expected:=public.paper_expiry(clock_timestamp());
  if new.created_at>clock_timestamp()or new.created_at<clock_timestamp()-interval'30 seconds'or new.expires_at is distinct from expected or new.rules is null or not public.strategy_rules_valid(new.rules)then raise exception'Invalid immutable proposal';end if;
  if o.side='buy'then
-  if o.created_at<clock_timestamp()-interval'15 minutes'or o.signal->>'score'is null or(o.signal->>'score')::numeric<70 or(o.signal->>'stale')::boolean is distinct from false or(o.signal->>'coverage')::numeric is distinct from 100 or coalesce((o.signal->>'volume')::numeric,0)<=0 or coalesce((o.signal->>'avgDailyValue')::numeric,0)<=0 or o.sector not in('Banking','Telecom','Oil & gas','Industrial goods','Consumer goods','Agriculture','Insurance','Financial services','Healthcare','Real estate')or new.lot_id is not null then raise exception'Complete fresh corroborated signal required';end if;
+  if(o.created_at<clock_timestamp()-interval'15 minutes'and not exists(select 1 from public.paper_admissions receipt where receipt.account_id=a.id and receipt.opportunity_id=o.id and receipt.created_at>=clock_timestamp()-interval'30 seconds'))or o.signal->>'score'is null or(o.signal->>'score')::numeric<70 or(o.signal->>'stale')::boolean is distinct from false or(o.signal->>'coverage')::numeric is distinct from 100 or coalesce((o.signal->>'volume')::numeric,0)<=0 or coalesce((o.signal->>'avgDailyValue')::numeric,0)<=0 or o.sector not in('Banking','Telecom','Oil & gas','Industrial goods','Consumer goods','Agriculture','Insurance','Financial services','Healthcare','Real estate')or new.lot_id is not null then raise exception'Complete fresh corroborated signal required';end if;
   if not exists(select 1 from public.market_eod_prices where market='NGX'and symbol=o.symbol and trade_date=o.observed_date and close=o.limit_price and volume>0)then raise exception'Observed verified close required';end if;
  else
   if new.lot_id is null or not exists(select 1 from public.paper_proposals p join public.paper_opportunities x on x.id=p.opportunity_id where p.id=new.lot_id and p.account_id=a.id and x.symbol=o.symbol and x.side='buy')then raise exception'Exit lot required';end if;
@@ -277,9 +283,11 @@ begin
  if(p_signal->'levels'->>'rulesRevision')::integer is distinct from(select coalesce(max(revision),0)from public.strategy_rule_versions where scope='house')then raise exception'House rules changed; revalidate signal';end if;
  insert into public.paper_opportunities(fingerprint,symbol,side,bucket,sector,observed_date,limit_price,stop,target1,target2,signal,house_rules,house_revision,policy_id)values(p_fingerprint,p_signal->>'symbol','buy',p_bucket,p_signal->>'sector',sigdate,(p_signal->'levels'->>'entry')::numeric,(p_signal->'levels'->>'stop')::numeric,(p_signal->'levels'->>'target1')::numeric,(p_signal->'levels'->>'target2')::numeric,p_signal,house,coalesce((p_signal->'levels'->>'rulesRevision')::integer,0),ep.id)on conflict(fingerprint)do nothing;
  select *into o from public.paper_opportunities where fingerprint=p_fingerprint;
+ if(o.signal-'asOf')is distinct from(p_signal-'asOf')then raise exception'Opportunity changed; new validated identity required';end if;
  select id into pid from public.paper_proposals where account_id=a.id and opportunity_id=o.id;if pid is not null then return pid;end if;
  rules:=public.paper_current_rules(a.id);select coalesce(max(revision),0)into rev from public.strategy_rule_versions where scope=case when a.scope='shared'then'house'else'personal'end and user_id is not distinct from a.user_id;
  qty:=public.paper_safe_quantity(a.id,o.id,rules);if qty<=0 then raise exception'Current safe size unavailable';end if;
+ insert into public.paper_admissions(account_id,opportunity_id)values(a.id,o.id);
  insert into public.paper_proposals(account_id,opportunity_id,quantity,rules,rule_revision,snapshot,expires_at)values(a.id,o.id,qty,rules,rev,public.paper_account_snapshot(a.id),public.paper_expiry(clock_timestamp()))returning id into pid;
  if a.scope='shared'then insert into public.paper_decisions(proposal_id,account_id,action,quantity)values(pid,a.id,'approve',qty);end if;
  return pid;
@@ -408,6 +416,7 @@ begin
  order by x.created_at,x.id limit 200 loop
   scanned:=scanned+1;
   update public.paper_work_cursors set last_created=p.created_at,last_id=p.id where name='exits';
+  begin
   select *into o from public.paper_opportunities where id=p.opportunity_id;select *into a from public.paper_accounts where id=p.account_id;
   perform pg_advisory_xact_lock(hashtextextended('paper-book:'||a.id,0));
   select coalesce(sum(quantity),0),coalesce(sum(basis_minor),0)into qty,basis from public.paper_fills where proposal_id=p.id;
@@ -426,8 +435,10 @@ begin
   elsif px.trade_date>=(select min(trade_date)from public.paper_fills where proposal_id=p.id)+(p.rules->>'timeStopWeeks')::integer*7 then reason:='time';end if;
   if reason is not null then
    if not public.paper_terminal(p.id)then insert into public.paper_order_events(proposal_id,account_id,kind,reason,trade_date)values(p.id,a.id,'canceled','Protective exit canceled entry remainder',px.trade_date)on conflict do nothing;end if;
-   -- A stronger trigger atomically cancels all outstanding profit reservations.
-   for old in select *from public.paper_proposals where lot_id=p.id and public.paper_remaining(id)>0 loop
+   -- Retain an already live safety order across repeated stop/time evaluation.
+   if exists(select 1 from public.paper_proposals safety join public.paper_opportunities safety_o on safety_o.id=safety.opportunity_id where safety.lot_id=p.id and public.paper_remaining(safety.id)>0 and(safety_o.signal->>'reason'='protective'or(reason='time'and safety_o.signal->>'reason'='time')))then continue;end if;
+   -- A stronger trigger cancels only superseded profit reservations.
+   for old in select x.*from public.paper_proposals x join public.paper_opportunities previous_o on previous_o.id=x.opportunity_id where x.lot_id=p.id and public.paper_remaining(x.id)>0 and(previous_o.signal->>'reason'='profit'or(reason='protective'and previous_o.signal->>'reason'='time'))loop
     if exists(select 1 from public.paper_decisions where proposal_id=old.id and action='approve')then insert into public.paper_order_events(proposal_id,account_id,kind,reason,trade_date)values(old.id,a.id,'canceled','Higher-priority protective exit',px.trade_date)on conflict do nothing;
     elsif not exists(select 1 from public.paper_decisions where proposal_id=old.id)then insert into public.paper_decisions(proposal_id,account_id,actor_id,action,quantity)values(old.id,a.id,a.user_id,'cancel',0)on conflict do nothing;end if;
    end loop;
@@ -446,13 +457,18 @@ begin
   if public.paper_terminal(p.id)and not exists(select 1 from public.paper_order_events where proposal_id=p.id and kind='lot_finalized')then insert into public.paper_order_events(proposal_id,account_id,kind,reason,trade_date,details)values(p.id,a.id,'lot_finalized','Actual filled entry anchor',px.trade_date,jsonb_build_object('originalQuantity',qty::text,'basisMinor',basis::text));end if;
   -- Only one live exit for the same lot/trigger is issued. Rejections may retry
   -- on a later session; same-session retries do not create duplicate proposals.
-  if exists(select 1 from public.paper_proposals x join public.paper_opportunities y on y.id=x.opportunity_id where x.lot_id=p.id and y.observed_date=px.trade_date)then continue;end if;
+  if exists(select 1 from public.paper_proposals x join public.paper_opportunities y on y.id=x.opportunity_id where x.lot_id=p.id and y.observed_date=px.trade_date and(reason='profit'or y.signal->>'reason'=reason))then continue;end if;
+  -- Full accounts defer this lot; a normal capacity limit is not a job failure.
+  if(select count(*)from public.paper_proposals pending where pending.account_id=a.id and public.paper_remaining(pending.id)>0)>=least(5,(public.paper_current_rules(a.id)->>'maxApprovalProposals')::integer)then raise exception'Pending proposal limit';end if;
   finger:=md5(p.id||':'||px.trade_date||':'||reason)||md5(reason||':'||px.trade_date||':'||p.id);
   insert into public.paper_opportunities(fingerprint,symbol,side,bucket,sector,observed_date,limit_price,stop,target1,target2,signal,house_rules,house_revision,policy_id)values(finger,o.symbol,'sell',o.bucket,o.sector,px.trade_date,floor(px.close*(1-(select(policy->>'slippageBps')::numeric from public.paper_execution_policies where id=o.policy_id)/10000)*10000)/10000,stop_price,o.target1,o.target2,jsonb_build_object('reason',reason),o.house_rules,o.house_revision,o.policy_id)on conflict do nothing;
   select id into oid from public.paper_opportunities where fingerprint=finger;
-  remaining:=least(remaining,public.paper_safe_quantity(a.id,oid,p.rules));if remaining<=0 then continue;end if;
+  remaining:=least(remaining,public.paper_safe_quantity(a.id,oid,p.rules));if remaining<=0 then raise exception'Exit current safety blocked';end if;
   insert into public.paper_proposals(account_id,opportunity_id,quantity,rules,rule_revision,snapshot,lot_id,allocations,expires_at)values(a.id,oid,remaining,p.rules,p.rule_revision,public.paper_account_snapshot(a.id),p.id,alloc,public.paper_expiry(clock_timestamp()))returning id into pid;
   if a.scope='shared'then insert into public.paper_decisions(proposal_id,account_id,action,quantity)values(pid,a.id,'approve',remaining);end if;n:=n+1;
+  exception when raise_exception then
+   if sqlerrm not in('Pending proposal limit','Exit current safety blocked')then raise;end if;
+  end;
  end loop;
  if scanned<200 then update public.paper_work_cursors set last_created='1970-01-01',last_id='00000000-0000-0000-0000-000000000000'where name='exits';end if;return n;
 end$$;
