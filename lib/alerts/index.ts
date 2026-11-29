@@ -4,7 +4,7 @@ import { requireOwner, requireUser } from '@/lib/auth/session';
 
 export type AlertKind = 'price_import_failed' | 'llm_cap' | 'auth_anomaly' | 'job_failed' | 'protection_unavailable';
 export type AlertEvent = { kind: AlertKind; detail: string };
-export type StoredAlert = AlertEvent & { id: string; created_at: string; acknowledged_at: string | null };
+export type StoredAlert = AlertEvent & { id: string; created_at: string; acknowledged_at: string | null; resolved_at?: string | null };
 export interface AlertSink { send(event: AlertEvent): Promise<boolean> }
 
 const allowed = new Set<AlertKind>(['price_import_failed', 'llm_cap', 'auth_anomaly', 'job_failed', 'protection_unavailable']);
@@ -29,7 +29,7 @@ export async function emitAlert(event: AlertEvent): Promise<boolean> { return in
 export async function getOwnerAlerts(): Promise<StoredAlert[] | null> {
   await requireOwner();
   try {
-    const { data, error } = await adminClient().from('app_operational_alerts').select('id,kind,detail,created_at,acknowledged_at').order('created_at', { ascending: false }).limit(100);
+    const { data, error } = await adminClient().from('app_operational_alerts').select('id,kind,detail,created_at,acknowledged_at,resolved_at').order('created_at', { ascending: false }).limit(100);
     if (error) throw error;
     return data as StoredAlert[];
   } catch { console.error('Operational alerts unavailable'); return null; }
@@ -56,7 +56,7 @@ export async function getWallOperationalAlert(): Promise<{active: boolean | null
     // Preserve the server's microseconds. Rounding to JS milliseconds could
     // falsely resolve a simultaneous failure. Invalid data proves no recovery.
     if (recoveredAt !== undefined && (typeof recoveredAt !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/.test(recoveredAt) || !Number.isFinite(Date.parse(recoveredAt)))) throw new Error('Invalid import status');
-    let query = db.from('app_operational_alerts').select(user.role === 'owner' ? 'id,detail' : 'id').is('acknowledged_at',null);
+    let query = db.from('app_operational_alerts').select(user.role === 'owner' ? 'id,detail' : 'id').is('acknowledged_at',null).is('resolved_at',null);
     if (recoveredAt) query = query.or(`kind.neq.price_import_failed,created_at.gte.${recoveredAt}`);
     const result = await query.order('created_at',{ascending:false}).limit(1);
     if (result.error) throw result.error;

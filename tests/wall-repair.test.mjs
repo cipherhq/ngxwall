@@ -24,10 +24,10 @@ test('heatmap includes every price exactly once despite absent sectors and missi
 });
 function alertFixture() {
  const state={role:'owner',success:'2026-11-29T12:18:37.384224+00:00',failSuccess:false,failAlerts:false,filters:[],selected:[],rows:[]};
- const db={from(table){let fields='',filter='';const q={select(value){fields=value;return q},eq(){return q},is(){return q},or(value){filter=value;state.filters.push(value);return q},order(){return q},async limit(){
+ const db={from(table){let fields='',filter='';const nulls=[];const q={select(value){fields=value;return q},eq(){return q},is(key){nulls.push(key);return q},or(value){filter=value;state.filters.push(value);return q},order(){return q},async limit(){
   if(table==='market_import_runs')return {data:state.success===null?[]:[{observed_at:state.success}],error:state.failSuccess?Error('db'):null};
   state.selected.push(fields);
-  let rows=state.rows.filter(r=>!r.acknowledged_at);
+  let rows=state.rows.filter(r=>nulls.every(key=>!r[key]));
   if(filter){const boundary=filter.split('created_at.gte.')[1];rows=rows.filter(r=>r.kind!=='price_import_failed'||r.created_at>=boundary)}
   return {data:rows.slice().sort((a,b)=>b.created_at.localeCompare(a.created_at)).slice(0,1).map(r=>fields==='id'?{id:r.id}:{id:r.id,detail:r.detail}),error:state.failAlerts?Error('db'):null};
  }};return q}};
@@ -61,9 +61,15 @@ test('success lookup is scoped independently to NGX successful runs',async()=>{
 test('rendered Wall clears recovered banner while showing unknown-sector prices and honest indicators',async()=>{
  const {state,alerts}=alertFixture();state.rows=[failure('2026-11-29T12:09:00.000000+00:00')];
  const components={PageHeading:({title})=>React.createElement('h1',null,title),Card:({title,children})=>React.createElement('section',null,React.createElement('h2',null,title),children),Empty:()=>null,SectionLink:Link};
- const {default:Wall}=load('app/(protected)/page.tsx',{'react/jsx-runtime':jsx,'@/components/market-ui':components,'@/components/market-heatmap':{MarketHeatmap},'@/lib/auth/session':{requireUser:async()=>({role:state.role})},'@/lib/market/missed-run':{detectMissedRuns:async()=>{}},'@/lib/market/queries':{getPublicMarket:async()=>({enabled:true,prices:[row('ALPHA',null)],latestImportFailed:false})},'@/lib/alerts':alerts});
+ const {default:Wall}=load('app/(protected)/page.tsx',{'react/jsx-runtime':jsx,'@/lib/news/queries':{getNews:async()=>({stories:[],hasMore:false,unavailable:false})},'@/components/news-cards':{NewsCards:()=>null},'@/components/market-ui':components,'@/components/market-heatmap':{MarketHeatmap},'@/lib/auth/session':{requireUser:async()=>({role:state.role})},'@/lib/market/missed-run':{detectMissedRuns:async()=>{}},'@/lib/market/queries':{getPublicMarket:async()=>({enabled:true,prices:[row('ALPHA',null)],latestImportFailed:false})},'@/lib/alerts':alerts});
  let html=renderToStaticMarkup(await Wall());assert.doesNotMatch(html,/status-banner|Historical failure/);assert.match(html,/Unclassified/);assert.match(html,/₦108\.00/);assert.match(html,/verified sources are connected/);assert.match(html,/href="\/screener"/);
  state.rows.push(failure('2026-11-29T12:19:00.000000+00:00'));html=renderToStaticMarkup(await Wall());assert.match(html,/Historical failure/);
  state.role='member';html=renderToStaticMarkup(await Wall());assert.match(html,/An operational event needs attention/);assert.doesNotMatch(html,/Historical failure/);
  state.role='owner';state.failSuccess=true;html=renderToStaticMarkup(await Wall());assert.match(html,/Operational status is temporarily unavailable/);
+});
+
+test('resolved news failures do not drive Wall status or change history',async()=>{
+ const {state,alerts}=alertFixture();state.rows=[{...failure('2026-11-29T13:00:00Z','job_failed'),resolved_at:'2026-11-29T13:30:00Z'}];
+ const before=JSON.stringify(state.rows);assert.equal((await alerts.getWallOperationalAlert()).active,false);assert.equal(JSON.stringify(state.rows),before);
+ state.rows.push(failure('2026-11-29T13:40:00Z','auth_anomaly'));assert.equal((await alerts.getWallOperationalAlert()).active,true);
 });

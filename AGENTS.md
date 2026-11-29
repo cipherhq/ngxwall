@@ -17,7 +17,7 @@ Use Supabase, GitHub, and Vercel MCP wherever they can read, validate, or apply 
 
 ## Owner decisions
 
-All product decisions belong to the owner. If features, UX, wording, sources, weights, costs, or anything user facing is unspecified here or in DESIGN.md, stop and ask the owner. Engineering details may be decided by the implementer. Continue automatically unless a gate fails three times, a cost is involved, or a product decision is needed.
+For product details not covered here or in DESIGN.md, choose the option that best matches the mockups and existing owner decisions, record it in the spec under Assumptions, and continue. Stop and ask only for new costs beyond existing authorization, weaker security or privacy, deletion of data, or irreversible actions. Engineering details may be decided by the implementer. Continue automatically unless a gate fails three times. Existing authorization includes the USD 3 daily LLM cap with maximum-cost reservations and fail-closed accounting; it does not authorize paid Vercel features.
 
 ## Graphify
 

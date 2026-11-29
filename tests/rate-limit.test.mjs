@@ -84,6 +84,11 @@ test('scheduler GET requires authorization, IP and service write quotas', async 
   assert.equal(result.status,401); assert.equal(calls.length,1); assert.equal(calls[0].rules.auth,true); assert.equal(calls[0].rules.write,false);
   calls.length=0; result=await proxy(req('/api/internal/ngx-eod','GET','Bearer test-secret'));
   assert.equal(result.status,200); assert.equal(calls.length,2); assert.equal(calls[0].rules.auth,true); assert.equal(calls[1].id,'service:ngx-eod'); assert.equal(calls[1].rules.write,true);
+  calls.length=0; result=await proxy(req('/api/internal/news','GET','Bearer test-secret')); assert.equal(result.status,200); assert.equal(calls.length,2); assert.equal(calls[1].id,'service:news'); assert.equal(calls[1].rules.write,true);
+  calls.length=0; result=await proxy(req('/api/internal/news/tag','GET','Bearer test-secret')); assert.equal(result.status,200); assert.equal(calls.length,2); assert.equal(calls[1].id,'service:news-tag');
+  calls.length=0; result=await proxy(req('/api/internal/news/unknown','GET','Bearer test-secret')); assert.equal(result.status,200); assert.equal(calls.length,0);
+  calls.length=0; result=await proxy(req('/api/internal/news','GET','Bearer invalid')); assert.equal(result.status,401); assert.equal(calls.length,1);
+  calls.length=0; result=await proxy(req('/api/internal/news/refresh','POST','Bearer test-secret')); assert.equal(result.status,401); assert.equal(calls.length,0);
   calls.length=0; result=await proxy(req('/api/internal/ngx-eod/other','POST','Bearer test-secret')); assert.equal(result.status,401); assert.equal(calls.length,0);
   calls.length=0; result=await proxy(req('/api/internal/ngx-eod','POST','Bearer test-secret')); assert.equal(result.status,401); assert.equal(calls.length,0);
   calls.length=0; decision={status:'limited',retryAfter:12}; result=await proxy(req('/api/internal/ngx-eod','GET','Bearer test-secret')); assert.equal(result.status,429); assert.equal(calls.length,1);
