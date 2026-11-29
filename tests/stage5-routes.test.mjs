@@ -10,6 +10,7 @@ function fixture(){const state={owner:false,authorized:false,paperFail:false,cal
  '@/lib/auth/supabase':{appOrigin:()=> 'https://ngxwall.vercel.app'},
  '@/lib/market/scheduler-auth.mjs':{isSchedulerAuthorized:()=>state.authorized},
  '@/lib/paper/engine':{runPaperJobs:async()=>{state.calls.push('paper');if(state.paperFail)throw Error('private diagnostic');return{status:'processed'}}},
+ '@/lib/performance/jobs':{runPerformanceJobs:async()=>{state.calls.push('performance');return{status:'processed'};}},
  '@/lib/reports/runner':{runForecastJob:async(trigger)=>{state.calls.push(`forecast:${trigger}`);return{status:'reported'}}},
  '@/lib/alerts':{emitAlert:async(event)=>{state.calls.push(event);return true}},
  };const request=(options={})=>({method:'GET',headers:new Headers({origin:'https://ngxwall.vercel.app'}),nextUrl:{search:''},text:async()=>'',...options});return{state,deps,request};}
@@ -18,7 +19,7 @@ test('Stage 5 scheduler rejects unauthorized, HEAD and query requests before all
  assert.equal((await route.GET(request())).status,401);state.authorized=true;
  assert.equal((await route.GET(request({method:'HEAD'}))).status,401);
  assert.equal((await route.GET(request({nextUrl:{search:'?force=1'}}))).status,400);assert.deepEqual(state.calls,[]);
- const result=await route.GET(request());assert.equal(result.headers['Cache-Control'],'no-store');assert.deepEqual(state.calls,['paper','forecast:scheduled']);
+ const result=await route.GET(request());assert.equal(result.headers['Cache-Control'],'no-store');assert.deepEqual(state.calls,['paper','forecast:scheduled','performance']);
  state.calls.length=0;state.paperFail=true;assert.equal((await route.GET(request())).status,503);assert.equal(state.calls[0],'paper');assert.equal(state.calls.length,2);assert.equal(state.calls[1].kind,'job_failed');assert.doesNotMatch(JSON.stringify(state.calls),/private diagnostic/);
 });
 test('Manual paper and Forecast paths enforce actual owner, same origin and empty bounded requests',async()=>{
