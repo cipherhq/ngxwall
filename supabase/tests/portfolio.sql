@@ -63,6 +63,20 @@ begin
  begin update public.portfolio_holding_revisions set quantity=0 where id=h;raise exception 'History mutated';exception when raise_exception then if sqlerrm='History mutated'then raise;end if;end;
  if(select count(*)from public.paper_fills)<>0 then raise exception 'Manual portfolio created paper trade';end if;
 end$$;
+-- A known source date is not evidence of an eligible close. Keep the Portfolio
+-- last-known date for Price unavailable, but never label it a Goal mark date.
+insert into auth.users(id)values('77000000-0000-4000-8000-000000000005');
+insert into public.app_allowlist(user_id,email,role,status)values('77000000-0000-4000-8000-000000000005','portfolio-invalid-date@synthetic.test','member','active');
+insert into public.market_instruments(market,symbol,currency,name)values('NGX','PORTINVALID','NGN','Synthetic unverified close');
+insert into public.market_calendar(market,calendar_date,is_trading_day)values('NGX',(clock_timestamp()at time zone'Africa/Lagos')::date-1,false)on conflict(market,calendar_date)do update set is_trading_day=false;
+insert into public.market_eod_prices(market,symbol,currency,trade_date,close,source_url,imported_at)values('NGX','PORTINVALID','NGN',(clock_timestamp()at time zone'Africa/Lagos')::date-1,123.4567,'https://synthetic.test/unverified-date',clock_timestamp());
+do $$declare u uuid:='77000000-0000-4000-8000-000000000005';today text:=(clock_timestamp()at time zone'Africa/Lagos')::date::text;s jsonb;g jsonb;begin
+ perform public.portfolio_save_revision(u,'holding',jsonb_build_object('symbol','PORTINVALID','quantity','1','totalCost','100','asOf',today,'expectedRevision',null));
+ perform public.portfolio_save_revision(u,'cash',jsonb_build_object('amount','0','asOf',today,'expectedRevision',null));
+ s:=public.portfolio_read_state(u);g:=public.portfolio_read_goal(u);
+ if s->'positions'->0->>'price'is not null or s->'positions'->0->>'value'is not null or s->'positions'->0->>'tradeDate'<>(today::date-1)::text or s->>'totalValue'is not null then raise exception 'Unavailable mark lost last-known date or fabricated value';end if;
+ if g->'markDates'<>'[]'::jsonb or g->>'currentValue'is not null then raise exception 'Known invalid source date labelled as eligible Goal close';end if;
+end$$;
 -- Browser roles and restricted agents cannot read, mutate or invoke private RPCs.
 do $$declare t text;r text;f record;begin
  foreach t in array array['portfolio_holding_revisions','portfolio_cash_revisions','portfolio_goal_revisions','portfolio_goal_valuations']loop
