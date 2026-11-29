@@ -12,7 +12,7 @@ export default async function Stock({searchParams}:{searchParams:Promise<{symbol
   const {symbol,period} = await searchParams;
   const [stock,history,news,signal] = typeof symbol === 'string' ? await Promise.all([getPublicStock(symbol),getPublicStockHistory(symbol),getNews({symbol,limit:10}),getSignal(symbol)]) : [null,[],{stories:[],unavailable:false},null];
   const periods={'1M':1,'3M':3,'6M':6,'1Y':12,'5Y':60} as const;
-  const selected=period&&period in periods?period as keyof typeof periods:'3M';
+  const selected=typeof period==='string'&&Object.hasOwn(periods,period)?period as keyof typeof periods:'3M';
   const cutoff=history.length?new Date(history[history.length-1].tradeDate+'T00:00:00Z'):null;
   if(cutoff)cutoff.setUTCMonth(cutoff.getUTCMonth()-periods[selected]);
   const visibleHistory=cutoff?history.filter(p=>p.tradeDate>=cutoff.toISOString().slice(0,10)):history;

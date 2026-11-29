@@ -27,7 +27,7 @@ export function harness(f=fixture()){
  '@/lib/paper/queries':{getPaperState:async scope=>{f.calls.push(['paper',f.user?.id,[scope]]);if(!f.user)throw Error('Sign in required');return {...f.paper,scope};}},
  '@/lib/race/queries':{getRaceState:async scope=>{f.calls.push(['race',scope]);return {scope,unavailable:false,reasons:[],asOf:null,interval:null,rows:[],sinceInception:[],definition:'No comparable genuine observations.'};}},
  '@/app/(protected)/paper/actions':{decidePaper:async()=>{},startPaper:async()=>{},pausePaper:async()=>{},proposePaper:async()=>{}},
- '@/lib/outcomes/queries':{getOutcomeScorecard:async()=>({unavailable:false,similar:null,asOf:null,policyVersion:'fixture',mature:0,counts:{target:0,stop:0,horizon:0,pending:0,unfilled:0,incomplete:0},items:[],targetHitRate:null,averageGrossReturnPct:null})},
+ '@/lib/outcomes/queries':{getVetoState:async()=>({unavailable:true}),getOutcomeScorecard:async()=>({unavailable:false,similar:null,asOf:null,policyVersion:'fixture',mature:0,counts:{target:0,stop:0,horizon:0,pending:0,unfilled:0,incomplete:0},items:[],targetHitRate:null,averageGrossReturnPct:null})},
  '@/lib/signals/policy.mjs':{MACRO_IMPACT_MAP:[]},
  };
  function load(path){if(cache.has(path))return cache.get(path);const source=ts.transpileModule(readFileSync(new URL('../'+path,import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022,esModuleInterop:true}}).outputText;const exports={};cache.set(path,exports);const resolve=name=>{

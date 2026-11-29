@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync,writeFileSync,mkdirSync} from 'node:fs';
 import {fixture,populated,harness} from './stage7-ui.test.mjs';
-const screens=['','news','screener','stock','why','forecast','paper'];
+const screens=['','news','screener','stock','why','forecast','paper','paper/mine'];
 function realistic(){
  const f=populated();f.user.email='owner@example.test';f.portfolio.positions[0].name='Alpha Company';f.portfolio.positions[0].quantity='100';f.goal.currentValue='1142000.00';f.goal.progressPct='14.200000';f.goal.goal.startValue='1000000.00';f.goal.goal.targetValue='2000000.00';f.goal.history[0].value='1100000.00';f.goal.history[1].value='1142000.00';f.paper.account={id:'synthetic-paper',openedAt:'2026-11-24T10:00:00Z',availableCash:'850000.00',reservedCash:'100000.00',cash:'950000.00',openingCash:'1000000.00',equity:'1040000.00',realizedPnl:'10000.00',unrealizedPnl:'30000.00',drawdown:'2.00',valuationDate:'2026-11-24',paused:false};
  f.news[0].headline='Alpha Company publishes quarterly results';
@@ -27,7 +27,24 @@ test('render seven real page types in populated and unavailable states only when
  if(process.env.VISUAL_RENDER!=='1')return;
  const dir='/private/tmp/ngxwall-visual-fidelity';mkdirSync(dir,{recursive:true});
  const css=readFileSync(new URL('../app/globals.css',import.meta.url),'utf8').replace(/@import "tailwindcss";/,'')+readFileSync(new URL('../app/visual-system.css',import.meta.url),'utf8');
- for(const state of ['populated','empty'])for(const name of screens){const f=state==='populated'?realistic():fixture();f.path='/'+name;const h=harness(f),html=await h.shell(`app/(protected)/${name?name+'/':''}page.tsx`,{symbol:'ALPHA'});writeFileSync(`${dir}/${name||'wall'}-${state}.html`,`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SYNTHETIC visual fixture</title><style>${css}</style></head><body><div style="position:fixed;right:4px;bottom:76px;z-index:100;background:#151b23;font:10px Inter;color:#c9d1d9;padding:2px 6px">SYNTHETIC LOCAL FIXTURE</div>${html}</body></html>`);}
+ for(const state of ['populated','empty'])for(const name of screens){const f=state==='populated'?realistic():fixture();f.path='/'+name;const h=harness(f),html=await h.shell(`app/(protected)/${name?name+'/':''}page.tsx`,name==='stock'||name==='why'?{symbol:'ALPHA'}:{});writeFileSync(`${dir}/${(name||'wall').replace('/','-')}-${state}.html`,`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SYNTHETIC visual fixture</title><style>${css}</style></head><body><div style="position:fixed;right:4px;bottom:76px;z-index:100;background:#151b23;font:10px Inter;color:#c9d1d9;padding:2px 6px">SYNTHETIC LOCAL FIXTURE</div>${html}</body></html>`);}
  // Strip executable reference material; preserve only static visual markup/styles.
  for(const name of ['Desktop','Main','News','Screener','Stock','Why','Forecast','Paper']){const source=readFileSync(new URL(`../design/mockups/${name}.dc.html`,import.meta.url),'utf8').replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,'').replace(/<\/?(?:x-dc|helmet)[^>]*>/g,'');writeFileSync(`${dir}/reference-${name.toLowerCase()}.html`,source);}
+});
+
+test('Stock period query rejects inherited keys and selects only observed closes',async()=>{
+ const f=populated();f.signals=[];f.history=[{tradeDate:'2025-01-02',price:90},{tradeDate:'2026-09-01',price:100},{tradeDate:'2026-11-20',price:105},{tradeDate:'2026-11-24',price:108}];
+ for(const period of ['toString','constructor','__proto__','invalid']){
+  const html=await harness(f).page('app/(protected)/stock/page.tsx',{symbol:'ALPHA',period});
+  assert.match(html,/Verified closing prices from 2026-09-01 to 2026-11-24/);assert.doesNotMatch(html,/NaN|Invalid Date/);
+ }
+ const html=await harness(f).page('app/(protected)/stock/page.tsx',{symbol:'ALPHA',period:'1M'});
+ assert.match(html,/Verified closing prices from 2026-11-20 to 2026-11-24/);
+});
+
+test('Wall sector coverage keeps an amber Stale badge with the actual as-of date',async()=>{
+ const f=realistic();f.market.prices[0].stale=true;
+ const html=await harness(f).page('app/(protected)/page.tsx');
+ assert.match(html,/class="stale-badge">Stale<\/span> · As of Close, Nov 24/);
+ assert.match(html,/Market-cap weights unavailable; neutral groups shown/);
 });
