@@ -26,9 +26,9 @@ test('tag read failure retains headlines; tag-dependent filters fail visibly',as
 test('reader authorization precedes every privileged query; holdings never reads another user',async()=>{const f=newsFixture();assert.equal((await f.query.getNews({type:'holdings'})).stories.length,0);assert.equal(f.reads.length,0);f.setUnauthorized();await assert.rejects(f.query.getNews(),/login/);assert.equal(f.reads.length,0);await assert.rejects(f.query.getNewsSourceStatus(),/owner/);});
 test('tag filters use latest validated tags and exact ticker JSON match',async()=>{const f=newsFixture();f.tables.news_latest_tags.push({id:'tag',article_id:'article',summary:'Our summary',impact:4,why:'Evidence',sentiment:0,tickers:[{symbol:'ZENITHBANK',direction:'neutral'}],created_at:'2026-11-29T12:00:00Z'});assert.equal((await f.query.getNews({symbol:'ZENITHBANK',minImpact:3})).stories.length,1);assert.equal((await f.query.getNews({symbol:'ZENITH',minImpact:3})).stories.length,0);assert.equal((await f.query.getNews({type:'filing'})).stories.length,0);});
 test('source ingestion claims before fetch, fences result and records failure without raw detail',async()=>{
- const calls=[];let fail=false;const db={from(){return{select(){return this},eq(){return this},order(){return this},limit:async()=>({data:[{id:'one',failures:0}],error:null})}},async rpc(name,args){calls.push({name,args});return{data:name==='news_claim_source'?'token':name==='news_finish_source'?2:true,error:null}}};
+ const calls=[];let fail=false;const db={from(){return{select(){return this},eq(){return this},order(){return this},limit:async()=>({data:[{id:'one',failures:0}],error:null})}},async rpc(name,args){calls.push({name,args});return{data:name==='news_claim_source_context'?{token:'token',etag:null,last_modified:null}:name==='news_finish_source_context'?2:true,error:null}}};
  const runner=load('lib/news/ingest.ts',{'server-only':{},'@/lib/auth/supabase':{adminClient:()=>db},'./rss.mjs':{downloadFeed:async(source,options)=>{await options.beforeFetch();calls.push({name:'fetch'});if(fail)throw Error('secret body');return{records:[{}],notModified:false,rejected:0,etag:null,lastModified:null}},retryDelay:()=>1800}});
- let r=await runner.runNewsIngestion();assert.equal(r.inserted,2);assert.deepEqual(calls.map(x=>x.name),['news_claim_source','news_admit_source','fetch','news_finish_source']);
+ let r=await runner.runNewsIngestion();assert.equal(r.inserted,2);assert.deepEqual(calls.map(x=>x.name),['news_claim_source_context','news_admit_source','fetch','news_finish_source_context']);
  calls.length=0;fail=true;r=await runner.runNewsIngestion();assert.equal(r.failed,1);assert.equal(calls.at(-1).name,'news_fail_source');assert.doesNotMatch(JSON.stringify(calls),/secret body/);
 });
 test('scheduler auth and owner refresh origin checks block jobs before execution',async()=>{
@@ -40,7 +40,7 @@ test('scheduler auth and owner refresh origin checks block jobs before execution
 test('failed admission and claim storage never send an RSS request',async()=>{
  for(const mode of ['claim-error','denied']){
   let sends=0;
-  const db={from(){return{select(){return this},eq(){return this},order(){return this},limit:async()=>({data:[{id:'one',failures:0}],error:null})}},async rpc(name){return{data:name==='news_claim_source'?'token':false,error:mode==='claim-error'&&name==='news_claim_source'?Error('db'):null}}};
+  const db={from(){return{select(){return this},eq(){return this},order(){return this},limit:async()=>({data:[{id:'one',failures:0}],error:null})}},async rpc(name){return{data:name==='news_claim_source_context'?{token:'token',etag:null,last_modified:null}:false,error:mode==='claim-error'&&name==='news_claim_source_context'?Error('db'):null}}};
   const runner=load('lib/news/ingest.ts',{'server-only':{},'@/lib/auth/supabase':{adminClient:()=>db},'./rss.mjs':{downloadFeed:async(source,options)=>{await options.beforeFetch();sends++;throw Error('should not send')},retryDelay:()=>1800}});
   if(mode==='claim-error')await assert.rejects(runner.runNewsIngestion(),/claim/);else await runner.runNewsIngestion();assert.equal(sends,0);
  }
@@ -73,4 +73,11 @@ test('a cluster losing its qualifying tag between pagination and projection is o
  const matching={id:'tag',article_id:'article',summary:'Matching',impact:5,why:'Evidence',sentiment:0,tickers:[{symbol:'ZENITHBANK',direction:'neutral'}],created_at:'2026-11-29T12:00:00Z'};
  Object.defineProperty(f.tables,'news_latest_tags',{get(){return tagReads++===0?[matching]:[]}});
  const result=await f.query.getNews({symbol:'ZENITHBANK',minImpact:5});assert.equal(result.unavailable,false);assert.equal(result.stories.length,0);
+});
+
+
+test('ingestion uses claim-returned validators after the one-time format transition',async()=>{
+ let effective,sends=0;const db={from(){return{select(){return this},eq(){return this},order(){return this},limit:async()=>({data:[{id:'one',failures:0,etag:'old-before-claim',last_modified:'old-time'}],error:null})}},async rpc(name){return{data:name==='news_claim_source_context'?{token:'token',etag:null,last_modified:null}:name==='news_finish_source_context'?0:true,error:null}}};
+ const runner=load('lib/news/ingest.ts',{'server-only':{},'@/lib/auth/supabase':{adminClient:()=>db},'./rss.mjs':{downloadFeed:async(source,options)=>{effective=source;await options.beforeFetch();sends++;return{records:[],notModified:false,rejected:0,etag:'new',lastModified:null}},retryDelay:()=>1800}});
+ await runner.runNewsIngestion();assert.equal(effective.etag,null);assert.equal(effective.last_modified,null);assert.equal(sends,1);
 });

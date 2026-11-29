@@ -3,7 +3,7 @@ import { adminClient } from '@/lib/auth/supabase';
 import { requireOwner, requireUser } from '@/lib/auth/session';
 import { unstable_noStore as noStore } from 'next/cache';
 import { fetchCompletePages } from '@/lib/market/pagination.mjs';
-export type NewsTag={summary:string;impact:number;why:string;sentiment:number;tickers:Array<{symbol:string;direction:'up'|'down'|'neutral'}>};
+export type NewsTag={summary:string;impact:number;why:string;sentiment:number;sectors:string[];eventType:string;tickers:Array<{symbol:string;direction:'up'|'down'|'neutral'}>};
 export type NewsStory={id:string;headline:string;publishedAt:string;sources:Array<{name:string;url:string;type:string}>;tag:NewsTag|null;sourceCount:number;independentSourceCount:number;scoreEligible:boolean};
 export type NewsResult={stories:NewsStory[];hasMore:boolean;unavailable:boolean;analysisUnavailable?:boolean};
 type Options={type?:string;minImpact?:number;page?:number;symbol?:string;limit?:number};
@@ -30,7 +30,7 @@ export async function getNews(options:Options={}):Promise<NewsResult>{
   const selected=clusterRows.slice(0,limit);if(!selected.length)return empty;
   const articles=await fetchCompletePages((start,end)=>db.from('news_articles').select('id,source_id,cluster_id,headline,url,published_at',{count:'exact'}).in('cluster_id',selected.map(c=>c.id)).order('published_at',{ascending:false}).order('id').range(start,end),{maxRows:10000});
   if(!articles)throw Error('News provenance unavailable');
-  const tags=await fetchCompletePages((start,end)=>db.from('news_latest_tags').select('article_id,summary,impact,why,sentiment,tickers,created_at',{count:'exact'}).in('article_id',articles.map(a=>a.id)).order('created_at',{ascending:false}).order('id').range(start,end),{maxRows:10000});
+  const tags=await fetchCompletePages((start,end)=>db.from('news_latest_tags').select('article_id,summary,impact,why,sentiment,sectors,event_type,tickers,created_at',{count:'exact'}).in('article_id',articles.map(a=>a.id)).order('created_at',{ascending:false}).order('id').range(start,end),{maxRows:10000});
   const analysisUnavailable=!tags;
   if(analysisUnavailable){
    console.error('Stored news analysis unavailable');
@@ -53,7 +53,7 @@ export async function getNews(options:Options={}):Promise<NewsResult>{
    // A newer tag can arrive between the page RPC and this projection. Never
    // show an unqualified/pending card inside a tag-filtered result.
    if((impact!==null||symbol)&&!tagRow)return [];
-   const tag:NewsTag|null=tagRow?{summary:tagRow.summary,impact:tagRow.impact,why:tagRow.why,sentiment:Number(tagRow.sentiment),tickers:tagRow.tickers}:null;
+   const tag:NewsTag|null=tagRow?{summary:tagRow.summary,impact:tagRow.impact,why:tagRow.why,sentiment:Number(tagRow.sentiment),sectors:tagRow.sectors??[],eventType:tagRow.event_type??'other',tickers:tagRow.tickers}:null;
    return [{id:cluster.id,headline:cluster.headline,publishedAt:cluster.latest_published_at,sources:provenance,tag,sourceCount:new Set(members.map(a=>a.source_id)).size,independentSourceCount:groups.size,scoreEligible:groups.size>=2&&members.some(a=>sourceMap.get(a.source_id)?.source_type!=='social')}];
   });
   return {stories,hasMore:clusterRows.length>limit,unavailable:false,analysisUnavailable};

@@ -15,20 +15,25 @@ begin
 end $$;
 insert into public.news_clusters(id,headline,normalized_headline,first_published_at,latest_published_at) values('60000000-0000-4000-8000-000000000001','Synthetic Claude55','synthetic claude55',now(),now());
 insert into public.news_articles(id,source_id,cluster_id,headline,url,published_at,item_key,first_seen_at)
-select ('61000000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid,'punch','60000000-0000-4000-8000-000000000001','Synthetic Claude55 '||n,'https://punchng.com/synthetic-claude55-'||n,now()+n*interval '1 second',lpad((100+n)::text,64,'0'),now()+n*interval '1 second' from generate_series(1,8)n;
+select ('61000000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid,'punch','60000000-0000-4000-8000-000000000001','Synthetic Claude55 '||n,'https://punchng.com/synthetic-claude55-'||n,now()-n*interval '1 second',lpad((100+n)::text,64,'0'),now()-n*interval '1 second' from generate_series(1,8)n;
+insert into auth.users(id) values('30000000-0000-4000-8000-000000000001');
+insert into public.app_allowlist(user_id,email,role,status) values('30000000-0000-4000-8000-000000000001','owner@pricing.test','owner','active');
+select public.news_start_quality_pass('30000000-0000-4000-8000-000000000001');
+create function pg_temp.reserve(a uuid,p text,m text,v text) returns uuid language sql as $$select public.llm_reserve_quality(a,p,m,v,'rss-context-v2',null)$$;
 do $$
 declare r uuid; actual bigint; old_version text;
 begin
- if (select id from public.news_pending_tag_articles())<>'61000000-0000-4000-8000-000000000001'::uuid then raise exception 'Queue not oldest first';end if;
- if public.llm_reserve('61000000-0000-4000-8000-000000000001','anthropic','claude-haiku-5-5','2026-11-29-standard') is not null then raise exception 'New model under old version allowed';end if;
- if public.llm_reserve('61000000-0000-4000-8000-000000000001','anthropic','claude-haiku-5-5','unknown') is not null then raise exception 'Unknown version allowed';end if;
- r:=public.llm_reserve('61000000-0000-4000-8000-000000000001','anthropic','claude-haiku-5-5','2026-11-29-claude55');
+ if (select id from public.news_quality_pending_article())<>'61000000-0000-4000-8000-000000000008'::uuid then raise exception 'Queue not oldest first';end if;
+ if pg_temp.reserve('61000000-0000-4000-8000-000000000001','anthropic','claude-haiku-5-5','2026-11-29-standard') is not null then raise exception 'New model under old version allowed';end if;
+ if pg_temp.reserve('61000000-0000-4000-8000-000000000001','anthropic','claude-haiku-5-5','unknown') is not null then raise exception 'Unknown version allowed';end if;
+ r:=pg_temp.reserve('61000000-0000-4000-8000-000000000001','anthropic','claude-haiku-5-5','2026-11-29-claude55');
  if r is null or (select maximum_micro from public.llm_reservations where id=r)<>504000 then raise exception 'Haiku reservation failed';end if;
  perform public.llm_settle(r,100001,1000,100000,'claude55-synthetic-request',null);
  select cost_micro into actual from public.llm_usage_ledger where reservation_id=r;if actual<>7501 then raise exception 'Measured tier did not settle';end if;
  if (select pricing_version from public.llm_reservations where id=r)<>'2026-11-29-claude55' then raise exception 'Version lost';end if;
  -- A pre-upgrade version remains intact and can settle after this migration.
- r:=public.llm_reserve('61000000-0000-4000-8000-000000000002','anthropic','claude-haiku-4-5-20251001','2026-11-29-standard');
+ insert into public.llm_reservations(article_id,wat_day,provider,model,pricing_version,maximum_micro,state) values('61000000-0000-4000-8000-000000000002',(clock_timestamp() at time zone 'Africa/Lagos')::date,'anthropic','claude-haiku-4-5-20251001','2026-11-29-standard',208000,'reserved') returning id into r;
+ update public.llm_days set reserved_micro=reserved_micro+208000 where wat_day=(clock_timestamp() at time zone 'Africa/Lagos')::date;
  if r is null then raise exception 'Legacy test claim unavailable';end if;
  perform public.llm_mark_uncertain(r);perform public.llm_settle(r,100,100,0,'legacy-after-upgrade',null);
  if (select pricing_version from public.llm_reservations where id=r)<>'2026-11-29-standard' or (select cost_micro from public.llm_usage_ledger where reservation_id=r)<>600 then raise exception 'Historical settlement changed';end if;

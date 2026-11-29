@@ -6,7 +6,7 @@ const item=(title='Example &amp; headline',link='https://punchng.com/example/',d
 const rss=items=>`<?xml version="1.0"?><rss version="2.0"><channel>${items}</channel></rss>`;
 const source={feed_url:'https://rss.punchng.com/v1/category/latest_news',feed_hosts:['rss.punchng.com'],article_hosts:['punchng.com'],etag:'"known"',last_modified:'Sun, 29 Nov 2026 10:00:00 GMT'};
 test('RSS and Atom extract only permitted attributed text with actual dates',()=>{
- const {records}=parseFeed(rss(item()),['punchng.com'],now);assert.equal(records[0].headline,'Example & headline');assert.equal(records[0].publishedAt,'2026-11-29T11:00:00.000Z');assert.equal(Object.keys(records[0]).length,5);assert.doesNotMatch(JSON.stringify(records),/PRIVATE/);
+ const {records}=parseFeed(rss(item()),['punchng.com'],now);assert.equal(records[0].headline,'Example & headline');assert.equal(records[0].publishedAt,'2026-11-29T11:00:00.000Z');assert.equal(Object.keys(records[0]).length,6);assert.equal(records[0].excerpt,'PRIVATE ARTICLE TEXT');
  const atom='<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>Atom</title><link href="https://punchng.com/atom/"/><published>2026-11-29T10:00:00Z</published></entry></feed>';
  assert.equal(parseFeed(atom,['punchng.com'],now).records[0].headline,'Atom');
 });

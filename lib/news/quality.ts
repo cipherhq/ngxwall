@@ -1,0 +1,9 @@
+import 'server-only';
+import {requireOwner} from '@/lib/auth/session';
+import {adminClient} from '@/lib/auth/supabase';
+import {unstable_noStore as noStore} from 'next/cache';
+export type QualityStatus={unavailable:boolean;started:boolean;version:string;cutoff:string|null;totalArticles:number;totalStories:number;attempted:number;remaining:number;valid:number;invalid:number;uncertain:number;inFlight:number;completed:boolean;contextArticles:number;contextUsedArticles:number;beforeTagged:number;afterTagged:number;pending:number;beforeSectors:number;beforeTickers:number;afterSectors:number;afterTickers:number;beforeSectorStories:number;beforeTickerStories:number;afterSectorStories:number;afterTickerStories:number};
+const empty=():QualityStatus=>({unavailable:true,started:false,version:'rss-context-v2',cutoff:null,totalArticles:0,totalStories:0,attempted:0,remaining:0,valid:0,invalid:0,uncertain:0,inFlight:0,completed:false,contextArticles:0,contextUsedArticles:0,beforeTagged:0,afterTagged:0,pending:0,beforeSectors:0,beforeTickers:0,afterSectors:0,afterTickers:0,beforeSectorStories:0,beforeTickerStories:0,afterSectorStories:0,afterTickerStories:0});
+/** The caller's server action enforces same-origin and normal write limits. */
+export async function startQualityPass():Promise<void>{const owner=await requireOwner();const r=await adminClient().rpc('news_start_quality_pass',{p_actor:owner.id});if(r.error)throw Error('Quality pass cannot start until prior usage is settled or reconciled.');}
+export async function getQualityStatus():Promise<QualityStatus>{const owner=await requireOwner();noStore();try{const r=await adminClient().rpc('news_quality_status',{p_actor:owner.id});if(r.error||!r.data||typeof r.data!=='object'||r.data.version!=='rss-context-v2')throw Error('Quality status unavailable');return {...r.data,unavailable:false} as QualityStatus;}catch{console.error('News quality status unavailable');return empty();}}

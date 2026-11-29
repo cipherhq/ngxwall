@@ -1,6 +1,6 @@
 import 'server-only';
 import {adminClient} from '@/lib/auth/supabase';
-import {config,costMicro,makePrompt,validateTag,MAX_OUTPUT_TOKENS,PRICING_VERSION,type Tag} from '@/lib/llm/policy.mjs';
+import {config,costMicro,makePrompt,validateTag,MAX_OUTPUT_TOKENS,PRICING_VERSION,TAGGING_POLICY_VERSION,TAG_SECTORS,type PromptArticle,type Tag} from '@/lib/llm/policy.mjs';
 import {openaiProvider,anthropicProvider} from '@/lib/llm/providers';
 import {fetchCompletePages} from '@/lib/market/pagination.mjs';
 export type TagRun={status:'paused'|'idle'|'tagged'|'invalid'|'uncertain'|'unavailable';count:number};
@@ -14,19 +14,19 @@ export async function runPendingNewsTags():Promise<TagRun>{
   if(safety.error)throw Error('Budget safety unavailable');
   if(safety.data!==false)return {status:'paused',count:0};
   const [articleRows,instruments]=await Promise.all([
-   db.rpc('news_pending_tag_articles'),
-   fetchCompletePages((start,end)=>db.from('market_instruments').select('symbol,sector',{count:'exact'}).eq('market','NGX').order('symbol').range(start,end),{maxRows:2000}),
+   db.rpc('news_quality_pending_article'),
+   fetchCompletePages((start,end)=>db.from('market_instruments').select('symbol,name',{count:'exact'}).eq('market','NGX').order('symbol').range(start,end),{maxRows:2000}),
   ]);
   if(articleRows.error||!instruments)throw Error('Tagging data unavailable');
-  const article=(articleRows.data as Array<{id:string;headline:string}>|null)?.[0];
+  const article=(articleRows.data as PromptArticle[]|null)?.[0];
   if(!article)return {status:'idle',count:0};
-  const symbols=new Set<string>(instruments.map(r=>r.symbol)),sectors=new Set<string>(instruments.flatMap(r=>r.sector?[r.sector]:[]));
-  const prompt=makePrompt(article,symbols,sectors);
+  const symbols=new Set<string>(instruments.map(r=>r.symbol)),sectors=new Set<string>(TAG_SECTORS);
+  const prompt=makePrompt(article,instruments as Array<{symbol:string;name:string}>);
   const provider=setup.provider==='openai'?openaiProvider:anthropicProvider;
   // Construct everything before the reservation/admission await.
   const request={model:setup.model,key:setup.key,...prompt,requestId:crypto.randomUUID()};
   const maximum=costMicro(setup.price,setup.price.maxInput,MAX_OUTPUT_TOKENS);
-  const grant=await db.rpc('llm_reserve',{p_article:article.id,p_provider:setup.provider,p_model:setup.model,p_version:PRICING_VERSION});
+  const grant=await db.rpc('llm_reserve_quality',{p_article:article.id,p_provider:setup.provider,p_model:setup.model,p_version:PRICING_VERSION,p_policy_version:TAGGING_POLICY_VERSION,p_context_id:article.context_id??null});
   if(grant.error)throw Error('Budget reservation unavailable');
   if(typeof grant.data!=='string')return {status:'paused',count:0};
   reservation=grant.data;
