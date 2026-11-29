@@ -1,0 +1,66 @@
+import 'server-only';
+import {cache} from 'react';
+import {unstable_noStore as noStore} from 'next/cache';
+import {requireUser} from '@/lib/auth/session';
+import {adminClient} from '@/lib/auth/supabase';
+import {getBaseMarket,type PublicMarket} from '@/lib/market/queries';
+import {getHouseRules} from '@/lib/rules/queries';
+import {fetchCompletePages} from '@/lib/market/pagination.mjs';
+import {watDate} from '@/lib/market/validation.mjs';
+import {computeSignal,type StockSignal,type SignalArticle,type StoredSignalTag,type SignalSource,type FundamentalRow,type CalendarRow,type PriceHistory} from './policy.mjs';
+export type {StockSignal} from './policy.mjs';
+export type SignalResult={signals:StockSignal[];unavailable:boolean;market:PublicMarket};
+/** Shared, server-only, request-scoped computation. No imports, model calls,
+ * persistence or public cache occurs on a research read. */
+export const getSignals=cache(async function getSignals():Promise<SignalResult>{
+ await requireUser();noStore();
+ const market=await getBaseMarket();
+ const failure:SignalResult={signals:[],unavailable:true,market};
+ if(!market.enabled)return failure;
+ try{
+  const db=adminClient(),now=new Date(),today=watDate(now),since=new Date(now.getTime()-7*86400000).toISOString();
+  const historySince=new Date(now.getTime()-64*86400000).toISOString().slice(0,10);
+  const [calendar,history,articles,sources,fundamentals,house]=await Promise.all([
+   fetchCompletePages((start,end)=>db.from('market_calendar').select('calendar_date,is_trading_day',{count:'exact'}).eq('market','NGX').gte('calendar_date',historySince).lte('calendar_date',today).order('calendar_date').range(start,end),{maxRows:66}),
+   fetchCompletePages((start,end)=>db.from('market_eod_prices').select('market,symbol,currency,trade_date,close,volume',{count:'exact'}).eq('market','NGX').eq('currency','NGN').gte('trade_date',historySince).lte('trade_date',today).order('symbol').order('trade_date').range(start,end),{maxRows:100000}),
+   fetchCompletePages((start,end)=>db.from('news_articles').select('id,market,currency,source_id,cluster_id,headline,url,published_at',{count:'exact'}).eq('market','NGX').eq('currency','NGN').gte('published_at',since).lte('published_at',now.toISOString()).order('published_at').order('id').range(start,end),{maxRows:10000}),
+   db.from('news_sources').select('id,name,publisher_group,independence_verified,source_type').order('id'),
+   fetchCompletePages((start,end)=>db.from('market_fundamental_snapshots').select('id,market,symbol,currency,pe,dividend_yield,as_of,source_url,created_at',{count:'exact'}).eq('market','NGX').eq('currency','NGN').lte('as_of',today).lte('created_at',now.toISOString()).order('symbol').order('as_of',{ascending:false}).order('created_at',{ascending:false}).order('id').range(start,end),{maxRows:10000}),
+   getHouseRules(),
+  ]);
+  if(!calendar||!history||!articles||sources.error||!fundamentals)throw Error('Signal inputs unavailable');
+  // Bound URL/filter length and still require complete rows for every batch.
+  const tags:StoredSignalTag[]=[];
+  for(let offset=0;offset<articles.length;offset+=200){
+   const ids=articles.slice(offset,offset+200).map(a=>a.id);
+   const batch=await fetchCompletePages((start,end)=>db.from('news_tags').select('id,article_id,created_at,sentiment,impact,horizon,confidence,tickers',{count:'exact'}).in('article_id',ids).lte('created_at',now.toISOString()).order('created_at',{ascending:false}).order('id').range(start,end),{maxRows:10000});
+   if(!batch)throw Error('Signal analysis unavailable');tags.push(...batch as StoredSignalTag[]);
+   if(tags.length>50000)throw Error('Signal analysis bound exceeded');
+  }
+  // Index once, instead of rescanning every historical/news row for every stock.
+  const histories=new Map<string,PriceHistory[]>(),fundamentalRows=new Map<string,FundamentalRow[]>();
+  for(const row of history as PriceHistory[]){const group=histories.get(row.symbol)??[];group.push(row);histories.set(row.symbol,group);}
+  for(const row of fundamentals as FundamentalRow[]){const group=fundamentalRows.get(row.symbol)??[];group.push(row);fundamentalRows.set(row.symbol,group);}
+  // Pick latest globally BEFORE ticker indexing: a newer tag removing a ticker
+  // must not resurrect an older ticker association.
+  const latest=new Map<string,StoredSignalTag>();
+  tags.sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at)||b.id.localeCompare(a.id));
+  for(const tag of tags)if(!latest.has(tag.article_id))latest.set(tag.article_id,tag);
+  const articleMap=new Map((articles as SignalArticle[]).map(a=>[a.id,a]));
+  const tickerTags=new Map<string,StoredSignalTag[]>(),tickerArticles=new Map<string,SignalArticle[]>();
+  for(const tag of latest.values()){
+   const article=articleMap.get(tag.article_id);if(!article)continue;
+   for(const ticker of Array.isArray(tag.tickers)?tag.tickers:[]){
+    if(!ticker||typeof ticker.symbol!=='string')continue;
+    const ts=tickerTags.get(ticker.symbol)??[],as=tickerArticles.get(ticker.symbol)??[];
+    ts.push(tag);as.push(article);tickerTags.set(ticker.symbol,ts);tickerArticles.set(ticker.symbol,as);
+   }
+  }
+  const common={calendar:calendar as CalendarRow[],sources:(sources.data??[]) as SignalSource[],houseRules:house.rules,houseRevision:house.revision,now};
+  return {signals:market.prices.map(stock=>computeSignal(stock,{...common,history:histories.get(stock.symbol)??[],fundamentals:fundamentalRows.get(stock.symbol)??[],tags:tickerTags.get(stock.symbol)??[],articles:tickerArticles.get(stock.symbol)??[]})),unavailable:false,market};
+ }catch{console.error('Stored signals unavailable');return failure;}
+});
+export async function getSignal(symbol:string):Promise<StockSignal|null>{
+ await requireUser();if(!/^[A-Z0-9][A-Z0-9.-]{0,19}$/.test(symbol))return null;
+ return (await getSignals()).signals.find(s=>s.symbol===symbol)??null;
+}

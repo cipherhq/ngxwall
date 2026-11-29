@@ -1,3 +1,13 @@
+# Stage 4 implementation handoff — 2026-11-29
+
+Active checkout: /private/tmp/ngxwall-stage4, branch stage/4-signals-rules, based on merged main8c6e12396ad6a22ccb268d39857bb032ff7a389c. Original workspace has old user edits and must not be reset. Stage4 spec R2APPROVED; signals/rules/UI implemented with tests. Root now opens PR and runs independent same-head R4/R5 and unchanged CI before squash merge. Migration20261129141217_stage4_rules_fundamentals.sql must be applied production only after merge. Production Supabase rspbuhonkbnymdgszabo; Vercel ngxwall in Bajide's projects; private Google allowlist unchanged. No new LLM/source calls, paid Vercel features or schedules.
+
+Local disposable PostgreSQL stage4_disposable on /private/tmp socket port6541 includes newmigration; psql requires sandbox escalation. Tests supabase/tests/strategy_rules.sql + foundation_roles.sql roll back fixtures; STRATEGY_DISPOSABLE=1 PGHOST=/private/tmp PGPORT=6541 PGDATABASE=stage4_disposable enables concurrent-save test. Graphify refreshed AST locally with zero LLM calls. Local Turbopack cannot bind its helper port even with escalation; webpack build is an additional local check, CI must pass unchanged normal npm run build and PDF/RLS/secrets gates. Do not weaken checks.
+
+Expected real-data behavior: scores remain incomplete until all five weighted components are available, including20-session history, owner-sourced fundamentals and two verified independently tagged publisher groups for each ticker/event. No fake data to make a score. Default rules are read-only revision0 until a real user save. House and personal revisions append-only, optimistic revision conflicts; private exact sizing never creates proposals/trades. Macro map inactive. After merge verify migration, READY/logs/auth/privacy, real Rules save/reload/history, Wall/Screener/Stock/Why honest states and unchanged schedules; no extra NGX import in this stage. Report PR URL/mergeSHA/results. Revert actual failed release via a new reviewed PR without deleting appended data.
+
+Earlier task history below may be stale; latest section above takes precedence.
+
 # ngxwall handoff
 
 Updated2026-11-29 during Claude5.5 activation. Active checkout: /private/tmp/ngxwall-stage2-spec. Original workspace: /Users/bajideace/Documents/ChatGPT/ngxwall. Do not reset either checkout: original has user changes; active checkout's local Git HEAD is an old Stage1 base with later files modified/untracked. Use GitHub MCP trees based on actual remote main, not that stale local HEAD.

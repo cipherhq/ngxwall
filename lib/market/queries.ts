@@ -32,7 +32,7 @@ export type PublicPrice = {
   stale: boolean;
   asOfLabel: string;
 };
-export type PublicMarket = { enabled: boolean; prices: PublicPrice[]; latestImportFailed: boolean };
+export type PublicMarket = { enabled: boolean; prices: PublicPrice[]; latestImportFailed: boolean; signalsUnavailable?:boolean };
 const disabled = (): PublicMarket => ({ enabled: false, prices: [], latestImportFailed: false });
 function decimal(value: unknown): number | null {
   if (value === null || value === undefined || value === '') return null;
@@ -73,12 +73,25 @@ async function readMarket(today:string):Promise<PublicMarket> {
   }
   return {enabled:true,prices:projected,latestImportFailed:importRun.data?.[0]?.status === 'failed'};
 }
-export async function getPublicMarket():Promise<PublicMarket> {
+export async function getBaseMarket():Promise<PublicMarket> {
   await requireUser();
   try {
     noStore();
     return await readMarket(watDate());
   } catch { return disabled(); }
+}
+
+/** Enhance the authenticated base projection with stored deterministic signals.
+ * getSignals reads getBaseMarket, never this accessor, so there is no recursion. */
+export async function getPublicMarket():Promise<PublicMarket> {
+  await requireUser();
+  const {getSignals}=await import('@/lib/signals/queries');
+  const result=await getSignals();
+  const bySymbol=new Map(result.signals.map(s=>[s.symbol,s]));
+  return {...result.market,signalsUnavailable:result.unavailable,prices:result.market.prices.map(price=>{
+    const signal=bySymbol.get(price.symbol);
+    return {...price,score:signal?.score??null,sentiment:signal?.sentiment??null,liquid:signal?.liquid??null,pe:signal?.pe??null,dividendYield:signal?.dividendYield??null};
+  })};
 }
 
 export async function getPublicStock(symbol: string): Promise<PublicPrice | null> {
