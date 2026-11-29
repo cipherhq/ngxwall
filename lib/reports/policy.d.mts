@@ -10,4 +10,7 @@ export function fingerprint(snapshot:ReportSnapshot):string;
 export function reportSlot(now:Date,calendar:Array<{calendar_date:string;is_trading_day:boolean}>):string|null;
 export function material(snapshot:ReportSnapshot,previous:ReportSnapshot|null):boolean;
 export function validateReport(value:unknown,snapshot:ReportSnapshot):ReportContent;
-export function makeReportPrompt(snapshot:ReportSnapshot):{system:string;user:string};
+export type ReportRejection='provider_refusal'|'provider_limit'|'provider_shape'|'json'|'schema'|'text'|'citation'|'ticker'|'action'|'dataset';
+export function reportOutputSchema(snapshot:ReportSnapshot):Record<string,unknown>;
+export function reportRejection(error:unknown):ReportRejection;
+export function makeReportPrompt(snapshot:ReportSnapshot):{system:string;user:string;outputSchema:Record<string,unknown>};
