@@ -11,7 +11,7 @@ insert into public.market_eod_prices(market,symbol,trade_date,currency,close,vol
 insert into public.paper_execution_policies(id,actor_id,effective_date,policy)values('86200000-0000-4000-8000-000000000001','86000000-0000-4000-8000-000000000001','2026-11-01','{"slippageBps":0,"buy":{"components":[{"name":"synthetic fee","bps":100}],"fixedMinor":0,"minimumMinor":0,"rounding":"ceil"},"sell":{"components":[{"name":"synthetic fee","bps":100}],"fixedMinor":0,"minimumMinor":0,"rounding":"ceil"},"sourceUrl":"https://synthetic.test/fee","limitSourceUrl":"https://synthetic.test/limits","limitEffectiveDate":"2026-11-01","lowerLimitPct":10,"upperLimitPct":10,"exceptions":[]}');
 insert into public.paper_opportunities(id,fingerprint,symbol,side,bucket,sector,observed_date,limit_price,stop,target1,target2,signal,house_rules,house_revision,policy_id)values('86300000-0000-4000-8000-000000000001',repeat('a',64),'PAPERTEST','buy','satellite','Banking','2026-11-26',100,90,115,130,'{"score":80,"stale":false,"coverage":100,"volume":1000,"avgDailyValue":1000000}',public.paper_defaults(),0,'86200000-0000-4000-8000-000000000001');
 set local session_replication_role=replica;
-insert into public.paper_proposals(id,account_id,opportunity_id,quantity,rules,rule_revision,snapshot,expires_at,created_at)values('86400000-0000-4000-8000-000000000001','86100000-0000-4000-8000-000000000001','86300000-0000-4000-8000-000000000001',500,public.paper_defaults(),0,'{}','2026-11-27T15:00:00Z','2026-11-26T16:00:00Z'),('86400000-0000-4000-8000-000000000002','86100000-0000-4000-8000-000000000002','86300000-0000-4000-8000-000000000001',500,public.paper_defaults(),0,'{}','2026-11-27T15:00:00Z','2026-11-26T16:00:00Z');
+insert into public.paper_proposals(id,account_id,opportunity_id,quantity,rules,rule_revision,snapshot,expires_at,created_at)values('86400000-0000-4000-8000-000000000001','86100000-0000-4000-8000-000000000001','86300000-0000-4000-8000-000000000001',500,public.paper_defaults(),0,'{}',clock_timestamp()+interval'1 day','2026-11-26T16:00:00Z'),('86400000-0000-4000-8000-000000000002','86100000-0000-4000-8000-000000000002','86300000-0000-4000-8000-000000000001',500,public.paper_defaults(),0,'{}',clock_timestamp()+interval'1 day','2026-11-26T16:00:00Z');
 -- Reverse insertion order demonstrates FIFO follows approval timestamp, not row order.
 insert into public.paper_decisions(id,proposal_id,account_id,actor_id,action,quantity,created_at)values('86500000-0000-4000-8000-000000000002','86400000-0000-4000-8000-000000000002','86100000-0000-4000-8000-000000000002','86000000-0000-4000-8000-000000000002','approve',500,'2026-11-27T14:01:00Z'),('86500000-0000-4000-8000-000000000001','86400000-0000-4000-8000-000000000001','86100000-0000-4000-8000-000000000001',null,'approve',500,'2026-11-27T14:00:00Z');
 set local session_replication_role=origin;
@@ -21,10 +21,36 @@ do $$declare n bigint;d jsonb;begin
  if(select count(*)from public.paper_fills where account_id='86100000-0000-4000-8000-000000000002')<>0 then raise exception'FIFO lottery allowed later account fill';end if;
  if(select cash_minor from public.paper_ledger where kind='fill'and account_id='86100000-0000-4000-8000-000000000001')<>-999900 then raise exception'Exact fee/cash posting incorrect';end if;
  if(select basis_minor from public.paper_fills where account_id='86100000-0000-4000-8000-000000000001')<>999900 then raise exception'Fee-inclusive cost basis incorrect';end if;
- if not public.paper_terminal('86400000-0000-4000-8000-000000000001')or not public.paper_terminal('86400000-0000-4000-8000-000000000002')then raise exception'Deadline failed to release remainder';end if;
+ if public.paper_remaining('86400000-0000-4000-8000-000000000001')<>400 then raise exception'Partial fill did not preserve remainder';end if;
  perform public.paper_execute();if(select count(*)from public.paper_fills where symbol='PAPERTEST')<>1 then raise exception'Duplicate execution';end if;
  d:=public.paper_read_state('86000000-0000-4000-8000-000000000002','shared');if d::text like'%paper-execution-member%'or d::text like'%86100000-0000-4000-8000-000000000002%'then raise exception'Private scope leaked';end if;
 end$$;
+
+
+-- A worker resuming more than two hours two minutes after expiry must never
+-- use an already imported eligible close. Reservations release without a job.
+insert into public.paper_accounts(id,scope,user_id,opened_at)values('86100000-0000-4000-8000-000000000009','mine','86000000-0000-4000-8000-000000000001','2026-11-25');
+insert into public.paper_ledger(account_id,event_key,kind,cash_minor)values('86100000-0000-4000-8000-000000000009','late-opening','opening',100000000);
+set local session_replication_role=replica;
+insert into public.paper_proposals(id,account_id,opportunity_id,quantity,rules,rule_revision,snapshot,expires_at,created_at)values('86400000-0000-4000-8000-000000000009','86100000-0000-4000-8000-000000000009','86300000-0000-4000-8000-000000000001',100,public.paper_defaults(),0,'{}',clock_timestamp()-interval'2 hours 10 minutes','2026-11-26T16:00:00Z');
+insert into public.paper_decisions(id,proposal_id,account_id,actor_id,action,quantity,created_at)values('86500000-0000-4000-8000-000000000009','86400000-0000-4000-8000-000000000009','86100000-0000-4000-8000-000000000009','86000000-0000-4000-8000-000000000001','approve',100,'2026-11-27T14:00:00Z');
+set local session_replication_role=origin;
+do $$begin if public.paper_remaining('86400000-0000-4000-8000-000000000009')<>0 or public.paper_account_snapshot('86100000-0000-4000-8000-000000000009')->>'reservedMinor'<>'0'then raise exception'Absent-worker deadline retained reservation';end if;end$$;
+select public.paper_execute();
+do $$begin if exists(select 1 from public.paper_fills where proposal_id='86400000-0000-4000-8000-000000000009')or not public.paper_terminal('86400000-0000-4000-8000-000000000009')then raise exception'Late resumed worker filled expired order';end if;end$$;
+
+-- A blocked first observation must not pin selection to that processed row.
+insert into public.market_instruments(market,symbol,currency,name,sector)values('NGX','FILLNEXT','NGN','Synthetic next-close fixture','Banking');
+insert into public.market_eod_prices(market,symbol,trade_date,currency,close,volume,source_url,imported_at)values('NGX','FILLNEXT','2026-11-26','NGN',100,1000000,'https://synthetic.test/close','2026-11-26T16:00:00Z'),('NGX','FILLNEXT','2026-11-27','NGN',99,1000000,'https://synthetic.test/close','2026-11-27T16:00:00Z');
+insert into public.paper_opportunities(id,fingerprint,symbol,side,bucket,sector,observed_date,limit_price,stop,target1,target2,signal,house_rules,house_revision,policy_id)values('86300000-0000-4000-8000-000000000010',repeat('c',64),'FILLNEXT','buy','satellite','Banking','2026-11-25',100,90,115,130,'{"score":80,"stale":false,"coverage":100,"volume":1000000,"avgDailyValue":1000000}',public.paper_defaults(),0,'86200000-0000-4000-8000-000000000001');
+set local session_replication_role=replica;
+insert into public.paper_proposals(id,account_id,opportunity_id,quantity,rules,rule_revision,snapshot,expires_at,created_at)values('86400000-0000-4000-8000-000000000010','86100000-0000-4000-8000-000000000009','86300000-0000-4000-8000-000000000010',1,public.paper_defaults(),0,'{}',clock_timestamp()+interval'1 day','2026-11-25T10:00:00Z');
+insert into public.paper_decisions(id,proposal_id,account_id,actor_id,action,quantity,created_at)values('86500000-0000-4000-8000-000000000010','86400000-0000-4000-8000-000000000010','86100000-0000-4000-8000-000000000009','86000000-0000-4000-8000-000000000001','approve',1,'2026-11-25T14:00:00Z');
+set local session_replication_role=origin;
+select public.paper_execute();
+do $$begin if not exists(select 1 from public.paper_order_events where proposal_id='86400000-0000-4000-8000-000000000010'and kind='blocked'and trade_date='2026-11-26')then raise exception'First blocked observation not recorded';end if;end$$;
+select public.paper_execute();
+do $$begin if not exists(select 1 from public.paper_fills where proposal_id='86400000-0000-4000-8000-000000000010'and quantity=1 and trade_date='2026-11-27')then raise exception'Processed first observation pinned next eligible close';end if;end$$;
 
 -- Net entitlements and repeated corrections preserve every posting and replay.
 select public.paper_save_corporate_cash('86000000-0000-4000-8000-000000000001','{"symbol":"PAPERTEST","cutoffAt":"2026-11-28T00:00:00Z","paymentDate":"2026-11-29","grossMinorPerShare":"100","withholdingPct":"10","convention":"record_date","sourceUrl":"https://synthetic.test/dividend"}')as corp_id \gset
@@ -56,5 +82,34 @@ do $$begin
  if not exists(select 1 from public.paper_proposals where lot_id='86400000-0000-4000-8000-000000000003'and quantity=66 and allocations='{"t1":33,"t2":33}')then raise exception'Profit tranches incorrect';end if;
  if not exists(select 1 from public.paper_order_events where proposal_id='86400000-0000-4000-8000-000000000003'and kind='lot_finalized'and details->>'originalQuantity'='100'and details->>'basisMinor'='505000')then raise exception'Entry anchor missing';end if;
 end$$;
+
+-- More than the bounded lot batch stays genuinely open, with no exit trigger.
+-- The next triggered lot must still be visited by durable cursor progress.
+insert into public.market_instruments(market,symbol,currency,name,sector)values('NGX','HOLDTEST','NGN','Synthetic backlog fixture','Banking');
+insert into public.market_eod_prices(market,symbol,trade_date,currency,close,volume,source_url,imported_at)values('NGX','HOLDTEST','2026-11-26','NGN',100,1000000,'https://synthetic.test/close','2026-11-26T16:00:00Z'),('NGX','HOLDTEST','2026-11-27','NGN',100,1000000,'https://synthetic.test/close','2026-11-27T16:00:00Z');
+set local session_replication_role=replica;
+do $$declare i integer;oid uuid;pid uuid;did uuid;fid uuid;entry numeric;begin
+ for i in 1..201 loop
+  oid:=gen_random_uuid();pid:=gen_random_uuid();did:=gen_random_uuid();fid:=gen_random_uuid();entry:=case when i=201 then 50 else 100 end;
+  insert into public.paper_opportunities(id,fingerprint,symbol,side,bucket,sector,observed_date,limit_price,stop,target1,target2,signal,house_rules,house_revision,policy_id)values(oid,md5('backlog:'||i)||md5('b:'||i),'HOLDTEST','buy','satellite','Banking','2026-11-26',entry,entry*.9,entry*1.15,entry*1.3,'{"score":80,"stale":false,"coverage":100,"volume":1000000,"avgDailyValue":1000000}',public.paper_defaults(),0,'86200000-0000-4000-8000-000000000001');
+  insert into public.paper_proposals(id,account_id,opportunity_id,quantity,rules,rule_revision,snapshot,expires_at,created_at)values(pid,'86100000-0000-4000-8000-000000000001',oid,3,public.paper_defaults(),0,'{}','2026-11-27T15:00:00Z','2026-11-26T10:00:00Z'::timestamptz+i*interval'1 second');
+  insert into public.paper_decisions(id,proposal_id,account_id,action,quantity,created_at)values(did,pid,'86100000-0000-4000-8000-000000000001','approve',3,'2026-11-27T14:00:00Z');
+  insert into public.paper_fills(id,proposal_id,account_id,decision_id,symbol,trade_date,observed_at,quantity,price,gross_minor,fee_minor,basis_minor)values(fid,pid,'86100000-0000-4000-8000-000000000001',did,'HOLDTEST','2026-11-27','2026-11-27T15:00:00Z',3,entry,(300*entry)::bigint,0,(300*entry)::bigint);
+  insert into public.paper_ledger(account_id,event_key,kind,fill_id,symbol,cash_minor,quantity,basis_minor)values('86100000-0000-4000-8000-000000000001','backlog-fill:'||fid,'fill',fid,'HOLDTEST',(-300*entry)::bigint,3,(300*entry)::bigint);
+  insert into public.paper_order_events(proposal_id,account_id,kind,reason,trade_date)values(pid,'86100000-0000-4000-8000-000000000001','filled','Synthetic fixture','2026-11-27');
+ end loop;
+end$$;
+set local session_replication_role=origin;
+select public.paper_generate_exits();
+select public.paper_generate_exits();
+do $$begin if not exists(select 1 from public.paper_proposals sell join public.paper_proposals buy on buy.id=sell.lot_id join public.paper_opportunities o on o.id=buy.opportunity_id where o.fingerprint=md5('backlog:201')||md5('b:201')and sell.quantity=2)then raise exception'201st live lot starved behind untriggered open lots';end if;end$$;
+-- Old due events without any eligible account must not occupy a work batch.
+insert into public.paper_corporate_cash(actor_id,symbol,cutoff_at,payment_date,net_minor_per_share,gross_minor_per_share,withholding_pct,convention,source_url,created_at)
+select '86000000-0000-4000-8000-000000000001','PAPERTEST','2026-01-01','2026-01-02',0,0,0,'record_date','https://synthetic.test/none','2026-01-01'::timestamptz+i*interval'1 second'from generate_series(1,100)i;
+insert into public.paper_corporate_cash(actor_id,symbol,cutoff_at,payment_date,net_minor_per_share,gross_minor_per_share,withholding_pct,convention,source_url,created_at)
+select '86000000-0000-4000-8000-000000000001','PAPERTEST','2026-11-28','2026-11-29',1,1,0,'record_date','https://synthetic.test/backlog','2026-11-01'::timestamptz+i*interval'1 second'from generate_series(1,101)i;
+select public.paper_post_corporate_cash();
+select public.paper_post_corporate_cash();
+do $$begin if(select count(*)from public.paper_ledger l join public.paper_corporate_cash c on l.event_key='corporate:'||c.id||':'||l.account_id where c.source_url='https://synthetic.test/backlog'and l.account_id='86100000-0000-4000-8000-000000000001')<>101 then raise exception'101st due corporate event starved behind posted or ineligible history';end if;end$$;
 
 rollback;

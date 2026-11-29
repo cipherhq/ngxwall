@@ -86,7 +86,7 @@ create function public.paper_defaults()returns jsonb language sql immutable set 
 create function public.paper_active(p_actor uuid,p_owner boolean default false)returns boolean language sql stable security definer set search_path='' as $$select exists(select 1 from public.app_allowlist where user_id=p_actor and status='active'and(not p_owner or role='owner'))$$;
 create function public.paper_current_rules(p_account uuid)returns jsonb language sql stable security definer set search_path='' as $$select coalesce((select r.rules from public.strategy_rule_versions r where r.scope=case when a.scope='shared'then'house'else'personal'end and r.user_id is not distinct from a.user_id order by revision desc limit 1),public.paper_defaults())from public.paper_accounts a where a.id=p_account$$;
 create function public.paper_terminal(p_proposal uuid)returns boolean language sql stable security definer set search_path='' as $$select exists(select 1 from public.paper_order_events where proposal_id=p_proposal and kind in('filled','expired','canceled'))or exists(select 1 from public.paper_decisions where proposal_id=p_proposal and action<>'approve')$$;
-create function public.paper_remaining(p_proposal uuid)returns bigint language sql stable security definer set search_path='' as $$select case when public.paper_terminal(p.id)or(d.id is null and clock_timestamp()>=p.expires_at)then 0 else coalesce(d.quantity,p.quantity)-coalesce((select sum(quantity)from public.paper_fills where proposal_id=p.id),0)end from public.paper_proposals p left join public.paper_decisions d on d.proposal_id=p.id where p.id=p_proposal$$;
+create function public.paper_remaining(p_proposal uuid)returns bigint language sql stable security definer set search_path='' as $$select case when public.paper_terminal(p.id)or(d.id is null and clock_timestamp()>=p.expires_at)or(d.action='approve'and clock_timestamp()>=p.expires_at+interval'2 hours 2 minutes')then 0 else coalesce(d.quantity,p.quantity)-coalesce((select sum(quantity)from public.paper_fills where proposal_id=p.id),0)end from public.paper_proposals p left join public.paper_decisions d on d.proposal_id=p.id where p.id=p_proposal$$;
 -- Calendar must cover every intervening date. No projected weekends substitute for stored dates.
 create function public.paper_expiry(p_created timestamptz)returns timestamptz language plpgsql stable security definer set search_path='' as $$
 declare d date:=(p_created at time zone 'Africa/Lagos')::date;n date;
@@ -227,7 +227,9 @@ begin
   if a.scope='shared'and o.side='buy'then
    perform pg_advisory_xact_lock(hashtextextended('paper-daily:'||(clock_timestamp()at time zone'Africa/Lagos')::date,0));
    r:=public.paper_current_rules(a.id);
-   select count(*)into n from public.paper_decisions d join public.paper_proposals x on x.id=d.proposal_id join public.paper_opportunities op on op.id=x.opportunity_id where d.account_id=a.id and d.action='approve'and op.side='buy'and(d.created_at at time zone'Africa/Lagos')::date=(clock_timestamp()at time zone'Africa/Lagos')::date and(not public.paper_terminal(x.id)or exists(select 1 from public.paper_fills where proposal_id=x.id));
+   select count(distinct x.id)into n from public.paper_proposals x join public.paper_opportunities op on op.id=x.opportunity_id join public.paper_decisions d on d.proposal_id=x.id where x.account_id=a.id and d.action='approve'and op.side='buy'and(
+    exists(select 1 from public.paper_fills f where f.proposal_id=x.id and f.trade_date=(clock_timestamp()at time zone'Africa/Lagos')::date and not exists(select 1 from public.paper_fills older where older.proposal_id=x.id and older.trade_date<f.trade_date))
+    or((d.created_at at time zone'Africa/Lagos')::date=(clock_timestamp()at time zone'Africa/Lagos')::date and public.paper_remaining(x.id)>0 and not exists(select 1 from public.paper_fills where proposal_id=x.id)));
    if n>=least(3,(r->>'maxAutoTrades')::integer)then raise exception'AI daily new-buy limit';end if;
   end if;
  elsif new.action='expire'then if clock_timestamp()<p.expires_at then raise exception'Not expired';end if;
@@ -293,7 +295,10 @@ end$$;
 create function public.paper_post_corporate_cash()returns integer language plpgsql security definer set search_path=''as $$
 declare c public.paper_corporate_cash;a public.paper_accounts;held bigint;credit bigint;old_credit bigint;n integer:=0;
 begin
- for c in select *from public.paper_corporate_cash where not unsupported and payment_date<=(clock_timestamp()at time zone'Africa/Lagos')::date order by created_at,id limit 100 loop
+ perform pg_advisory_xact_lock(hashtextextended('paper-engine',0));
+ for c in select event.*from public.paper_corporate_cash event where not event.unsupported and event.payment_date<=(clock_timestamp()at time zone'Africa/Lagos')::date
+ and exists(select 1 from public.paper_accounts account where(account.opened_at<=event.cutoff_at or(event.correction_of is not null and exists(select 1 from public.paper_ledger previous where previous.account_id=account.id and previous.event_key='corporate:'||event.correction_of||':'||account.id)))and not exists(select 1 from public.paper_ledger posted where posted.event_key='corporate:'||event.id||':'||account.id))
+ order by event.created_at,event.id limit 100 loop
   for a in select *from public.paper_accounts where opened_at<=c.cutoff_at or(c.correction_of is not null and exists(select 1 from public.paper_ledger where account_id=paper_accounts.id and event_key='corporate:'||c.correction_of||':'||paper_accounts.id))loop
    perform pg_advisory_xact_lock(hashtextextended('paper-book:'||a.id,0));
    if exists(select 1 from public.paper_ledger where event_key='corporate:'||c.id||':'||a.id)then continue;end if;
@@ -309,14 +314,17 @@ end$$;
 -- Bounded FIFO pass holds the global engine lock and each instrument/session lock.
 -- Ingestion time never replaces the market observation timestamp.
 create function public.paper_execute()returns integer language plpgsql security definer set search_path=''as $$
-declare d public.paper_decisions;p public.paper_proposals;o public.paper_opportunities;ep jsonb;current_ep jsonb;current_price numeric;px public.market_eod_prices;prior public.market_eod_prices;remaining bigint;qty bigint;capacity bigint;gross bigint;fee bigint;basis bigint;held bigint;lot_basis bigint;lot_qty bigint;cash bigint;price numeric;observation timestamptz;fid uuid;deadline timestamptz;reason text;s jsonb;n integer:=0;today date:=(clock_timestamp()at time zone'Africa/Lagos')::date;lo bigint;hi bigint;mid bigint;
+declare d public.paper_decisions;p public.paper_proposals;o public.paper_opportunities;ep jsonb;current_ep jsonb;current_price numeric;px public.market_eod_prices;prior public.market_eod_prices;remaining bigint;qty bigint;capacity bigint;gross bigint;fee bigint;basis bigint;held bigint;lot_basis bigint;lot_qty bigint;cash bigint;price numeric;observation timestamptz;fid uuid;deadline timestamptz;reason text;s jsonb;n integer:=0;today date:=(clock_timestamp()at time zone'Africa/Lagos')::date;lo bigint;hi bigint;mid bigint;started integer;daily_limit integer;
 begin
- for d in select x.*from public.paper_decisions x join public.paper_proposals y on y.id=x.proposal_id where x.action='approve'and not public.paper_terminal(x.proposal_id)order by x.created_at,x.id limit 200 loop
+ perform pg_advisory_xact_lock(hashtextextended('paper-engine',0));
+ for d in select x.*from public.paper_decisions x join public.paper_proposals y on y.id=x.proposal_id join public.paper_opportunities candidate_o on candidate_o.id=y.opportunity_id where x.action='approve'and not public.paper_terminal(x.proposal_id)and(
+  clock_timestamp()>=y.expires_at+interval'2 hours 2 minutes'or exists(select 1 from public.market_eod_prices candidate_px where candidate_px.market='NGX'and candidate_px.symbol=candidate_o.symbol and candidate_px.trade_date>candidate_o.observed_date and(candidate_px.trade_date::text||'T16:00:00+01:00')::timestamptz>x.created_at and(candidate_px.trade_date::text||'T16:00:00+01:00')::timestamptz<=y.expires_at and candidate_px.imported_at<=y.expires_at+interval'2 hours 2 minutes'and not exists(select 1 from public.paper_fills processed where processed.proposal_id=y.id and processed.trade_date=candidate_px.trade_date)and not exists(select 1 from public.paper_order_events evaluated where evaluated.proposal_id=y.id and evaluated.kind='blocked'and evaluated.trade_date=candidate_px.trade_date)))order by x.created_at,x.id limit 200 loop
   select *into p from public.paper_proposals where id=d.proposal_id;select *into o from public.paper_opportunities where id=p.opportunity_id;
   perform pg_advisory_xact_lock(hashtextextended('paper-book:'||p.account_id,0));
-  remaining:=public.paper_remaining(p.id);if remaining<=0 then continue;end if;
   deadline:=p.expires_at+interval'2 hours 2 minutes';
-  select *into px from public.market_eod_prices where market='NGX'and symbol=o.symbol and trade_date>o.observed_date and(trade_date::text||'T16:00:00+01:00')::timestamptz>d.created_at and(trade_date::text||'T16:00:00+01:00')::timestamptz<=p.expires_at and imported_at<=deadline order by trade_date limit 1;
+  if clock_timestamp()>=deadline then insert into public.paper_order_events(proposal_id,account_id,kind,reason,trade_date)values(p.id,p.account_id,'expired','Next-session reconciliation deadline reached',(p.expires_at at time zone'Africa/Lagos')::date)on conflict do nothing;continue;end if;
+  remaining:=public.paper_remaining(p.id);if remaining<=0 then continue;end if;
+  select *into px from public.market_eod_prices where market='NGX'and symbol=o.symbol and trade_date>o.observed_date and(trade_date::text||'T16:00:00+01:00')::timestamptz>d.created_at and(trade_date::text||'T16:00:00+01:00')::timestamptz<=p.expires_at and imported_at<=deadline and not exists(select 1 from public.paper_fills processed where processed.proposal_id=p.id and processed.trade_date=market_eod_prices.trade_date)and not exists(select 1 from public.paper_order_events evaluated where evaluated.proposal_id=p.id and evaluated.kind='blocked'and evaluated.trade_date=market_eod_prices.trade_date)order by trade_date limit 1;
   reason:=null;
   if px.symbol is not null and not exists(select 1 from public.paper_fills where proposal_id=p.id and trade_date=px.trade_date)and not exists(select 1 from public.paper_order_events where proposal_id=p.id and kind='blocked'and trade_date=px.trade_date)then
    observation:=(px.trade_date::text||'T16:00:00+01:00')::timestamptz;
@@ -349,10 +357,20 @@ begin
     lo:=0;hi:=qty;while lo<hi loop mid:=(lo+hi+1)/2;gross:=ceil(mid*price*100);fee:=public.paper_fee(ep,o.side,gross);if gross+fee<=cash then lo:=mid;else hi:=mid-1;end if;end loop;qty:=lo;
    end if;
    if qty<=0 and reason is null then reason:='No remaining safe cash, shares or global volume';end if;
+   -- The first actual fill consumes the session's new-buy slot. Prior-day
+   -- approvals retain their reservation but cannot multiply execution-day slots.
+   if o.side='buy'and exists(select 1 from public.paper_accounts where id=p.account_id and scope='shared')and not exists(select 1 from public.paper_fills where proposal_id=p.id)then
+    perform pg_advisory_xact_lock(hashtextextended('paper-daily:'||px.trade_date,0));
+    daily_limit:=least(3,(p.rules->>'maxAutoTrades')::integer,(public.paper_current_rules(p.account_id)->>'maxAutoTrades')::integer);
+    select count(distinct f.proposal_id)into started from public.paper_fills f join public.paper_proposals prior_p on prior_p.id=f.proposal_id join public.paper_opportunities prior_o on prior_o.id=prior_p.opportunity_id where f.account_id=p.account_id and prior_o.side='buy'and f.trade_date=px.trade_date and not exists(select 1 from public.paper_fills earlier where earlier.proposal_id=f.proposal_id and earlier.trade_date<f.trade_date);
+    if started>=daily_limit then reason:='AI execution-day new-buy limit';end if;
+   end if;
+
    if reason is not null then insert into public.paper_order_events(proposal_id,account_id,kind,reason,trade_date)values(p.id,p.account_id,'blocked',reason,px.trade_date)on conflict do nothing;
    else
     gross:=case when o.side='buy'then ceil(qty*price*100)else floor(qty*price*100)end;fee:=public.paper_fee(ep,o.side,gross);
     if o.side='sell'and gross<fee then insert into public.paper_order_events(proposal_id,account_id,kind,reason,trade_date)values(p.id,p.account_id,'blocked','Fees exceed sale proceeds',px.trade_date)on conflict do nothing;continue;end if;
+    if clock_timestamp()>=deadline then insert into public.paper_order_events(proposal_id,account_id,kind,reason,trade_date)values(p.id,p.account_id,'expired','Next-session reconciliation deadline reached',(p.expires_at at time zone'Africa/Lagos')::date)on conflict do nothing;continue;end if;
     basis:=case when o.side='buy'then gross+fee when qty=lot_qty then lot_basis else floor(lot_basis::numeric*qty/lot_qty)end;
     insert into public.paper_fills(proposal_id,account_id,decision_id,symbol,trade_date,observed_at,quantity,price,gross_minor,fee_minor,basis_minor)values(p.id,p.account_id,d.id,o.symbol,px.trade_date,observation,qty,price,gross,fee,basis)returning id into fid;
     insert into public.paper_ledger(account_id,event_key,kind,fill_id,symbol,cash_minor,quantity,basis_minor)values(p.account_id,'fill:'||fid,'fill',fid,o.symbol,case when o.side='buy'then-gross-fee else gross-fee end,case when o.side='buy'then qty else-qty end,case when o.side='buy'then basis else-basis end);
@@ -366,10 +384,21 @@ begin
   insert into public.paper_decisions(proposal_id,account_id,action,quantity)values(p.id,p.account_id,'expire',0)on conflict(proposal_id)do nothing;
  end loop;return n;
 end$$;
+create table public.paper_work_cursors(name text primary key,last_created timestamptz not null,last_id uuid not null);
+alter table public.paper_work_cursors enable row level security;
+revoke all on public.paper_work_cursors from public,anon,authenticated,service_role,ai_proposer,auto_approver;
+grant select on public.paper_work_cursors to service_role;
 create function public.paper_generate_exits()returns integer language plpgsql security definer set search_path=''as $$
-declare p public.paper_proposals;o public.paper_opportunities;px public.market_eod_prices;a public.paper_accounts;qty bigint;remaining bigint;basis bigint;entry numeric;high numeric;stop_price numeric;trail_price numeric;t1 bigint;t2 bigint;c1 bigint;c2 bigint;r1 bigint;r2 bigint;alloc jsonb;reason text;oid uuid;pid uuid;finger text;n integer:=0;old public.paper_proposals;ep uuid;asof date;
+declare p public.paper_proposals;o public.paper_opportunities;px public.market_eod_prices;a public.paper_accounts;qty bigint;remaining bigint;basis bigint;entry numeric;high numeric;stop_price numeric;trail_price numeric;t1 bigint;t2 bigint;c1 bigint;c2 bigint;r1 bigint;r2 bigint;alloc jsonb;reason text;oid uuid;pid uuid;finger text;n integer:=0;old public.paper_proposals;ep uuid;asof date;cursor_row public.paper_work_cursors;scanned integer:=0;
 begin
- for p in select x.*from public.paper_proposals x join public.paper_opportunities y on y.id=x.opportunity_id where y.side='buy'and exists(select 1 from public.paper_fills where proposal_id=x.id)order by x.created_at,x.id limit 200 loop
+ perform pg_advisory_xact_lock(hashtextextended('paper-engine',0));
+ insert into public.paper_work_cursors values('exits','1970-01-01','00000000-0000-0000-0000-000000000000')on conflict do nothing;
+ select *into cursor_row from public.paper_work_cursors where name='exits'for update;
+ for p in select x.*from public.paper_proposals x join public.paper_opportunities y on y.id=x.opportunity_id where y.side='buy'and(x.created_at,x.id)>(cursor_row.last_created,cursor_row.last_id)and
+ (select coalesce(sum(f.quantity),0)from public.paper_fills f where f.proposal_id=x.id)>(select coalesce(sum(f.quantity),0)from public.paper_fills f join public.paper_proposals sell on sell.id=f.proposal_id where sell.lot_id=x.id)
+ order by x.created_at,x.id limit 200 loop
+  scanned:=scanned+1;
+  update public.paper_work_cursors set last_created=p.created_at,last_id=p.id where name='exits';
   select *into o from public.paper_opportunities where id=p.opportunity_id;select *into a from public.paper_accounts where id=p.account_id;
   perform pg_advisory_xact_lock(hashtextextended('paper-book:'||a.id,0));
   select coalesce(sum(quantity),0),coalesce(sum(basis_minor),0)into qty,basis from public.paper_fills where proposal_id=p.id;
@@ -415,7 +444,8 @@ begin
   remaining:=least(remaining,public.paper_safe_quantity(a.id,oid,p.rules));if remaining<=0 then continue;end if;
   insert into public.paper_proposals(account_id,opportunity_id,quantity,rules,rule_revision,snapshot,lot_id,allocations,expires_at)values(a.id,oid,remaining,p.rules,p.rule_revision,public.paper_account_snapshot(a.id),p.id,alloc,public.paper_expiry(clock_timestamp()))returning id into pid;
   if a.scope='shared'then insert into public.paper_decisions(proposal_id,account_id,action,quantity)values(pid,a.id,'approve',remaining);end if;n:=n+1;
- end loop;return n;
+ end loop;
+ if scanned<200 then update public.paper_work_cursors set last_created='1970-01-01',last_id='00000000-0000-0000-0000-000000000000'where name='exits';end if;return n;
 end$$;
 create function public.paper_read_state(p_actor uuid,p_scope text)returns jsonb language plpgsql security definer set search_path=''as $$
 declare a public.paper_accounts;s jsonb;positions jsonb;proposals jsonb;activity jsonb;ready boolean;paused boolean;realized numeric;unrealized numeric;reasons jsonb:='[]';
@@ -428,7 +458,7 @@ begin
  s:=public.paper_account_snapshot(a.id);
  if s->>'equityMinor'is null then reasons:=reasons||jsonb_build_array('Complete fresh held prices and calendar coverage are required for valuation and new risk.');end if;
  select coalesce(jsonb_agg(jsonb_build_object('symbol',x.symbol,'quantity',x.quantity::text,'basis',x.basis::text,'value',case when s->>'valuationDate'is not null then(select floor(x.quantity*close*100)::text from public.market_eod_prices where market='NGX'and symbol=x.symbol and trade_date=(s->>'valuationDate')::date)else null end)),'[]')into positions from(select symbol,sum(quantity)quantity,sum(basis_minor)basis from public.paper_ledger where account_id=a.id and symbol is not null group by symbol having sum(quantity)>0)x;
- select coalesce(jsonb_agg(x),'[]')into proposals from(select p.id,o.symbol,o.side,p.quantity::text,o.limit_price::text,o.stop::text,p.created_at,p.expires_at,case when public.paper_terminal(p.id)then coalesce((select kind from public.paper_order_events where proposal_id=p.id and kind in('filled','expired','canceled')limit 1),(select action from public.paper_decisions where proposal_id=p.id))when d.action='approve'then'approved'when clock_timestamp()>=p.expires_at then'expired'else'pending'end status,coalesce((select reason from public.paper_order_events where proposal_id=p.id order by created_at desc limit 1),'Frozen code-calculated simulation proposal')reason from public.paper_proposals p join public.paper_opportunities o on o.id=p.opportunity_id left join public.paper_decisions d on d.proposal_id=p.id where p.account_id=a.id order by p.created_at desc limit 100)x;
+ select coalesce(jsonb_agg(x),'[]')into proposals from(select p.id,o.symbol,o.side,p.quantity::text,o.limit_price::text,o.stop::text,p.created_at,p.expires_at,case when public.paper_terminal(p.id)then coalesce((select kind from public.paper_order_events where proposal_id=p.id and kind in('filled','expired','canceled')limit 1),(select action from public.paper_decisions where proposal_id=p.id))when d.action='approve'and clock_timestamp()>=p.expires_at+interval'2 hours 2 minutes'then'expired'when d.action='approve'then'approved'when clock_timestamp()>=p.expires_at then'expired'else'pending'end status,coalesce((select reason from public.paper_order_events where proposal_id=p.id order by created_at desc limit 1),'Frozen code-calculated simulation proposal')reason from public.paper_proposals p join public.paper_opportunities o on o.id=p.opportunity_id left join public.paper_decisions d on d.proposal_id=p.id where p.account_id=a.id order by p.created_at desc limit 100)x;
  select coalesce(jsonb_agg(x),'[]')into activity from(select id,kind,created_at,cash_minor::text,quantity::text,symbol from public.paper_ledger where account_id=a.id order by created_at desc limit 100)x;
  select coalesce(sum(f.gross_minor-f.fee_minor-f.basis_minor),0)into realized from public.paper_fills f join public.paper_proposals p on p.id=f.proposal_id join public.paper_opportunities o on o.id=p.opportunity_id where f.account_id=a.id and o.side='sell';
  realized:=realized+(select coalesce(sum(cash_minor),0)from public.paper_ledger where account_id=a.id and kind in('dividend','correction'));
