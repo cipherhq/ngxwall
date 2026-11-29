@@ -24,9 +24,11 @@ The owner reports written permission for automated NGX collection and public end
 
 ## Stage 2 market setup and scheduling (not provisioned)
 
-The owner-only `/market-setup` accepts verified instrument mappings and trading-calendar CSVs with official source provenance. Populate needed history and calendar before enabling imports; missing or ambiguous inputs fail closed. The NGX EOD endpoint accepts only a POST with the server-stored scheduler bearer secret and runs only for a verified trading day in an approved WAT slot.
+The owner-only `/market-setup` accepts verified instrument mappings and trading-calendar CSVs with official source provenance. Populate needed history and calendar before enabling imports; missing or ambiguous inputs fail closed.
 
-The slots are 16:30, 17:00 and 18:00 WAT (15:30, 16:00 and 17:00 UTC), on verified trading days. A scheduler must supply the authorization header securely without embedding the secret in repository files or public configuration. The scheduler has not been provisioned. Confirm no paid Vercel feature, idempotent slot claims, alerts and auth/write limiter before activation. Do not represent setup as operational until an authorized EOD import and the end-to-end schedule are verified.
+The proposed scheduler is Vercel Cron, using `CRON_SECRET` as a server-only bearer secret. The intended slots are 16:30, 17:00 and 18:00 WAT (15:30, 16:00 and 17:00 UTC), on verified trading days. Vercel Cron is included with the existing Pro plan and supports minute-level scheduling; invocations still consume ordinary metered function usage. The owner has not authorized paid Vercel features. Never put the secret in repository files or public configuration.
+
+The schedule is proposed and has not been provisioned, deployed or activated. Vercel Cron is best effort: a run can be missed or delivered more than once. Verify the authenticated endpoint, idempotent slot claims, trading-day calendar and retry behavior; a mechanism that detects and alerts on missed runs is unresolved. Confirm the usage and cost implications, alert delivery, and auth/write limiter before activation. Test the schedule on deployment only; do not describe it as operational until a real authorized EOD import, missed-run monitoring and the end-to-end schedule are verified.
 
 ## Private access and alerts
 

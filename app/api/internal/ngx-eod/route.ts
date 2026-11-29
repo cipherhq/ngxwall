@@ -9,11 +9,11 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 /** A scheduler carrying the server secret may trigger only a configured EOD
  * slot on a verified trading day. The request cannot specify a date or URL. */
-export async function POST(request:NextRequest) {
-  if (!isSchedulerAuthorized(request.headers.get('authorization'),process.env.NGX_SCHEDULER_SECRET)) return new NextResponse('Unauthorized',{status:401,headers:{'Cache-Control':'no-store'}});
+export async function GET(request:NextRequest) {
+  if (!isSchedulerAuthorized(request.headers.get('authorization'),process.env.CRON_SECRET)) return new NextResponse('Unauthorized',{status:401,headers:{'Cache-Control':'no-store'}});
   const db=adminClient();
   const status=await runScheduledImport({
-    authorization:request.headers.get('authorization'), secret:process.env.NGX_SCHEDULER_SECRET, now:new Date(),
+    authorization:request.headers.get('authorization'), secret:process.env.CRON_SECRET, now:new Date(),
     calendarLookup:async date=>{
       const r=await db.from('market_calendar').select('is_trading_day').eq('market','NGX').eq('calendar_date',date).maybeSingle();
       if (r.error || !r.data) {

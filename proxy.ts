@@ -12,7 +12,11 @@ export async function proxy(request: NextRequest) {
   let response = NextResponse.next({ request });
   const url = process.env.SUPABASE_URL;
   const key = process.env.SUPABASE_PUBLISHABLE_KEY;
-  const rules = classifyRequest(request.nextUrl.pathname, request.method, request.nextUrl.searchParams.size > 0);
+  // A scheduled GET performs a write: apply the same fail-closed service
+  // quota as an interactive write in addition to the IP-keyed auth limit.
+  const schedulerRequest = request.method === 'GET' && request.nextUrl.pathname === '/api/internal/ngx-eod';
+  const classified = classifyRequest(request.nextUrl.pathname, request.method, request.nextUrl.searchParams.size > 0);
+  const rules = schedulerRequest ? { ...classified, write: true } : classified;
   const ip = platformIp(request.headers, process.env.VERCEL === '1', isIP);
   let client: ReturnType<typeof createServerClient> | null = null;
   if (url && key) {
@@ -28,8 +32,7 @@ export async function proxy(request: NextRequest) {
     });
   }
   // The scheduler must pass an IP-keyed auth limit before bearer verification.
-  // This exemption is exact-path and POST-only; the route re-verifies the token.
-  const schedulerRequest = request.method === 'POST' && request.nextUrl.pathname === '/api/internal/ngx-eod';
+  // This exemption is exact-path and GET-only; the route re-verifies the token.
   let verifiedUser: string | null = null;
   if (schedulerRequest) {
     const authLimit = await checkLimits(ip, null, { ...rules, auth: true, write: false });
@@ -39,7 +42,7 @@ export async function proxy(request: NextRequest) {
       await alertOwnerOfProtectionFailure();
       return new NextResponse('Temporarily unavailable', { status: 503, headers: { 'Cache-Control': 'no-store' } });
     }
-    if (!isSchedulerAuthorized(request.headers.get('authorization'), process.env.NGX_SCHEDULER_SECRET)) return new NextResponse('Unauthorized', { status: 401, headers: { 'Cache-Control': 'no-store' } });
+    if (!isSchedulerAuthorized(request.headers.get('authorization'), process.env.CRON_SECRET)) return new NextResponse('Unauthorized', { status: 401, headers: { 'Cache-Control': 'no-store' } });
     // A stable, server-selected service subject gets the same write quota.
     verifiedUser = 'service:ngx-eod';
   }

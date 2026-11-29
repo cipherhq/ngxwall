@@ -26,6 +26,11 @@ async function extractText(bytes:Uint8Array):Promise<string> {
     return pages.join('\n');
   } finally { await task.destroy(); }
 }
+/** No same-day authoritative complete symbol universe has been identified.
+ * Keep automated imports disabled until a verified source is integrated. */
+async function authoritativeUniverse():Promise<Set<string>|null> {
+  return null;
+}
 /** Private entry point for a trusted scheduler. Never called from public paths.
  * Requires a verified calendar date and enabled source-rights gate. */
 export async function importOfficialEod(date:string):Promise<number> {
@@ -39,7 +44,9 @@ export async function importOfficialEod(date:string):Promise<number> {
   if(flag.error || flag.data?.enabled!==true || calendar.error || calendar.data?.is_trading_day!==true || instruments.error || !isEodDateReady(date)) throw new Error('NGX source is not enabled for this date');
   const names=new Map<string,Array<{symbol:string;sector:string|null}>>();
   for(const item of instruments.data || []) names.set(item.name,[...(names.get(item.name)||[]),{symbol:item.symbol,sector:item.sector}]);
-    const records=parseOfficialSummary(await extractText(await downloadNgxPdf(url)),date,names);
+    const universe=await authoritativeUniverse();
+    if (!universe) throw new Error('Authoritative NGX universe unavailable');
+    const records=parseOfficialSummary(await extractText(await downloadNgxPdf(url)),date,names,universe);
     const result=await db.rpc('import_market_csv',{p_records:records,p_source_url:url});
     if(result.error || typeof result.data!=='number') throw new Error('NGX import rejected');
        return result.data;

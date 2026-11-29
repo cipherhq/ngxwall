@@ -77,17 +77,18 @@ test('outage alert uses only owner address and cross-instance idempotency key', 
 });
 
 
-test('scheduler only permits exact authorized POST after IP and service write quotas', async () => {
+test('scheduler GET requires authorization, IP and service write quotas', async () => {
   const calls = []; let decision = {status:'allowed'};
   class ResponseMock { constructor(body, init={}) { this.body=body; Object.assign(this,init); } static next() { const r = new ResponseMock(null,{status:200}); r.cookies={set(){}}; return r; } static json(body,init) { return new ResponseMock(body,init); } }
   const deps = { '@supabase/ssr':{createServerClient:() => ({auth:{getUser:async () => ({data:{user:null},error:null})}})}, 'node:net':{isIP}, 'next/server':{NextResponse:ResponseMock}, '@/lib/rate-limit/check':{checkLimits:async (ip,id,rules) => { calls.push({ip,id,rules}); return decision; }}, '@/lib/rate-limit/alert':{alertOwnerOfProtectionFailure:async () => {}}, '@/lib/market/scheduler-auth.mjs':{isSchedulerAuthorized:(header,secret) => Boolean(secret) && header === `Bearer ${secret}`}, '@/lib/rate-limit/policy.mjs':{classifyRequest,platformIp,denialBody} };
-  const {proxy} = load('proxy.ts', deps, {process:{env:{VERCEL:'1',NODE_ENV:'production',SUPABASE_URL:'https://example.test',SUPABASE_PUBLISHABLE_KEY:'public',NGX_SCHEDULER_SECRET:'test-secret'}}});
-  const req = (path,method='POST',token='') => ({method,nextUrl:new URL(`https://ngxwall.test${path}`),headers:new Headers({'x-vercel-forwarded-for':'203.0.113.1',...(token ? {authorization:token} : {})}),cookies:{getAll:() => [],set(){}}});
-  let result = await proxy(req('/api/internal/ngx-eod','POST','Bearer invalid'));
+  const {proxy} = load('proxy.ts', deps, {process:{env:{VERCEL:'1',NODE_ENV:'production',SUPABASE_URL:'https://example.test',SUPABASE_PUBLISHABLE_KEY:'public',CRON_SECRET:'test-secret'}}});
+  const req = (path,method='GET',token='') => ({method,nextUrl:new URL(`https://ngxwall.test${path}`),headers:new Headers({'x-vercel-forwarded-for':'203.0.113.1',...(token ? {authorization:token} : {})}),cookies:{getAll:() => [],set(){}}});
+  let result = await proxy(req('/api/internal/ngx-eod','GET','Bearer invalid'));
   assert.equal(result.status,401); assert.equal(calls.length,1); assert.equal(calls[0].rules.auth,true); assert.equal(calls[0].rules.write,false);
-  calls.length=0; result=await proxy(req('/api/internal/ngx-eod','POST','Bearer test-secret'));
+  calls.length=0; result=await proxy(req('/api/internal/ngx-eod','GET','Bearer test-secret'));
   assert.equal(result.status,200); assert.equal(calls.length,2); assert.equal(calls[0].rules.auth,true); assert.equal(calls[1].id,'service:ngx-eod'); assert.equal(calls[1].rules.write,true);
   calls.length=0; result=await proxy(req('/api/internal/ngx-eod/other','POST','Bearer test-secret')); assert.equal(result.status,401); assert.equal(calls.length,0);
-  calls.length=0; decision={status:'limited',retryAfter:12}; result=await proxy(req('/api/internal/ngx-eod','POST','Bearer test-secret')); assert.equal(result.status,429); assert.equal(calls.length,1);
-  calls.length=0; decision={status:'unavailable'}; result=await proxy(req('/api/internal/ngx-eod','POST','Bearer test-secret')); assert.equal(result.status,503); assert.equal(calls.length,1);
+  calls.length=0; result=await proxy(req('/api/internal/ngx-eod','POST','Bearer test-secret')); assert.equal(result.status,401); assert.equal(calls.length,0);
+  calls.length=0; decision={status:'limited',retryAfter:12}; result=await proxy(req('/api/internal/ngx-eod','GET','Bearer test-secret')); assert.equal(result.status,429); assert.equal(calls.length,1);
+  calls.length=0; decision={status:'unavailable'}; result=await proxy(req('/api/internal/ngx-eod','GET','Bearer test-secret')); assert.equal(result.status,503); assert.equal(calls.length,1);
 });

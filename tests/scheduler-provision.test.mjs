@@ -1,0 +1,47 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { eodSlot } from '../lib/market/schedule.mjs';
+import { runScheduledImport } from '../lib/market/scheduler-runner.mjs';
+
+test('Vercel cron expressions reach the three approved WAT slots', async () => {
+  const config = JSON.parse(await readFile(new URL('../vercel.json', import.meta.url)));
+  const expected = [
+    ['30 15 * * *', '2026-11-27T15:30:00Z', '16:30'],
+    ['0 16 * * *', '2026-11-27T16:00:00Z', '17:00'],
+    ['0 17 * * *', '2026-11-27T17:00:00Z', '18:00'],
+  ];
+  assert.deepEqual(config.crons, expected.map(([schedule]) => ({ path: '/api/internal/ngx-eod', schedule })));
+  for (const [, instant, slot] of expected) {
+    assert.deepEqual(eodSlot(new Date(instant), true), { date: '2026-11-27', slot });
+    assert.equal(eodSlot(new Date(instant), false), null);
+  }
+});
+
+test('cron bearer is independently checked before any job work', async () => {
+  const secret = 'a'.repeat(32);
+  let touched = 0;
+  const params = {
+    secret, now: new Date('2026-11-27T15:30:00Z'),
+    calendarLookup: async () => { touched++; return true; },
+    claim: async () => { touched++; return 'claimed'; },
+    run: async () => { touched++; }, complete: async () => { touched++; },
+  };
+  assert.equal(await runScheduledImport({ ...params, authorization: 'Bearer invalid' }), 401);
+  assert.equal(touched, 0);
+  assert.equal(await runScheduledImport({ ...params, authorization: null, secret: undefined }), 401);
+  assert.equal(await runScheduledImport({ ...params, authorization: 'Bearer short', secret: 'short' }), 401);
+  assert.equal(touched, 0);
+  assert.equal(await runScheduledImport({ ...params, authorization: `Bearer ${secret}` }), 204);
+  assert.equal(touched, 4);
+});
+
+test('only the intended GET route uses the Vercel secret in proxy and handler', async () => {
+  const proxy = await readFile(new URL('../proxy.ts', import.meta.url), 'utf8');
+  const route = await readFile(new URL('../app/api/internal/ngx-eod/route.ts', import.meta.url), 'utf8');
+  assert.match(proxy, /request\.method === 'GET' && request\.nextUrl\.pathname === '\/api\/internal\/ngx-eod'/);
+  assert.match(proxy, /isSchedulerAuthorized\(request\.headers\.get\('authorization'\), process\.env\.CRON_SECRET\)/);
+  assert.match(route, /export async function GET\(request:NextRequest\)/);
+  assert.match(route, /isSchedulerAuthorized\(request\.headers\.get\('authorization'\),process\.env\.CRON_SECRET\)/);
+  assert.doesNotMatch(route, /export async function POST/);
+});
