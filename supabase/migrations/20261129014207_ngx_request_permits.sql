@@ -1,0 +1,77 @@
+-- A request permit remains active until its worker has finished all outbound
+-- HTTP and cache writes. Permits deliberately do not expire: an expired
+-- lease cannot prove that a paused worker will not resume and send a request.
+create table public.market_ngx_request_permits (
+  id uuid primary key default gen_random_uuid(),
+  started_at timestamptz not null default clock_timestamp()
+);
+alter table public.market_ngx_request_permits enable row level security;
+revoke all on public.market_ngx_request_permits from public, anon, authenticated, service_role;
+
+create function public.market_begin_ngx_request() returns uuid
+language plpgsql security definer set search_path='' as $$
+declare token uuid;
+begin
+  -- The lock serializes permit creation against closing the gate.
+  perform 1 from public.market_feature_flags where name='ngx_collection_enabled' and enabled for share;
+  if not found then return null; end if;
+  insert into public.market_ngx_request_permits default values returning id into token;
+  return token;
+end $$;
+revoke all on function public.market_begin_ngx_request() from public, anon, authenticated;
+grant execute on function public.market_begin_ngx_request() to service_role;
+
+create function public.market_end_ngx_request(p_token uuid) returns boolean
+language plpgsql security definer set search_path='' as $$
+begin
+  delete from public.market_ngx_request_permits where id=p_token;
+  return found;
+end $$;
+revoke all on function public.market_end_ngx_request(uuid) from public, anon, authenticated;
+grant execute on function public.market_end_ngx_request(uuid) to service_role;
+
+-- A saved stop can be draining; it is complete only when no admitted request
+-- remains. Resuming while draining is forbidden so that status stays honest.
+create function public.market_set_ngx_collection(p_enabled boolean) returns text
+language plpgsql security definer set search_path='' as $$
+declare active integer;
+begin
+  if p_enabled is null then raise exception 'Invalid collection setting'; end if;
+  perform 1 from public.market_feature_flags where name='ngx_collection_enabled' for update;
+  if not found then raise exception 'Collection flag missing'; end if;
+  select count(*) into active from public.market_ngx_request_permits;
+  if p_enabled and active <> 0 then raise exception 'Collection is draining'; end if;
+  update public.market_feature_flags set enabled=p_enabled where name='ngx_collection_enabled';
+  return case when p_enabled then 'enabled' when active > 0 then 'draining' else 'stopped' end;
+end $$;
+revoke all on function public.market_set_ngx_collection(boolean) from public, anon, authenticated;
+grant execute on function public.market_set_ngx_collection(boolean) to service_role;
+
+create function public.market_ngx_collection_state() returns text
+language plpgsql security definer set search_path='' as $$
+declare on_state boolean;
+begin
+  select enabled into on_state from public.market_feature_flags where name='ngx_collection_enabled';
+  if on_state is null then raise exception 'Collection flag missing'; end if;
+  if on_state then return 'enabled'; end if;
+  if exists(select 1 from public.market_ngx_request_permits) then return 'draining'; end if;
+  return 'stopped';
+end $$;
+revoke all on function public.market_ngx_collection_state() from public, anon, authenticated;
+grant execute on function public.market_ngx_collection_state() to service_role;
+
+-- Even a delayed cache writer must still hold a permit. Row locking makes
+-- release wait for this write and prevents a write after the permit is gone.
+create function public.market_put_ngx_document(p_token uuid,p_url text,p_body text,p_sha256 text,p_etag text,p_last_modified text) returns void
+language plpgsql security definer set search_path='' as $$
+begin
+  perform 1 from public.market_ngx_request_permits where id=p_token for share;
+  if not found then raise exception 'NGX request permit missing'; end if;
+  insert into public.market_document_cache(source_url,body_base64,body_sha256,etag,last_modified,fetched_at)
+  values(p_url,p_body,p_sha256,p_etag,p_last_modified,clock_timestamp())
+  on conflict(source_url) do update set body_base64=excluded.body_base64,body_sha256=excluded.body_sha256,
+    etag=excluded.etag,last_modified=excluded.last_modified,fetched_at=excluded.fetched_at;
+end $$;
+revoke all on function public.market_put_ngx_document(uuid,text,text,text,text,text) from public, anon, authenticated;
+grant execute on function public.market_put_ngx_document(uuid,text,text,text,text,text) to service_role;
+revoke insert,update,delete on public.market_document_cache from service_role;

@@ -18,11 +18,13 @@ export async function uploadSetup(form:FormData):Promise<void> {
 export async function setCollectionEnabled(form:FormData):Promise<void> {
  await requireOwner();
  const requested=form.get('enabled');
+ let outcome:string;
  try {
   if(requested!=='true' && requested!=='false') throw Error('Invalid collection setting');
   const enabled=requested==='true';
-  const result=await adminClient().from('market_feature_flags').update({enabled}).eq('name','ngx_collection_enabled').select('enabled').maybeSingle();
-  if(result.error || result.data?.enabled!==enabled) throw Error('Collection setting was not saved');
+  const result=await adminClient().rpc('market_set_ngx_collection',{p_enabled:enabled});
+  if(result.error || !['enabled','draining','stopped'].includes(result.data)) throw Error('Collection setting was not saved');
+  outcome=result.data;
  } catch { redirect('/market-setup?collection=error'); }
- redirect('/market-setup?collection=saved');
+ redirect(outcome==='draining'?'/market-setup?collection=draining':'/market-setup?collection=saved');
 }

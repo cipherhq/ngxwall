@@ -152,7 +152,7 @@ begin
   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('ngx-eod:' || p_trade_date::text,0));
   update public.market_scheduler_claims set status='expired'
     where market='NGX' and trade_date=p_trade_date and status='running' and lease_expires_at <= clock_timestamp();
-  if exists(select 1 from public.market_scheduler_claims where market='NGX' and trade_date=p_trade_date and (status in ('running','success') or (status in ('no_session','failed') and slot=p_slot))) then return null; end if;
+  if exists(select 1 from public.market_scheduler_claims where market='NGX' and trade_date=p_trade_date and (status in ('running','success') or (status in ('no_session','failed','expired') and slot=p_slot))) then return null; end if;
   if (select coalesce(sum(attempt_count),0) from public.market_scheduler_claims where market='NGX' and trade_date=p_trade_date)>=3 then return null; end if;
   insert into public.market_scheduler_claims(market,trade_date,slot,status,lease_token,lease_expires_at,started_at)
   values ('NGX',p_trade_date,p_slot,'running',token,clock_timestamp()+interval '10 minutes',clock_timestamp())

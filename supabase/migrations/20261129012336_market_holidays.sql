@@ -34,7 +34,7 @@ insert into public.market_holidays (holiday_date, name, source_urls, source_stat
 ('2026-12-25','Christmas Day',array['https://ngxgroup.com/exchange/trade/becoming-an-investor/trading-holidays/'],'provisional'),
 ('2026-12-26','Boxing Day',array['https://nigeriahcottawa.ca/public-holidays/'],'provisional'),
 ('2026-12-28','Boxing Day observed',array['https://ngxgroup.com/exchange/trade/becoming-an-investor/trading-holidays/'],'provisional'),
-('2027-01-01','New Year',array['https://niser.gov.ng/v2/wp-content/uploads/2025/05/NISER-2025-Calendar_04.04.2025.pdf'],'provisional'),
+('2027-01-01','New Year',array['https://mobse.abiastate.gov.ng/GetFile.ashx?d=TlgPbjI_q2SiTwEMpTmLHBkf-CdF6tr-0tlU1yugzg56VCR02Y4heYqRu8zbKI-Q-mHEbbBkok-A9WtSDMAgNQ&inline=1'],'provisional'),
 ('2027-03-10','Eid al-Fitr (anticipated)',array['https://mobse.abiastate.gov.ng/GetFile.ashx?d=TlgPbjI_q2SiTwEMpTmLHBkf-CdF6tr-0tlU1yugzg56VCR02Y4heYqRu8zbKI-Q-mHEbbBkok-A9WtSDMAgNQ&inline=1'],'provisional'),
 ('2027-03-11','Eid al-Fitr (anticipated)',array['https://mobse.abiastate.gov.ng/GetFile.ashx?d=TlgPbjI_q2SiTwEMpTmLHBkf-CdF6tr-0tlU1yugzg56VCR02Y4heYqRu8zbKI-Q-mHEbbBkok-A9WtSDMAgNQ&inline=1'],'provisional'),
 ('2027-03-26','Good Friday (anticipated)',array['https://mobse.abiastate.gov.ng/GetFile.ashx?d=TlgPbjI_q2SiTwEMpTmLHBkf-CdF6tr-0tlU1yugzg56VCR02Y4heYqRu8zbKI-Q-mHEbbBkok-A9WtSDMAgNQ&inline=1'],'provisional'),
@@ -42,9 +42,11 @@ insert into public.market_holidays (holiday_date, name, source_urls, source_stat
 ('2027-05-01','Workers Day (anticipated)',array['https://mobse.abiastate.gov.ng/GetFile.ashx?d=TlgPbjI_q2SiTwEMpTmLHBkf-CdF6tr-0tlU1yugzg56VCR02Y4heYqRu8zbKI-Q-mHEbbBkok-A9WtSDMAgNQ&inline=1'],'provisional'),
 ('2027-05-17','Eid al-Kabir (anticipated)',array['https://mobse.abiastate.gov.ng/GetFile.ashx?d=TlgPbjI_q2SiTwEMpTmLHBkf-CdF6tr-0tlU1yugzg56VCR02Y4heYqRu8zbKI-Q-mHEbbBkok-A9WtSDMAgNQ&inline=1'],'provisional'),
 ('2027-06-12','Democracy Day (anticipated)',array['https://mobse.abiastate.gov.ng/GetFile.ashx?d=TlgPbjI_q2SiTwEMpTmLHBkf-CdF6tr-0tlU1yugzg56VCR02Y4heYqRu8zbKI-Q-mHEbbBkok-A9WtSDMAgNQ&inline=1'],'provisional'),
-('2027-10-01','Independence Day',array['https://niser.gov.ng/v2/wp-content/uploads/2025/05/NISER-2025-Calendar_04.04.2025.pdf'],'provisional'),
-('2027-12-25','Christmas Day',array['https://niser.gov.ng/v2/wp-content/uploads/2025/05/NISER-2025-Calendar_04.04.2025.pdf'],'provisional'),
-('2027-12-26','Boxing Day',array['https://niser.gov.ng/v2/wp-content/uploads/2025/05/NISER-2025-Calendar_04.04.2025.pdf'],'provisional');
+-- Recurring annual dates, not a 2027-specific federal announcement; no
+-- substitute weekdays are inferred.
+('2027-10-01','Independence Day (annual date)',array['https://nigerianembassy.cotonou.gov.ng/index.php/the-embassy/list-of-holidays'],'provisional'),
+('2027-12-25','Christmas Day (annual date)',array['https://nigerianembassy.cotonou.gov.ng/index.php/the-embassy/list-of-holidays','https://www.ndc.gov.ng/Lectures/joininst-25.pdf'],'provisional'),
+('2027-12-26','Boxing Day (annual date)',array['https://nigerianembassy.cotonou.gov.ng/index.php/the-embassy/list-of-holidays','https://www.ndc.gov.ng/Lectures/joininst-25.pdf'],'provisional');
 
 -- Keep the existing per-day read contract for all freshness and scheduler
 -- consumers, but derive its two supported years from a single holiday table.

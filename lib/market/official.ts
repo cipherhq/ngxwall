@@ -6,7 +6,8 @@ import { isEodDateReady } from './validation.mjs';
 import { downloadNgxPdf } from './download.mjs';
 import { parseOfficialShares, type SharesItem } from './official-shares-parser.mjs';
 import { fetchCompletePages } from './pagination.mjs';
-import { documentCache, getRecentSharesReport } from '@/lib/market/document-cache';
+import { documentCacheForPermit, getRecentSharesReport } from '@/lib/market/document-cache';
+import { withNgxRequestPermit } from '@/lib/market/request-permit';
 import { resolveOfficialRecords } from './official-universe.mjs';
 
 async function extractPages(bytes:Uint8Array):Promise<SharesItem[][]> {
@@ -49,7 +50,7 @@ export async function importOfficialEod(date:string,slot:string,token:string):Pr
       if(state.error || state.data?.enabled!==true) throw new Error('NGX collection is disabled');
     };
     await assertEnabled();
-    const summaryBytes=await downloadNgxPdf(url,undefined,undefined,documentCache);
+    const summaryBytes=await withNgxRequestPermit(token=>downloadNgxPdf(url,undefined,undefined,documentCacheForPermit(token)));
     const summaryPages=await extractPages(summaryBytes);
     const text=summaryText(summaryPages);
     const asOf=summaryReportDate(text,date);
@@ -67,7 +68,7 @@ export async function importOfficialEod(date:string,slot:string,token:string):Pr
     const cachedUniverse=cached ? await loadUniverse(cached.body,cached.reportDate) : null;
     const fetchUniverse=async()=>{
       await assertEnabled();
-      return loadUniverse(await downloadNgxPdf(officialSharesUrl(date),undefined,undefined,documentCache),date);
+      return loadUniverse(await withNgxRequestPermit(token=>downloadNgxPdf(officialSharesUrl(date),undefined,undefined,documentCacheForPermit(token))),date);
     };
     const records=await resolveOfficialRecords({text,date,asOf,cachedUniverse,fetchUniverse});
     if(asOf!==date) {

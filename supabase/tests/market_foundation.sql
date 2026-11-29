@@ -45,7 +45,7 @@ begin
  if public.market_claim_scheduler_slot('2025-01-02','18:00') is not null then raise exception 'retry after success accepted'; end if;
 end $$;
 
--- Failed duplicate deliveries wait for the next slot; expired crashes can reclaim.
+-- Duplicate deliveries cannot consume later slots; expired crashes reclaim later.
 do $$
 declare first_token uuid; second_token uuid;
 begin
@@ -54,8 +54,9 @@ begin
  if public.market_claim_scheduler_slot('2025-01-05','16:30') is not null then raise exception 'duplicate failed slot consumed attempt'; end if;
  second_token:=public.market_claim_scheduler_slot('2025-01-05','17:00');
  update public.market_scheduler_claims set lease_expires_at=clock_timestamp()-interval '1 second' where trade_date='2025-01-05' and slot='17:00';
- first_token:=public.market_claim_scheduler_slot('2025-01-05','17:00');
- if first_token is null or first_token=second_token then raise exception 'expired slot not reclaimed'; end if;
+ if public.market_claim_scheduler_slot('2025-01-05','17:00') is not null then raise exception 'expired slot claimed twice'; end if;
+ first_token:=public.market_claim_scheduler_slot('2025-01-05','18:00');
+ if first_token is null or first_token=second_token then raise exception 'expired lease not reclaimed at next slot'; end if;
 end $$;
 
 -- Scheduler attempts are capped at three per trade date, even repeated calls.

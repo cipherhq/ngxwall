@@ -2,9 +2,11 @@ import { Card, Empty, PageHeading, SectionLink } from '@/components/market-ui';
 import { getPublicMarket } from '@/lib/market/queries';
 import { getOwnerAlerts, hasOperationalAlert } from '@/lib/alerts';
 import { requireUser } from '@/lib/auth/session';
+import { detectMissedRuns } from '@/lib/market/missed-run';
 const indicators = ['NGX ASI', 'NGX 30', 'USD / NGN', 'T-bill', 'Inflation', 'Brent'];
 export default async function Wall() {
   const user = await requireUser();
+  if (user.role === 'owner') await detectMissedRuns();
   const [market, indicator, ownerAlerts] = await Promise.all([getPublicMarket(), hasOperationalAlert(), user.role === 'owner' ? getOwnerAlerts() : Promise.resolve(null)]);
   const sectors=[...new Set(market.prices.map(p=>p.sector).filter((s):s is string=>Boolean(s)))].sort();
   return <><PageHeading eyebrow="YOUR MARKET, CLEARER" title="The Wall" description="Your market at a glance."/>

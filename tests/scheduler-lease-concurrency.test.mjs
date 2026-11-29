@@ -103,9 +103,11 @@ test('failed duplicate slots are suppressed and at most three leases are issued'
     assert.match(await sql(`select public.market_claim_scheduler_slot('${failedDate}','17:00');`), /^[0-9a-f-]{36}$/);
 
     for (let attempt = 0; attempt < 3; attempt++) {
-      const lease = await sql(`select public.market_claim_scheduler_slot('${expiredDate}','16:30');`);
+      const slot=['16:30','17:00','18:00'][attempt];
+      const lease = await sql(`select public.market_claim_scheduler_slot('${expiredDate}','${slot}');`);
       assert.match(lease, /^[0-9a-f-]{36}$/);
-      await sql(`update public.market_scheduler_claims set lease_expires_at=clock_timestamp()-interval '1 second' where trade_date='${expiredDate}' and slot='16:30';`);
+      await sql(`update public.market_scheduler_claims set lease_expires_at=clock_timestamp()-interval '1 second' where trade_date='${expiredDate}' and slot='${slot}';`);
+      assert.equal(await sql(`select public.market_claim_scheduler_slot('${expiredDate}','${slot}');`), '', 'expired same-slot duplicate is blocked');
     }
     assert.equal(await sql(`select public.market_claim_scheduler_slot('${expiredDate}','17:00');`), '');
     assert.equal(await sql(`select sum(attempt_count) from public.market_scheduler_claims where trade_date='${expiredDate}';`), '3');

@@ -10,6 +10,9 @@ begin
  if n<>730 then raise exception 'calendar coverage incomplete: %',n; end if;
  if exists(select 1 from public.market_calendar where market='NGX' and calendar_date in ('2026-03-19','2026-03-20','2026-03-23','2026-08-25','2027-03-10','2027-03-11') and is_trading_day) then raise exception 'provisional holiday treated as trading day'; end if;
  if not exists(select 1 from public.market_holidays where holiday_date='2026-03-20' and cardinality(source_urls)=2) then raise exception 'conflicting source provenance lost'; end if;
+ if not exists(select 1 from public.market_holidays where holiday_date='2027-01-01' and source_status='provisional' and array_to_string(source_urls,',') like '%mobse.abiastate.gov.ng%') then raise exception '2027 New Year dated source missing'; end if;
+ if exists(select 1 from public.market_holidays where holiday_date>='2027-01-01' and array_to_string(source_urls,',') like '%NISER-2025-Calendar%') then raise exception '2025 source misrepresented as dated 2027 evidence'; end if;
+ if (select count(*) from public.market_holidays where holiday_date in ('2027-10-01','2027-12-25','2027-12-26') and source_status='provisional' and name like '%annual date%' and array_to_string(source_urls,',') like '%nigerianembassy.cotonou.gov.ng%') <> 3 then raise exception 'annual dates need provisional provenance'; end if;
  if not exists(select 1 from public.market_calendar where market='NGX' and calendar_date='2026-11-29' and not is_trading_day) or not exists(select 1 from public.market_calendar where market='NGX' and calendar_date='2026-11-30' and is_trading_day) then raise exception 'weekday/weekend misclassified'; end if;
  if exists(select 1 from public.market_calendar where market='NGX' and calendar_date='2028-01-03') then raise exception 'unsupported year treated as known'; end if;
 end $$;
