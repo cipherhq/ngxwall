@@ -18,7 +18,7 @@ test('missing model, uncertainty, dedup denial and unchanged snapshot perform no
  for(const mode of ['configured','paused','grant','previous']){const{s,m}=fixture();if(mode==='previous'){await m.runForecastJob();s.previous=s.calls.find(c=>c.name==='forecast_reserve').args.p_snapshot;s.calls=[];}else s[mode]=mode==='configured'?false:mode==='paused'?true:null;await m.runForecastJob();assert.equal(s.calls.some(c=>c.name==='provider'),false);}
 });
 test('measured invalid output settles actual; untrusted usage settles only its full maximum without retry',async()=>{
- for(const mode of ['invalid','truncated','network','settleFailure']){const{s,m}=fixture();s[mode]=true;const result=await m.runForecastJob();assert.equal(result.status,['network','settleFailure'].includes(mode)?'unverified':'invalid');assert.equal(s.calls.filter(c=>c.name==='provider').length,1);if(['invalid','truncated'].includes(mode)){const settlement=s.calls.at(-1);assert.equal(settlement.name,'forecast_settle_checked');assert.equal(settlement.args.p_content,null);assert.equal(JSON.stringify(settlement).includes('RAW_INVALID_SECRET'),false);}else{assert.equal(s.alerts.length,0);assert.equal(s.calls.at(-1).name,'llm_settle_unverified_max');assert.equal(s.calls.at(-1).args.p_reason,'unknown');assert.doesNotMatch(JSON.stringify(s.calls.at(-1)),/secret|RAW_DATABASE_SECRET/);}}
+ for(const mode of ['invalid','truncated','network']){const{s,m}=fixture();s[mode]=true;const result=await m.runForecastJob();assert.equal(result.status,mode==='network'?'unverified':'invalid');assert.equal(s.calls.filter(c=>c.name==='provider').length,1);if(['invalid','truncated'].includes(mode)){const settlement=s.calls.at(-1);assert.equal(settlement.name,'forecast_settle_checked');assert.equal(settlement.args.p_content,null);assert.equal(JSON.stringify(settlement).includes('RAW_INVALID_SECRET'),false);}else{assert.equal(s.alerts.length,0);assert.equal(s.calls.at(-1).name,'llm_settle_unverified_max');assert.equal(s.calls.at(-1).args.p_reason,'unknown');assert.doesNotMatch(JSON.stringify(s.calls.at(-1)),/secret|RAW_DATABASE_SECRET/);}}
 });
 test('manual report verifies owner before stored reads or budget admission',async()=>{const{s,m}=fixture();s.owner=false;await assert.rejects(m.runForecastJob('manual'),/denied/);assert.equal(s.calls.length,0);assert.equal(s.reads,0);});
 
@@ -58,4 +58,8 @@ test('failed conservative settlement falls back to durable safety pause without 
 
 test('slow preflight budget prevents a paid reservation or dispatch before insufficient runtime',async()=>{
  const {s,m}=fixture();assert.equal((await m.runForecastJob('manual',Date.now()+47000)).status,'unavailable');assert.equal(s.calls.some(c=>c.name==='forecast_reserve'||c.name==='provider'||c.name==='llm_settle_unverified_max'),false);
+});
+
+test('complete measured usage with failed settlement keeps the independent safety pause and never max-settles',async()=>{
+ for(const invalid of [false,true]){const {s,m}=fixture();s.settleFailure=true;s.invalid=invalid;assert.equal((await m.runForecastJob()).status,'uncertain');assert.equal(s.calls.filter(c=>c.name==='provider').length,1);assert.equal(s.calls.filter(c=>c.name==='forecast_settle_checked').length,1);assert.equal(s.calls.filter(c=>c.name==='llm_settle_unverified_max').length,0);assert.equal(s.calls.at(-1).name,'llm_mark_uncertain');assert.equal(s.calls.at(-1).args.p_reservation,'reservation');assert.equal(s.alerts.length,1);assert.doesNotMatch(JSON.stringify(s.logs)+JSON.stringify(s.alerts),/secret|RAW_DATABASE_SECRET|RAW_INVALID_SECRET/);}
 });

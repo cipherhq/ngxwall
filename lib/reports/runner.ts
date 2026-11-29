@@ -16,7 +16,7 @@ export type ForecastRun={status:'skipped'|'unavailable'|'paused'|'reported'|'inv
 export async function runForecastJob(trigger:'manual'|'scheduled'='scheduled',requestDeadlineAt=Date.now()+55000):Promise<ForecastRun>{
  const deadlineAt=Math.min(requestDeadlineAt,Date.now()+55000);
  if(trigger==='manual')await requireOwner();
- const db=adminClient(),now=new Date();let reservation:string|null=null;
+ const db=adminClient(),now=new Date();let reservation:string|null=null,trustedUsage=false;
  const status=async(reason:string)=>{const r=await db.rpc('forecast_record_status',{p_reason:reason});if(r.error)throw Error('Forecast status unavailable');};
  const failureAlert=async()=>{try{if(!await emitAlert({kind:'job_failed',detail:'Forecast processing failed. Stored inputs, reservations or publication could not be verified.'}))console.error('Forecast job failure alert unavailable');}catch{console.error('Forecast job failure alert unavailable');}};
  try{
@@ -61,13 +61,16 @@ export async function runForecastJob(trigger:'manual'|'scheduled'='scheduled',re
  reservation=grant.data;
  const result=await (setup.provider==='openai'?openaiProvider:anthropicProvider).tag({...setup,...prompt,deadlineAt,requestId:reservation!,maxOutputTokens:MAX_REPORT_OUTPUT_TOKENS});
  if(costMicro(setup.price,result.input,result.output,result.cached,MAX_REPORT_OUTPUT_TOKENS)>maximum)throw Error('Usage exceeds reservation');
+ trustedUsage=true;
  let content:ReportContent|null=null,rejection:ReportRejection|null=result.text===null?(result.rejection??'provider_shape'):null;
  if(result.text!==null){let parsed:unknown;try{parsed=JSON.parse(result.text);}catch{rejection='json';}if(rejection===null)try{content=validateReport(parsed,snapshot);}catch(error){rejection=reportRejection(error);}}
  const settle=await db.rpc('forecast_settle_checked',{p_reservation:reservation,p_input:result.input,p_output:result.output,p_cached:result.cached,p_request:result.requestId,p_content:content,p_rejection:rejection});if(settle.error)throw Error('Report settlement unavailable');return {status:settle.data?'reported':'invalid',count:settle.data?1:0};
  }catch(error){
   if(reservation){
-   try{const charged=await db.rpc('llm_settle_unverified_max',{p_reservation:reservation,p_reason:providerFailureReason(error)});if(charged.error)throw Error('Conservative settlement unavailable');return {status:'unverified',count:0};}
-   catch{await failureAlert();const r=await db.rpc('llm_mark_uncertain',{p_reservation:reservation});if(r.error)console.error('Forecast usage fence unavailable');return {status:'uncertain',count:0};}
+   // A complete measured response is not missing usage. Failed accounting must
+   // retain the independent safety fence rather than convert it to a max charge.
+   if(!trustedUsage)try{const charged=await db.rpc('llm_settle_unverified_max',{p_reservation:reservation,p_reason:providerFailureReason(error)});if(charged.error)throw Error('Conservative settlement unavailable');return {status:'unverified',count:0};}catch{/* Preserve safety below when conservative accounting itself fails. */}
+   await failureAlert();const r=await db.rpc('llm_mark_uncertain',{p_reservation:reservation});if(r.error)console.error('Forecast usage fence unavailable');return {status:'uncertain',count:0};
   }
   await failureAlert();try{await status('Forecast job failed before dispatch. Stored evidence or configuration could not be verified.');}catch{console.error('Forecast status unavailable');}console.error('Forecast job unavailable');return {status:'unavailable',count:0};
  }

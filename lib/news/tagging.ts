@@ -8,7 +8,7 @@ export type TagRun={status:'paused'|'idle'|'tagged'|'invalid'|'uncertain'|'unver
 export async function runPendingNewsTags():Promise<TagRun>{
  const setup=config(process.env);if(!setup)return {status:'paused',count:0};
  const db=adminClient();
- let reservation:string|null=null;
+ let reservation:string|null=null,trustedUsage=false;
  try{
   const safety=await db.rpc('llm_expire_uncertain');
   if(safety.error)throw Error('Budget safety unavailable');
@@ -33,13 +33,14 @@ export async function runPendingNewsTags():Promise<TagRun>{
   const result=await provider.tag(request);
   const actual=costMicro(setup.price,result.input,result.output,result.cached);
   if(actual>maximum)throw Error('Usage exceeds reserved maximum');
+  trustedUsage=true;
   let tag:Tag|null=null;
   if(result.text!==null)try{tag=validateTag(JSON.parse(result.text),article.id,symbols,sectors);}catch{/* Invalid model text is never persisted. Billing still settles. */}
   const settled=await db.rpc('llm_settle',{p_reservation:reservation,p_input:result.input,p_output:result.output,p_cached:result.cached,p_request:result.requestId,p_tag:tag});
   if(settled.error)throw Error('Usage settlement unavailable');
   return {status:settled.data===true?'tagged':'invalid',count:settled.data===true?1:0};
  }catch(error){
-  if(reservation){try{const maximum=await db.rpc('llm_settle_unverified_max',{p_reservation:reservation,p_reason:providerFailureReason(error)});if(maximum.error)throw Error('Conservative charge unavailable');return {status:'unverified_max',count:0};}catch{/* Accounting unavailable: preserve the existing durable uncertainty fence. */}
+  if(reservation){if(!trustedUsage)try{const maximum=await db.rpc('llm_settle_unverified_max',{p_reservation:reservation,p_reason:providerFailureReason(error)});if(maximum.error)throw Error('Conservative charge unavailable');return {status:'unverified_max',count:0};}catch{/* Accounting unavailable: preserve the existing durable uncertainty fence. */}
    console.error('News tagging paused after an accounting failure');try{const r=await db.rpc('llm_mark_uncertain',{p_reservation:reservation});if(r.error)console.error('LLM uncertainty persistence failed');}catch{console.error('LLM uncertainty persistence failed');}return {status:'uncertain',count:0};}
   return {status:'unavailable',count:0};
  }
