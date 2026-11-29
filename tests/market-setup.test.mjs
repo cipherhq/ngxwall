@@ -19,5 +19,5 @@ test('setup requires owner and verified official source before service writes',a
  owner=false;await assert.rejects(exp.importMarketSetup('instruments',csv,'https://ngxgroup.com/data',true));owner=true;
  await assert.rejects(exp.importMarketSetup('instruments',csv,'https://ngxgroup.com/data',false));
  await assert.rejects(exp.importMarketSetup('instruments',csv,'https://evil.example/',true));
- assert.equal(writes,0);await exp.importMarketSetup('instruments',csv,'https://ngxgroup.com/data',true);assert.equal(writes,1);assert.equal(invalidations,1);
+ assert.equal(writes,0);await exp.importMarketSetup('instruments',csv,'https://ngxgroup.com/data',true);assert.equal(writes,1);assert.equal(invalidations,0);
 });

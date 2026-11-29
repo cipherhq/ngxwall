@@ -24,6 +24,17 @@ begin
 end;
 $$;
 
+-- Repeated triggers and later slots after success must not run a second import.
+do $$ begin
+ if has_function_privilege('anon','public.market_claim_scheduler_slot(date,text)','execute') or has_function_privilege('authenticated','public.market_claim_scheduler_slot(date,text)','execute') then raise exception 'scheduler claim exposed'; end if;
+ if not public.market_claim_scheduler_slot('2025-01-02','16:30') then raise exception 'initial claim failed'; end if;
+ if public.market_claim_scheduler_slot('2025-01-02','17:00') then raise exception 'overlap accepted'; end if;
+ update public.market_scheduler_claims set status='failed' where trade_date='2025-01-02' and slot='16:30';
+ if not public.market_claim_scheduler_slot('2025-01-02','17:00') then raise exception 'retry after failure denied'; end if;
+ update public.market_scheduler_claims set status='success' where trade_date='2025-01-02' and slot='17:00';
+ if public.market_claim_scheduler_slot('2025-01-02','18:00') then raise exception 'retry after success accepted'; end if;
+end $$;
+
 insert into public.market_instruments(market,symbol,currency,name) values ('NGX','HISTORY','NGN','SYNTHETIC HISTORY');
 insert into public.market_calendar(market,calendar_date,is_trading_day)
 select 'NGX', d::date, extract(isodow from d)<6 from generate_series('2025-01-02'::date,'2026-01-01'::date,'1 day'::interval) d;

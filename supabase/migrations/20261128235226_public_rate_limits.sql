@@ -1,4 +1,4 @@
--- Atomic app-level fallback for verified request identities. No public API role
+-- Atomic app-level authentication and write limiter. No public API role
 -- can read buckets or execute the RPC; only the server's service role can.
 create table public.app_rate_limit_buckets (
   scope text not null,
@@ -33,18 +33,15 @@ begin
      or (p_user_hash is not null and p_user_hash !~ '^[0-9a-f]{64}$')
      or p_page is null or p_read_api is null or p_search is null or p_auth is null or p_write is null
      or (p_write and p_user_hash is null)
-     or not (p_page or p_read_api or p_search or p_auth or p_write) then
+     or p_page or p_read_api or p_search
+     or not (p_auth or p_write) then
     raise exception 'Invalid limiter input' using errcode = '22023';
   end if;
   -- Every matching limit is updated in deterministic scope order. Upserts lock
   -- each bucket row until commit, preserving correctness under concurrency.
   for item in
     select * from (values
-      ('api60', p_ip_hash, 60, 60, p_read_api),
-      ('api_burst', p_ip_hash, 10, 20, p_read_api),
       ('auth60', p_ip_hash, 60, 10, p_auth),
-      ('page60', p_ip_hash, 60, 120, p_page),
-      ('search60', p_ip_hash, 60, 30, p_search),
       ('write60', p_user_hash, 60, 30, p_write)
     ) as limits(scope, subject, seconds, quota, applies)
     where applies order by scope

@@ -18,11 +18,13 @@ test('official EOD parser rejects guessed identity, malformed rows and dates',()
 });
 test('EOD schedule uses WAT and only verified trading days',async()=>{
   const {eodSlot}=await import('../lib/market/schedule.mjs');
-  assert.deepEqual(eodSlot(new Date('2026-11-27T14:00:00Z'),true),{date:'2026-11-27',slot:'15:00'});
-  assert.deepEqual(eodSlot(new Date('2026-11-27T14:30:00Z'),true),{date:'2026-11-27',slot:'15:30'});
+  assert.deepEqual(eodSlot(new Date('2026-11-27T15:30:00Z'),true),{date:'2026-11-27',slot:'16:30'});
   assert.deepEqual(eodSlot(new Date('2026-11-27T16:00:00Z'),true),{date:'2026-11-27',slot:'17:00'});
-  assert.equal(eodSlot(new Date('2026-11-27T14:00:00Z'),false),null);
-  assert.equal(eodSlot(new Date('2026-11-27T14:01:00Z'),true),null);
+  assert.deepEqual(eodSlot(new Date('2026-11-27T17:00:00Z'),true),{date:'2026-11-27',slot:'18:00'});
+  assert.equal(eodSlot(new Date('2026-11-27T15:30:00Z'),false),null);
+  assert.equal(eodSlot(new Date('2026-11-27T14:00:00Z'),true),null);
+  assert.deepEqual(eodSlot(new Date('2026-11-27T15:34:59Z'),true),{date:'2026-11-27',slot:'16:30'});
+  assert.equal(eodSlot(new Date('2026-11-27T15:35:00Z'),true),null);
 });
 test('NGX downloader uses identified requests, bounded exponential retries and a fixed source',async()=>{
  const {downloadNgxPdf}=await import('../lib/market/download.mjs'); const url=officialSummaryUrl('2026-11-20'); let calls=0; const delays=[];

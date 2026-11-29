@@ -1,6 +1,7 @@
 import 'server-only';
 import { adminClient } from '@/lib/auth/supabase';
-import { unstable_cache, unstable_noStore as noStore } from 'next/cache';
+import { unstable_noStore as noStore } from 'next/cache';
+import { requireUser } from '@/lib/auth/session';
 import { isStale, watDate } from './validation.mjs';
 import { fetchCompletePages } from './pagination.mjs';
 
@@ -43,12 +44,12 @@ function formatClose(date: string): string {
   return `Close, ${new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'Africa/Lagos' }).format(d)}`;
 }
 
-// Only shared data enters the cache. No user identity, cookies or request
-// headers participate. The verified WAT date is part of every cache key.
-async function publicFlagsEnabled(db:ReturnType<typeof adminClient>):Promise<boolean> {
+// Shared market data is served only after an active allowlist check. The
+// public_prices flag controls anonymous publication, never private access.
+async function sourceRightsEnabled(db:ReturnType<typeof adminClient>):Promise<boolean> {
   noStore();
-  const flags=await db.from('market_feature_flags').select('name,enabled').in('name',['public_prices','source_rights_verified']);
-  return !flags.error && ['public_prices','source_rights_verified'].every(name=>flags.data?.some(flag=>flag.name===name && flag.enabled===true));
+  const flag=await db.from('market_feature_flags').select('enabled').eq('name','source_rights_verified').maybeSingle();
+  return !flag.error && flag.data?.enabled === true;
 }
 async function readMarket(today:string):Promise<PublicMarket> {
   const db=adminClient();
@@ -77,16 +78,13 @@ async function readMarket(today:string):Promise<PublicMarket> {
   }
   return {enabled:true,prices:projected,latestImportFailed:importRun.data?.[0]?.status === 'failed'};
 }
-const cachedMarket=unstable_cache(readMarket,['market-public-eod-v1'],{tags:['market-public'],revalidate:3600});
-
-/** Fetch the live kill switches both before and after the cached read. A
- * disabled/missing switch or any lookup failure never returns cached prices. */
 export async function getPublicMarket():Promise<PublicMarket> {
+  await requireUser();
   try {
     const db=adminClient();
-    if (!await publicFlagsEnabled(db)) return disabled();
-    const value=await cachedMarket(watDate());
-    return await publicFlagsEnabled(db) ? value : disabled();
+    if (!await sourceRightsEnabled(db)) return disabled();
+    const value=await readMarket(watDate());
+    return await sourceRightsEnabled(db) ? value : disabled();
   } catch { return disabled(); }
 }
 
@@ -105,15 +103,14 @@ async function readStockHistory(symbol:string,today:string):Promise<Array<{trade
     return price && price>0 && /^\d{4}-\d{2}-\d{2}$/.test(row.trade_date) ? [{tradeDate:row.trade_date,price}] : [];
   }).reverse();
 }
-const cachedHistory=unstable_cache(readStockHistory,['market-public-history-v1'],{tags:['market-public'],revalidate:3600});
-
-/** EOD-only history, live-checked against the same public kill switches. */
+/** EOD history is available only to active allowlisted sessions. */
 export async function getPublicStockHistory(symbol:string):Promise<Array<{tradeDate:string;price:number}>> {
+  await requireUser();
   if (!/^[A-Z0-9][A-Z0-9.-]{0,19}$/.test(symbol)) return [];
   try {
     const db=adminClient();
-    if (!await publicFlagsEnabled(db)) return [];
-    const value=await cachedHistory(symbol,watDate());
-    return await publicFlagsEnabled(db) ? value : [];
+    if (!await sourceRightsEnabled(db)) return [];
+    const value=await readStockHistory(symbol,watDate());
+    return await sourceRightsEnabled(db) ? value : [];
   } catch { return []; }
 }

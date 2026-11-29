@@ -33,3 +33,10 @@ test('20-day momentum uses actual prior close and fails closed on missing calend
   assert.equal(momentumPrior20('2026-11-28',120,calendar.slice(1),rows),null);
   assert.equal(momentumPrior20('2026-11-28',120,calendar,rows.slice(0,19)),null);
 });
+
+test('same-day EOD imports are rejected before NGX close',async()=>{
+ const {isEodDateReady}=await import('../lib/market/validation.mjs');
+ assert.equal(isEodDateReady('2026-11-27',new Date('2026-11-27T14:59:59Z')),false);
+ assert.equal(isEodDateReady('2026-11-27',new Date('2026-11-27T15:00:00Z')),true);
+ assert.equal(isEodDateReady('2026-11-28',new Date('2026-11-27T17:00:00Z')),false);
+});

@@ -1,8 +1,7 @@
 import 'server-only';
-import { revalidateTag } from 'next/cache';
 import { adminClient } from '@/lib/auth/supabase';
 import { officialSummaryUrl, parseOfficialSummary } from './official-parser.mjs';
-import { watDate } from './validation.mjs';
+import { isEodDateReady } from './validation.mjs';
 
 import { downloadNgxPdf } from './download.mjs';
 
@@ -31,25 +30,24 @@ async function extractText(bytes:Uint8Array):Promise<string> {
  * Requires a verified calendar date and enabled source-rights gate. */
 export async function importOfficialEod(date:string):Promise<number> {
   const url=officialSummaryUrl(date), db=adminClient();
+  try {
   const [flag,calendar,instruments]=await Promise.all([
     db.from('market_feature_flags').select('enabled').eq('name','source_rights_verified').maybeSingle(),
     db.from('market_calendar').select('is_trading_day').eq('market','NGX').eq('calendar_date',date).maybeSingle(),
     db.from('market_instruments').select('name,symbol,sector').eq('market','NGX').limit(2000),
   ]);
-  if(flag.error || flag.data?.enabled!==true || calendar.error || calendar.data?.is_trading_day!==true || instruments.error || date>watDate()) throw new Error('NGX source is not enabled for this date');
+  if(flag.error || flag.data?.enabled!==true || calendar.error || calendar.data?.is_trading_day!==true || instruments.error || !isEodDateReady(date)) throw new Error('NGX source is not enabled for this date');
   const names=new Map<string,Array<{symbol:string;sector:string|null}>>();
   for(const item of instruments.data || []) names.set(item.name,[...(names.get(item.name)||[]),{symbol:item.symbol,sector:item.sector}]);
-  try {
     const records=parseOfficialSummary(await extractText(await downloadNgxPdf(url)),date,names);
     const result=await db.rpc('import_market_csv',{p_records:records,p_source_url:url});
     if(result.error || typeof result.data!=='number') throw new Error('NGX import rejected');
-    revalidateTag('market-public',{expire:0});
-    return result.data;
+       return result.data;
   } catch(error) {
     // The only public-facing detail is failed/succeeded. Do not store body or
     // user data; avoid leaking keys, URLs with credentials, or request headers.
     const recorded=await db.from('market_import_runs').insert({market:'NGX',status:'failed',source_url:url});
-    if (!recorded.error) revalidateTag('market-public',{expire:0});
+    if (recorded.error) console.error('Failed to record NGX import failure');
     throw error;
   }
 }

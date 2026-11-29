@@ -3,6 +3,7 @@ import { adminClient } from '@/lib/auth/supabase';
 import { isSchedulerAuthorized } from '@/lib/market/scheduler-auth.mjs';
 import { runScheduledImport } from '@/lib/market/scheduler-runner.mjs';
 import { importOfficialEod } from '@/lib/market/official';
+import { officialSummaryUrl } from '@/lib/market/official-parser.mjs';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -15,11 +16,16 @@ export async function POST(request:NextRequest) {
     authorization:request.headers.get('authorization'), secret:process.env.NGX_SCHEDULER_SECRET, now:new Date(),
     calendarLookup:async date=>{
       const r=await db.from('market_calendar').select('is_trading_day').eq('market','NGX').eq('calendar_date',date).maybeSingle();
-      return r.error || !r.data ? null : r.data.is_trading_day;
+      if (r.error || !r.data) {
+        const failure=await db.from('market_import_runs').insert({market:'NGX',status:'failed',source_url:officialSummaryUrl(date)});
+        if (failure.error) console.error('Failed to record missing market calendar');
+        return null;
+      }
+      return r.data.is_trading_day;
     },
     claim:async slot=>{
-      const r=await db.from('market_scheduler_claims').insert({market:'NGX',trade_date:slot.date,slot:slot.slot,status:'running'});
-      return r.error?.code==='23505' ? 'duplicate' : r.error ? 'error' : 'claimed';
+      const r=await db.rpc('market_claim_scheduler_slot',{p_trade_date:slot.date,p_slot:slot.slot});
+      return r.error ? 'error' : r.data===true ? 'claimed' : r.data===false ? 'duplicate' : 'error';
     },
     run:importOfficialEod,
     complete:async (slot,status)=>{

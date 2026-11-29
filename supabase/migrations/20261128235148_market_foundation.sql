@@ -60,7 +60,7 @@ create table public.market_feature_flags (
   enabled boolean not null
 );
 alter table public.market_feature_flags enable row level security;
-insert into public.market_feature_flags (name, enabled) values ('public_prices', true), ('intraday_snapshots', false);
+insert into public.market_feature_flags (name, enabled) values ('public_prices', false), ('intraday_snapshots', false);
 
 create table public.market_saved_screens (
   id uuid primary key default gen_random_uuid(),
@@ -133,7 +133,7 @@ grant execute on function public.import_market_csv(jsonb,text) to service_role;
 create table public.market_scheduler_claims (
   market text not null check (market = 'NGX'),
   trade_date date not null,
-  slot text not null check (slot in ('15:00','15:30','17:00')),
+  slot text not null check (slot in ('16:30','17:00','18:00')),
   status text not null check (status in ('running','success','failed')),
   started_at timestamptz not null default now(),
   primary key (market, trade_date, slot)
@@ -141,6 +141,24 @@ create table public.market_scheduler_claims (
 alter table public.market_scheduler_claims enable row level security;
 revoke all on public.market_scheduler_claims from public, anon, authenticated;
 grant select, insert, update on public.market_scheduler_claims to service_role;
+
+-- Serialize daily claims. A completed success or in-flight import suppresses
+-- later retries, while a failed slot permits the next scheduled attempt.
+create function public.market_claim_scheduler_slot(p_trade_date date,p_slot text)
+returns boolean language plpgsql security definer set search_path = '' as $$
+begin
+  if p_trade_date is null or p_slot not in ('16:30','17:00','18:00') then
+    raise exception 'Invalid schedule claim' using errcode = '22023';
+  end if;
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('ngx-eod:' || p_trade_date::text,0));
+  if exists(select 1 from public.market_scheduler_claims where market='NGX' and trade_date=p_trade_date and (status in ('running','success') or slot=p_slot)) then return false; end if;
+  insert into public.market_scheduler_claims(market,trade_date,slot,status) values ('NGX',p_trade_date,p_slot,'running');
+  return true;
+end;
+$$;
+revoke all on function public.market_claim_scheduler_slot(date,text) from public, anon, authenticated;
+grant execute on function public.market_claim_scheduler_slot(date,text) to service_role;
+
 
 -- One latest observation per instrument, with bounded calendar-backed metrics.
 -- This function is available only to the trusted service layer.

@@ -52,7 +52,7 @@ export async function proxy(request: NextRequest) {
       verifiedUser = data.user.id;
     } catch { return new NextResponse('Temporarily unavailable', { status: 503 }); }
   }
-  const result = await checkLimits(ip, verifiedUser, rules);
+  const result = rules.auth || rules.write ? await checkLimits(ip, verifiedUser, rules) : { status: 'allowed' as const };
   if (result.status === 'limited') {
     const headers = { 'Retry-After': String(result.retryAfter), 'Cache-Control': 'no-store' };
     if (rules.api) return NextResponse.json(denialBody(result.retryAfter), { status: 429, headers });
@@ -61,13 +61,11 @@ export async function proxy(request: NextRequest) {
   if (result.status === 'unavailable') {
     console.error('Rate-limit protection unavailable');
     await alertOwnerOfProtectionFailure();
-    // Public pages may render during an outage; APIs, auth and writes fail closed.
-    // Cached API fallback and cross-instance email alerting require integration.
-    if (!rules.publicPage) return new NextResponse('Temporarily unavailable', { status: 503, headers: { 'Cache-Control': 'no-store' } });
+    return new NextResponse('Temporarily unavailable', { status: 503, headers: { 'Cache-Control': 'no-store' } });
   }
   if (client && !rules.write) {
     try { await client.auth.getUser(); }
-    catch { if (!rules.publicPage) return new NextResponse('Temporarily unavailable', { status: 503 }); }
+    catch { return new NextResponse('Temporarily unavailable', { status: 503 }); }
   }
   return response;
 }
