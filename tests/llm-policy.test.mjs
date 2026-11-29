@@ -26,3 +26,19 @@ test('prompt keeps malicious headline quoted and has a conservative byte/token b
  assert.throws(()=>makePrompt({id:'article',headline:'x'.repeat(10000)},symbols,sectors));
  assert.ok(Buffer.byteLength(p.system+p.user)<10000);
 });
+
+test('Claude 5.5 tiered pricing and configured report model fail closed',()=>{
+ const h=pricing('anthropic','claude-haiku-5-5',now),s=pricing('anthropic','claude-sonnet-5-5',now);
+ assert.equal(costMicro(h,100000,1000),10500);
+ assert.equal(costMicro(h,100001,1000),52501);
+ assert.equal(costMicro(h,100001,1000,100000),7501);
+ assert.equal(costMicro(h,1000000,1600),504000);
+ assert.equal(costMicro(s,1000000,1600),2016000);
+ assert.equal(costMicro(s,1000,1000,500),11050);
+ const env={LLM_PROVIDER:'anthropic',ANTHROPIC_API_KEY:'mock',LLM_TAGGING_MODEL:'claude-haiku-5-5',LLM_REPORT_MODEL:'claude-sonnet-5-5'};
+ assert.ok(config(env,now));assert.equal(config({...env,LLM_REPORT_MODEL:'unknown'},now),null);
+ assert.equal(config({...env,LLM_TAGGING_MODEL:'claude-haiku-5-5-latest'},now),null);
+ assert.equal(config({...env,LLM_PROVIDER:'openai'},now),null);
+ assert.equal(config(env,new Date('2026-12-06T00:00:00Z')),null);
+ assert.throws(()=>costMicro(h,1000001,1));assert.throws(()=>costMicro(s,1,1601));
+});

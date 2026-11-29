@@ -30,13 +30,20 @@ export const openaiProvider:TagProvider={async tag(r){
  return {text,...usage,requestId:d.id};
 }};
 export const anthropicProvider:TagProvider={async tag(r){
- const d=await response('https://api.anthropic.com/v1/messages',{'x-api-key':r.key,'anthropic-version':'2023-06-01'},{model:r.model,system:r.system,messages:[{role:'user',content:r.user}],max_tokens:MAX_OUTPUT_TOKENS,temperature:0,service_tier:'standard_only'});
+ const modern=r.model==='claude-haiku-5-5'||r.model==='claude-sonnet-5-5';
+ const controls=modern?{thinking:{type:'adaptive'},output_config:{effort:'low'}}:{temperature:0};
+ const d=await response('https://api.anthropic.com/v1/messages',{'x-api-key':r.key,'anthropic-version':'2023-06-01'},{model:r.model,system:r.system,messages:[{role:'user',content:r.user}],max_tokens:MAX_OUTPUT_TOKENS,...controls,service_tier:'standard_only'});
  const u=object(d.usage);
- // No prompt caching requested. Unexpected cache billing is unmeasurable here.
- if(d.model!==r.model||typeof d.id!=='string'||d.id.length<1||d.id.length>200||u.server_tool_use||count(u.cache_creation_input_tokens??0)!==0||count(u.cache_read_input_tokens??0)!==0 )throw Error('Unknown provider billing identity or usage');
- const usage={input:count(u.input_tokens),output:count(u.output_tokens),cached:0};
+ // Writes and server tools were not requested and cannot be assumed free.
+ if(d.model!==r.model||typeof d.id!=='string'||d.id.length<1||d.id.length>200||u.server_tool_use||count(u.cache_creation_input_tokens??0)!==0)throw Error('Unknown provider billing identity or usage');
+ const cached=count(u.cache_read_input_tokens??0),uncached=count(u.input_tokens);
+ const input=uncached+cached;if(!Number.isSafeInteger(input))throw Error('Missing provider usage');
+ const usage={input,output:count(u.output_tokens),cached};
  const content=Array.isArray(d.content)?d.content:[];
- const block=content.length===1&&content[0]&&typeof content[0]==='object'?content[0] as Json:null;
- const text=d.stop_reason==='end_turn'&&block?.type==='text'&&typeof block.text==='string'?block.text:null;
+ // Never retain reasoning or signatures. Ambiguous/unknown blocks are invalid
+ // analysis while already measured billing still settles normally.
+ const blocks=content.filter(b=>b&&typeof b==='object'&&(b as Json).type==='text') as Json[];
+ const safe=content.every(b=>b&&typeof b==='object'&&['text','thinking','redacted_thinking'].includes(String((b as Json).type)));
+ const text=d.stop_reason==='end_turn'&&safe&&blocks.length===1&&typeof blocks[0].text==='string'?blocks[0].text:null;
  return {text,...usage,requestId:d.id};
 }};

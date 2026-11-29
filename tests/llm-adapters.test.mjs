@@ -28,3 +28,17 @@ test('Anthropic max_tokens keeps measured billing separate from invalid content'
  assert.equal(result.text,null);assert.equal(result.input,140);assert.equal(result.output,1600);assert.equal(result.cached,0);assert.equal(result.requestId,'anthropic-limit');
  const unknown=load(async()=>Response.json({...data,usage:{input_tokens:140}}));await assert.rejects(unknown.anthropicProvider.tag(r),/usage/);
 });
+
+test('Claude 5.5 omits sampling controls, uses low effort and selects text without retaining thinking',async()=>{
+ let body;const req={...r,model:'claude-haiku-5-5'};
+ const data={id:'haiku55-id',model:req.model,stop_reason:'end_turn',content:[{type:'thinking',thinking:'private reasoning',signature:'private signature'},{type:'text',text:'{}'}],usage:{input_tokens:100,output_tokens:500,cache_read_input_tokens:100000}};
+ const m=load(async(_url,options)=>{body=JSON.parse(options.body);return Response.json(data)});
+ const result=await m.anthropicProvider.tag(req);assert.equal(result.text,'{}');assert.equal(result.input,100100);assert.equal(result.cached,100000);assert.equal(result.output,500);
+ assert.equal(body.temperature,undefined);assert.equal(body.top_p,undefined);assert.equal(body.top_k,undefined);assert.equal(body.thinking.type,'adaptive');assert.equal(body.output_config.effort,'low');assert.equal(body.tools,undefined);assert.equal(body.cache_control,undefined);
+ assert.doesNotMatch(JSON.stringify(result),/private reasoning|private signature/);
+ for(const content of [[{type:'thinking',signature:'private'}],[{type:'text',text:'{}'},{type:'text',text:'{}'}],[{type:'tool_use',id:'tool'}]]){
+  const x=load(async()=>Response.json({...data,content}));assert.equal((await x.anthropicProvider.tag(req)).text,null);
+ }
+ const truncated=load(async()=>Response.json({...data,stop_reason:'max_tokens',content:[{type:'redacted_thinking',data:'private'}]}));assert.equal((await truncated.anthropicProvider.tag(req)).text,null);
+ for(const change of [{model:'unknown'},{id:undefined},{usage:{input_tokens:1}},{usage:{input_tokens:1,output_tokens:2,cache_creation_input_tokens:1}},{usage:{input_tokens:1,output_tokens:2,server_tool_use:{web_search_requests:1}}}]){const x=load(async()=>Response.json({...data,...change}));await assert.rejects(x.anthropicProvider.tag(req));}
+});
