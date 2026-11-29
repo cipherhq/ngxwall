@@ -27,3 +27,11 @@ export async function resumeTagging():Promise<void>{
  const r=await adminClient().rpc('llm_owner_resume',{p_owner:owner.id});
  if(r.error)throw Error('Usage or pricing still requires reconciliation.');
 }
+
+/** Explicit recovery only; callers cannot supply a cost or token estimate. */
+export async function recoverUnverifiedMaximum(reservation:unknown):Promise<void>{
+ const owner=await requireOwner();
+ if(typeof reservation!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(reservation))throw Error('A valid reservation is required.');
+ const r=await adminClient().rpc('llm_owner_recover_unverified_max',{p_owner:owner.id,p_reservation:reservation,p_reason:'unknown'});
+ if(r.error)throw Error('Conservative usage recovery failed.');
+}
