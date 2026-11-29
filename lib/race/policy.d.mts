@@ -1,0 +1,9 @@
+export type Rational={n:bigint;d:bigint};
+export function decimal(value:string):Rational;
+export function displayRatio(a:Rational,places?:number):string;
+export function exactReturn(start:string,end:string,startFx?:string|null,endFx?:string|null):string|null;
+export function referenceValue(start:string,end:string,endFx?:string|null):string|null;
+export function observedDrawdown(points:string[]):string|null;
+export const BENCHMARK_SERIES:Readonly<Record<string,{publisher:string;convention:string}>>;
+export function validateBenchmark(input:unknown,today?:string):{series:string;date:string;value:string;publisher:string;sourceUrl:string;convention:string;correctionOf:string|null};
+export function commonInterval(accounts:Array<{openedAt:string;points:Array<{date:string}>}>):{start:string;end:string}|null;

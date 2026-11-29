@@ -1,0 +1,5 @@
+import test from 'node:test';import assert from 'node:assert/strict';
+import {exactDecimal,exactMinorMoney,metricCount,OUTCOME_DEFINITION,VETO_DEFINITION}from'../lib/outcomes/policy.mjs';
+test('outcome money preserves every minor unit beyond floating-point precision',()=>{assert.equal(exactMinorMoney('900719925474099312345'),'9007199254740993123.45');assert.equal(exactMinorMoney('-1'),'-0.01');assert.equal(exactMinorMoney('0'),'0.00');assert.equal(exactMinorMoney(null),null);});
+test('missing metrics remain unavailable and do not become zero or infinity',()=>{assert.equal(exactDecimal(null),null);for(const v of[0,NaN,Infinity,'Infinity','1e3','12%',''])assert.throws(()=>exactDecimal(v));assert.equal(exactDecimal('-1.2345678901'),'-1.2345678901');assert.throws(()=>metricCount(-1));assert.throws(()=>metricCount(Number.MAX_SAFE_INTEGER+1));});
+test('research and counterfactual definitions cannot imply actual portfolio results',()=>{assert.match(OUTCOME_DEFINITION,/gross raw-close/);assert.match(OUTCOME_DEFINITION,/excludes fees and dividends/);assert.match(VETO_DEFINITION,/BUY-only/);assert.match(VETO_DEFINITION,/not attainable portfolio wealth/);});

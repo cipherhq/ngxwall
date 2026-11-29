@@ -3,6 +3,7 @@ import {isSchedulerAuthorized} from '@/lib/market/scheduler-auth.mjs';
 import {runPaperJobs} from '@/lib/paper/engine';
 import {runForecastJob} from '@/lib/reports/runner';
 import {emitAlert} from '@/lib/alerts';
+import {runPerformanceJobs} from '@/lib/performance/jobs';
 export const runtime='nodejs';
 export const maxDuration=60;
 export const dynamic='force-dynamic';
@@ -13,10 +14,13 @@ export async function GET(request:NextRequest){
  try{
   const paper=await runPaperJobs();
   const forecast=await runForecastJob('scheduled');
-  return NextResponse.json({paper,forecast},{headers:{'Cache-Control':'no-store'}});
+  // Run projections after financial model settlement, so a projection timeout
+  // cannot strand an otherwise completed provider request.
+  const performance=await runPerformanceJobs();
+  return NextResponse.json({paper,forecast,performance},{headers:{'Cache-Control':'no-store'}});
  }catch{
   console.error('Stage 5 jobs unavailable');
-  await emitAlert({kind:'job_failed',detail:'Reports or paper simulation processing failed. Check owner operations.'});
+  await emitAlert({kind:'job_failed',detail:'Reports, paper simulation or performance processing failed. Check owner operations.'});
   return NextResponse.json({error:'temporarily_unavailable'},{status:503,headers:{'Cache-Control':'no-store'}});
  }
 }
