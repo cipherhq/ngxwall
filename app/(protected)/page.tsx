@@ -8,18 +8,21 @@ import { requireUser } from '@/lib/auth/session';
 import { detectMissedRuns } from '@/lib/market/missed-run';
 import { getSignals } from '@/lib/signals/queries';
 import { TopIdeas } from '@/components/signal-research';
+import {getForecastState} from '@/lib/reports/queries';
+import {getPaperState} from '@/lib/paper/queries';
+import {watTime} from '@/components/forecast-report';
 const indicators = ['NGX ASI', 'NGX 30', 'USD / NGN', 'T-bill', 'Inflation', 'Brent'];
 export default async function Wall() {
   const user = await requireUser();
   if (user.role === 'owner') await detectMissedRuns();
-  const [market, alert, news, research] = await Promise.all([getPublicMarket(), getWallOperationalAlert(), getNews({limit:5}), getSignals()]);
+  const [market, alert, news, research, forecast, paper] = await Promise.all([getPublicMarket(), getWallOperationalAlert(), getNews({limit:5}), getSignals(), getForecastState(), getPaperState('shared')]);
   return <><PageHeading eyebrow="YOUR MARKET, CLEARER" title="The Wall" description="Your market at a glance."/>
     {(alert.active !== false || market.latestImportFailed || !market.enabled) && <div className="status-banner" role="status">{user.role === 'owner' ? <>{!market.enabled ? 'Market data is temporarily unavailable.' : market.latestImportFailed ? 'The latest price import failed. Showing the last available data.' : alert.active === null ? 'Operational status is temporarily unavailable.' : alert.detail ?? 'An operational event needs attention.'} <SectionLink href="/alerts">View alerts</SectionLink></> : 'An operational event needs attention.'}</div>}
     <div className="market-strip" aria-label="Market indicators">{indicators.map(name => <div className="market-cell" key={name}><span>{name}</span><strong>—</strong></div>)}</div>
     <p className="source-note">Index and macro indicators appear once their verified sources are connected. Imported stock prices are shown below.</p>
     {!market.prices.length && <p className="price-unavailable">Price unavailable. Last known date unavailable.</p>}
-    <div className="wall-grid"><div className="stack"><Card title="The brief" kicker="What matters to the market today"><Empty what="A brief of market developments" source="forecast analysis is"/><SectionLink href="/forecast">View forecast</SectionLink></Card>
+    <div className="wall-grid"><div className="stack"><Card title="The brief" kicker="What matters to the market today">{forecast.latest?<><p className="filter-hint">{forecast.latest.content.headline.text}</p><p className="source-note">Stored report · {watTime(forecast.latest.createdAt)} · {forecast.latest.sourceCount} cited items</p></>:<p className="filter-hint">{forecast.unavailable?'Forecast reports are temporarily unavailable.':'No stored forecast yet. Material cited evidence is required.'}</p>}<SectionLink href="/forecast">View forecast</SectionLink></Card>
     <Card title="Sector heatmap" kicker="The market by sector"><MarketHeatmap prices={market.prices}/><SectionLink href="/screener">Explore screener</SectionLink></Card></div>
-    <div className="stack"><Card title="Top ideas" kicker="Research informed by market data"><TopIdeas signals={research.signals} unavailable={research.unavailable}/><SectionLink href="/screener">Explore screener</SectionLink></Card><Card title="Latest news" kicker="Developments worth following"><>{news.unavailable ? <p>News is temporarily unavailable.</p> : news.stories.length ? <NewsCards stories={news.stories}/> : <Empty what="Recent market stories" source="news sources are"/>}</><SectionLink href="/news">View all news</SectionLink></Card><Card title="AI paper account" kicker="Simulation, dummy money"><Empty what="The shared AI account and its performance" source="the paper trading engine is"/><SectionLink href="/paper">View AI account</SectionLink></Card></div></div>
+    <div className="stack"><Card title="Top ideas" kicker="Research informed by market data"><TopIdeas signals={research.signals} unavailable={research.unavailable}/><SectionLink href="/screener">Explore screener</SectionLink></Card><Card title="Latest news" kicker="Developments worth following"><>{news.unavailable ? <p>News is temporarily unavailable.</p> : news.stories.length ? <NewsCards stories={news.stories}/> : <Empty what="Recent market stories" source="news sources are"/>}</><SectionLink href="/news">View all news</SectionLink></Card><Card title="AI paper account" kicker="Simulation, dummy money"><p className="filter-hint">{paper.unavailable?'Shared paper account is temporarily unavailable.':paper.account?'Shared autonomous account active. View its verified balances, positions and immutable activity.':'The shared account has not been started. No simulated performance is available.'}</p><SectionLink href="/paper">View AI account</SectionLink></Card></div></div>
   </>;
 }

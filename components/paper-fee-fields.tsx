@@ -1,0 +1,5 @@
+'use client';
+import { useState } from 'react';
+export function PaperFeeFields({ side }: {
+    side: 'buy' | 'sell';
+}) { const [count, setCount] = useState(1); return <fieldset><legend>{side === 'buy' ? 'Buy fees' : 'Sell fees'}</legend><p className="filter-hint">Enter each verified percentage fee as basis points (100 basis points = 1%). Fixed and minimum fees are in kobo. Each actual fill rounds fees upward.</p>{Array.from({ length: count }, (_, i) => <div className="rule-grid" key={i}><label>Fee {i + 1} name<input name={`${side}Name`} maxLength={80} required/></label><label>Fee {i + 1} basis points<input name={`${side}Bps`} type="number" min="0" max="10000" step="0.0001" required/></label></div>)}<button type="button" className="secondary-button" disabled={count >= 20} onClick={() => setCount(count + 1)}>Add {side} fee component</button><div className="rule-grid"><label>Fixed fee (kobo)<input name={`${side}Fixed`} type="number" min="0" step="1" required/></label><label>Minimum fee (kobo)<input name={`${side}Minimum`} type="number" min="0" step="1" required/></label></div></fieldset>; }

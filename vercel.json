@@ -21,6 +21,14 @@
     {
       "path": "/api/internal/news/tag",
       "schedule": "15,45 * * * *"
+    },
+    {
+      "path": "/api/internal/stage5",
+      "schedule": "*/15 * * * *"
+    },
+    {
+      "path": "/api/internal/stage5",
+      "schedule": "2 17 * * *"
     }
   ]
 }

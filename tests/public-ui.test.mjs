@@ -15,21 +15,21 @@ const components = {
   SectionLink: ({href,children}) => React.createElement('a',{href},children),
   PlaceholderFilters: ({labels}) => React.createElement('div',null,labels.join(', ')),
 };
-function load(path, market={enabled:false,prices:[],latestImportFailed:false}) {
+function load(path, market={enabled:false,prices:[],latestImportFailed:false}, exportName='default') {
   const input=readFileSync(new URL(`../${path}`,import.meta.url),'utf8');
   const js=ts.transpileModule(input,{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022,esModuleInterop:true}}).outputText;
-  const dependencies={'react/jsx-runtime':jsx,'next/link':{__esModule:true,default:Link},'@/lib/signals/queries':{getSignals:async()=>({signals:[],unavailable:false}),getSignal:async()=>null},'@/components/signal-research':{TopIdeas:()=>null,SignalSummary:()=>null,SignalLevels:()=>null,RulesChecklist:()=>null},'@/components/stock-price-chart':{StockPriceChart:()=>null},'@/lib/news/queries':{getNews:async()=>({stories:[],hasMore:false,unavailable:false})},'@/components/news-cards':{NewsCards:()=>null},'@/components/market-ui':components,'@/lib/auth/session':{requireUser:async()=>({role:'member'})},'@/lib/alerts':{getWallOperationalAlert:async()=>({active:false,detail:null})},'@/components/market-heatmap':{MarketHeatmap:()=>null},'@/lib/market/missed-run':{detectMissedRuns:async()=>{}},'@/lib/market/queries':{getPublicMarket:async()=>market,getPublicStock:async()=>null,getPublicStockHistory:async()=>[]}};
-  const require=name=>{if(!(name in dependencies))throw Error(`Unexpected dependency ${name}`);return dependencies[name];};
-  const exports={};runInNewContext(`(function(exports,require){${js}\n})`,{ URLSearchParams })(exports,require);return exports.default;
+  const dependencies={'react/jsx-runtime':jsx,'./market-ui':components,'./forecast-report':{watTime:v=>v},'@/app/(protected)/paper/actions':{startPaper:async()=>{},decidePaper:async()=>{},pausePaper:async()=>{},proposePaper:async()=>{}},'@/lib/reports/queries':{getForecastState:async()=>({latest:null,unavailable:false})},'@/components/forecast-report':{watTime:v=>v},'@/lib/paper/queries':{getPaperState:async scope=>({scope,owner:false,unavailable:false,reasons:[],account:null,positions:[],proposals:[],activity:[],executionReady:false})},'next/link':{__esModule:true,default:Link},'@/lib/signals/queries':{getSignals:async()=>({signals:[],unavailable:false}),getSignal:async()=>null},'@/components/signal-research':{TopIdeas:()=>null,SignalSummary:()=>null,SignalLevels:()=>null,RulesChecklist:()=>null},'@/components/stock-price-chart':{StockPriceChart:()=>null},'@/lib/news/queries':{getNews:async()=>({stories:[],hasMore:false,unavailable:false})},'@/components/news-cards':{NewsCards:()=>null},'@/components/market-ui':components,'@/lib/auth/session':{requireUser:async()=>({role:'member'})},'@/lib/alerts':{getWallOperationalAlert:async()=>({active:false,detail:null})},'@/components/market-heatmap':{MarketHeatmap:()=>null},'@/lib/market/missed-run':{detectMissedRuns:async()=>{}},'@/lib/market/queries':{getPublicMarket:async()=>market,getPublicStock:async()=>null,getPublicStockHistory:async()=>[]}};
+  const require=name=>{if(name==='@/components/paper-account')return{PaperAccountView:load('components/paper-account.tsx',market,'PaperAccountView')};if(!(name in dependencies))throw Error(`Unexpected dependency ${name}`);return dependencies[name];};
+  const exports={};runInNewContext(`(function(exports,require){${js}\n})`,{ URLSearchParams })(exports,require);return exports[exportName];
 }
 
-test('public Wall and paper do not render personal account or goal data',async()=>{
+test('shared Wall and paper do not render personal account or goal data',async()=>{
   for(const [path,forbidden] of [['app/(protected)/page.tsx',/Your goal|PORTFOLIO VALUE|₦10M/],['app/(protected)/paper/page.tsx',/Yours · you approve|veto statistics|both accounts/]]){
-    const Page=load(path);const html=renderToStaticMarkup(await Page({}));assert.doesNotMatch(html,forbidden);
+    const Page=load(path);const html=renderToStaticMarkup(await Page({searchParams:Promise.resolve({})}));assert.doesNotMatch(html,forbidden);
   }
-  const Paper=load('app/(protected)/paper/page.tsx');const html=renderToStaticMarkup(await Paper({}));assert.match(html,/Simulation, dummy money/);
+  const Paper=load('app/(protected)/paper/page.tsx');const html=renderToStaticMarkup(await Paper({searchParams:Promise.resolve({})}));assert.match(html,/Simulation, dummy money/);
 });
-test('public stock page retains required unavailable trade levels',async()=>{
+test('signed-in stock page retains required unavailable trade levels',async()=>{
   const Page=load('app/(protected)/stock/page.tsx');const html=renderToStaticMarkup(await Page({searchParams:Promise.resolve({})}));
   assert.match(html,/Trade levels appear once ngxwall’s analysis covers this stock\./);assert.doesNotMatch(html,/position size|your rules/i);
 });
