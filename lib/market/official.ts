@@ -8,15 +8,11 @@ import { parseOfficialShares, type SharesItem } from './official-shares-parser.m
 import { fetchCompletePages } from './pagination.mjs';
 import { documentCacheForPermit, getRecentSharesReport } from '@/lib/market/document-cache';
 import { withNgxRequestPermit } from '@/lib/market/request-permit';
-import { resolveOfficialRecordsDetailed } from './official-universe.mjs';
-import { join } from 'node:path';
+import { resolveOfficialRecords } from './official-universe.mjs';
 
 async function extractPages(bytes:Uint8Array):Promise<SharesItem[][]> {
   const {getDocument}=await import('pdfjs-dist/legacy/build/pdf.mjs');
-  // Next may compile require.resolve to a numeric module id. Resolve the
-  // explicitly traced runtime font assets from the deployed project root.
-  const packageRoot=join(process.cwd(),'node_modules/pdfjs-dist');
-  const task=getDocument({data:bytes,disableFontFace:true,useSystemFonts:false,stopAtErrors:true,standardFontDataUrl:join(packageRoot,'standard_fonts/')});
+  const task=getDocument({data:bytes,disableFontFace:true,useSystemFonts:false,stopAtErrors:true});
   const pdf=await task.promise;
   try {
     if(pdf.numPages<1 || pdf.numPages>60) throw new Error('Invalid NGX page count');
@@ -42,12 +38,7 @@ function summaryText(pages:SharesItem[][]):string {
 }
 /** Private entry point for a trusted scheduler. Never called from public paths.
  * Requires a verified calendar date and enabled source-rights gate. */
-export type OfficialImportResult = {count:number;tradeDate:string;mutualFundsSkipped:number};
-export function importOfficialEod(date:string,slot:string,token:string):Promise<number | 'no_session'>;
-export function importOfficialEod(date:string,slot:string,token:string,includeMetadata:true):Promise<OfficialImportResult | 'no_session'>;
-export async function importOfficialEod(date:string,slot:string,token:string,includeMetadata=false):Promise<number | OfficialImportResult | 'no_session'> {
-  let stage='preconditions';
-  try {
+export async function importOfficialEod(date:string,slot:string,token:string):Promise<number | 'no_session'> {
   const url=officialSummaryUrl(date), db=adminClient();
   const [flag,calendar]=await Promise.all([
     db.from('market_feature_flags').select('enabled').eq('name','ngx_collection_enabled').maybeSingle(),
@@ -59,11 +50,8 @@ export async function importOfficialEod(date:string,slot:string,token:string,inc
       if(state.error || state.data?.enabled!==true) throw new Error('NGX collection is disabled');
     };
     await assertEnabled();
-    stage='summary_download';
     const summaryBytes=await withNgxRequestPermit(date,slot,token,permit=>downloadNgxPdf(url,undefined,undefined,documentCacheForPermit(permit)));
-    stage='summary_pdf';
     const summaryPages=await extractPages(summaryBytes);
-    stage='summary_date';
     const text=summaryText(summaryPages);
     const asOf=summaryReportDate(text,date);
     const existing=await fetchCompletePages((start,end)=>db.from('market_instruments').select('name,symbol,sector',{count:'exact'}).eq('market','NGX').order('symbol').range(start,end),{maxRows:2000});
@@ -76,30 +64,20 @@ export async function importOfficialEod(date:string,slot:string,token:string,inc
       }
       return universe;
     };
-    stage='shares_cache';
     const cached=await getRecentSharesReport(date);
     const cachedUniverse=cached ? await loadUniverse(cached.body,cached.reportDate) : null;
     const fetchUniverse=async()=>{
       await assertEnabled();
-      stage='shares_download_or_pdf';
       return loadUniverse(await withNgxRequestPermit(date,slot,token,permit=>downloadNgxPdf(officialSharesUrl(date),undefined,undefined,documentCacheForPermit(permit))),date);
     };
-    stage='summary_validation';
-    const {records,mutualFundsSkipped}=await resolveOfficialRecordsDetailed({text,date,asOf,cachedUniverse,fetchUniverse});
+    const records=await resolveOfficialRecords({text,date,asOf,cachedUniverse,fetchUniverse});
     if(asOf!==date) {
       const prior=await db.from('market_eod_prices').select('trade_date').eq('market','NGX').lte('trade_date',date).order('trade_date',{ascending:false}).limit(1).maybeSingle();
       const age=(Date.parse(`${date}T00:00:00Z`)-Date.parse(`${asOf}T00:00:00Z`))/86400000;
       if (prior.error || prior.data?.trade_date!==asOf || age<1 || age>7) throw new Error('Prior trade date unavailable or stale');
       return 'no_session';
     }
-    stage='price_persistence';
     const result=await db.rpc('market_import_scheduled',{p_trade_date:date,p_slot:slot,p_token:token,p_records:records,p_source_url:url});
     if(result.error || typeof result.data!=='number') throw new Error('NGX import rejected');
-    return includeMetadata ? {count:result.data,tradeDate:asOf,mutualFundsSkipped} : result.data;
-  } catch (error) {
-    // Stages are fixed internal labels. Never log document contents, headers,
-    // credentials or the raw error, which may contain response data.
-    console.error('NGX adapter failed at stage',stage);
-    throw error;
-  }
+    return result.data;
 }
