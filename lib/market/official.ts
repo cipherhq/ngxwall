@@ -9,12 +9,13 @@ import { fetchCompletePages } from './pagination.mjs';
 import { documentCacheForPermit, getRecentSharesReport } from '@/lib/market/document-cache';
 import { withNgxRequestPermit } from '@/lib/market/request-permit';
 import { resolveOfficialRecordsDetailed } from './official-universe.mjs';
-import { createRequire } from 'node:module';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 
 async function extractPages(bytes:Uint8Array):Promise<SharesItem[][]> {
   const {getDocument}=await import('pdfjs-dist/legacy/build/pdf.mjs');
-  const packageRoot=dirname(createRequire(import.meta.url).resolve('pdfjs-dist/package.json'));
+  // Next may compile require.resolve to a numeric module id. Resolve the
+  // explicitly traced runtime font assets from the deployed project root.
+  const packageRoot=join(process.cwd(),'node_modules/pdfjs-dist');
   const task=getDocument({data:bytes,disableFontFace:true,useSystemFonts:false,stopAtErrors:true,standardFontDataUrl:join(packageRoot,'standard_fonts/')});
   const pdf=await task.promise;
   try {
