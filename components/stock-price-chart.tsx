@@ -4,7 +4,7 @@ type Evidence=StockSignal['evidence'][number];
 function watDay(value:string){return new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Lagos',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(value));}
 export function StockPriceChart({points,evidence,levels,unavailable=false}:{points:Point[];evidence:Evidence[];unavailable?:boolean;levels:StockSignal['levels']}) {
  const stories=points.length?evidence.filter(e=>watDay(e.publishedAt)>=points[0].tradeDate&&watDay(e.publishedAt)<=points.at(-1)!.tradeDate):[];
- if(points.length<2)return <p className="filter-hint">Price history and news pins appear once at least two verified closing prices are connected.</p>;
+ if(points.length<2)return <div className="stock-chart-empty goal-plot-frame"><p>Price history and news pins appear once at least two verified closing prices are connected.</p></div>;
  const byDate=new Map<string,number[]>();stories.forEach((e,i)=>{const day=watDay(e.publishedAt);byDate.set(day,[...(byDate.get(day)??[]),i]);});
  const lines=levels?[{name:'Entry',value:levels.entry},{name:'Stop',value:levels.stop},{name:'Target 1',value:levels.target1},{name:'Target 2',value:levels.target2}]:[];
  const values=[...points.map(p=>p.price),...lines.map(p=>p.value)],min=Math.min(...values),max=Math.max(...values),span=max-min||1;

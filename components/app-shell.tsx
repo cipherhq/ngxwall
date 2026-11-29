@@ -8,12 +8,12 @@ export default async function AppShell({children}:{children:React.ReactNode}) {
  const user=await requireUser(),personal=personalNavigation(user.role),initial=user.email.slice(0,1).toUpperCase();
  return <div className="app-frame">
   <a className="skip-link" href="#main-content">Skip to main content</a>
-  <aside className="sidebar"><Link href="/" className="brand"><span className="brand-mark">n</span><span>ngx<span className="brand-light">wall</span><small>YOUR MARKET, CLEARER</small></span></Link>
+  <aside className="sidebar" tabIndex={0} aria-label="Workspace navigation"><Link href="/" className="brand"><span>ngx<span className="brand-light">wall</span></span></Link>
    <div className="side-label">WORKSPACE</div><nav aria-label="Main navigation" className="side-nav"><NavigationLinks items={primary}/></nav>
    <div className="side-label">PERSONAL</div><nav aria-label="Personal navigation" className="side-nav"><NavigationLinks items={personal} kind="personal"/></nav>
    <div className="side-bottom"><span className="avatar">{initial}</span><span className="account-email" title={user.email}>{user.email}</span></div><form action="/auth/signout" method="post" className="signout"><button type="submit">Sign out</button></form>
   </aside>
-  <div className="app-main"><header className="mobile-header"><Link className="brand" href="/"><span className="brand-mark">n</span><span>ngx<span className="brand-light">wall</span></span></Link><MobileAccount initial={initial} items={personal}/></header>
+  <div className="app-main"><header className="mobile-header"><Link className="brand" href="/"><span>ngx<span className="brand-light">wall</span></span></Link><MobileAccount initial={initial} items={personal}/></header>
    <main id="main-content" className="content" tabIndex={-1}>{children}</main><footer className="disclaimer"><p>AI powered news aggregator. Not financial advice.</p><Link href="/about">About and disclaimer</Link></footer>
   </div>
   <nav className="bottom-nav" aria-label="Main navigation"><NavigationLinks items={primary} kind="bottom"/></nav>
