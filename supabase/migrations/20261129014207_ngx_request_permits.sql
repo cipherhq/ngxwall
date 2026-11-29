@@ -8,18 +8,22 @@ create table public.market_ngx_request_permits (
 alter table public.market_ngx_request_permits enable row level security;
 revoke all on public.market_ngx_request_permits from public, anon, authenticated, service_role;
 
-create function public.market_begin_ngx_request() returns uuid
+create function public.market_begin_ngx_request(p_trade_date date,p_slot text,p_lease_token uuid) returns uuid
 language plpgsql security definer set search_path='' as $$
-declare token uuid;
+declare token uuid; expiry timestamptz;
 begin
-  -- The lock serializes permit creation against closing the gate.
+  -- Take locks in the same flag-then-lease order as scheduled imports.
   perform 1 from public.market_feature_flags where name='ngx_collection_enabled' and enabled for share;
   if not found then return null; end if;
+  select lease_expires_at into expiry from public.market_scheduler_claims
+    where market='NGX' and trade_date=p_trade_date and slot=p_slot
+      and status='running' and lease_token=p_lease_token for share;
+  if expiry is null or expiry <= clock_timestamp() then return null; end if;
   insert into public.market_ngx_request_permits default values returning id into token;
   return token;
 end $$;
-revoke all on function public.market_begin_ngx_request() from public, anon, authenticated;
-grant execute on function public.market_begin_ngx_request() to service_role;
+revoke all on function public.market_begin_ngx_request(date,text,uuid) from public, anon, authenticated;
+grant execute on function public.market_begin_ngx_request(date,text,uuid) to service_role;
 
 create function public.market_end_ngx_request(p_token uuid) returns boolean
 language plpgsql security definer set search_path='' as $$

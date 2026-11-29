@@ -22,4 +22,16 @@ begin
  insert into public.market_calendar(market,calendar_date,is_trading_day) values ('NGX',test_day+2,false) on conflict (market,calendar_date) do update set is_trading_day=false;
  future_now:=((test_day+2+time '19:11') at time zone 'Africa/Lagos');
  if public.market_detect_missed_runs(future_now)<>0 then raise exception 'holiday falsely alerted'; end if;
+
+ -- A final still-running unexpired lease is not missed; expiry becomes a notice.
+ insert into public.market_calendar(market,calendar_date,is_trading_day) values ('NGX',test_day+3,true) on conflict (market,calendar_date) do update set is_trading_day=true;
+ future_now:=((test_day+3+time '19:11') at time zone 'Africa/Lagos');
+ insert into public.market_scheduler_claims(market,trade_date,slot,status,lease_token,lease_expires_at) values
+ ('NGX',test_day+3,'16:30','no_session',gen_random_uuid(),future_now-interval '2 hours'),
+ ('NGX',test_day+3,'17:00','no_session',gen_random_uuid(),future_now-interval '1 hour'),
+ ('NGX',test_day+3,'18:00','running',gen_random_uuid(),future_now+interval '1 minute');
+ if public.market_detect_missed_runs(future_now)<>0 then raise exception 'unexpired final lease falsely alerted'; end if;
+ update public.market_scheduler_claims set lease_expires_at=future_now-interval '1 second' where trade_date=test_day+3 and slot='18:00';
+ if public.market_detect_missed_runs(future_now)<>1 then raise exception 'expired final lease not alerted'; end if;
+ if public.market_detect_missed_runs(future_now)<>0 then raise exception 'expired final lease duplicate alert'; end if;
 end $$;

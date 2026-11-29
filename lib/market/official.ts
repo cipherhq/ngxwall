@@ -50,7 +50,7 @@ export async function importOfficialEod(date:string,slot:string,token:string):Pr
       if(state.error || state.data?.enabled!==true) throw new Error('NGX collection is disabled');
     };
     await assertEnabled();
-    const summaryBytes=await withNgxRequestPermit(token=>downloadNgxPdf(url,undefined,undefined,documentCacheForPermit(token)));
+    const summaryBytes=await withNgxRequestPermit(date,slot,token,permit=>downloadNgxPdf(url,undefined,undefined,documentCacheForPermit(permit)));
     const summaryPages=await extractPages(summaryBytes);
     const text=summaryText(summaryPages);
     const asOf=summaryReportDate(text,date);
@@ -68,7 +68,7 @@ export async function importOfficialEod(date:string,slot:string,token:string):Pr
     const cachedUniverse=cached ? await loadUniverse(cached.body,cached.reportDate) : null;
     const fetchUniverse=async()=>{
       await assertEnabled();
-      return loadUniverse(await withNgxRequestPermit(token=>downloadNgxPdf(officialSharesUrl(date),undefined,undefined,documentCacheForPermit(token))),date);
+      return loadUniverse(await withNgxRequestPermit(date,slot,token,permit=>downloadNgxPdf(officialSharesUrl(date),undefined,undefined,documentCacheForPermit(permit))),date);
     };
     const records=await resolveOfficialRecords({text,date,asOf,cachedUniverse,fetchUniverse});
     if(asOf!==date) {

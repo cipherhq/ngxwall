@@ -41,7 +41,9 @@ begin
     and exists (
       select 1 from (values ('16:30',time '16:30'),('17:00',time '17:00'),('18:00',time '18:00')) as target(slot,slot_time)
       where ((c.calendar_date + target.slot_time) at time zone 'Africa/Lagos') >= start_time
-        and not exists(select 1 from public.market_scheduler_claims k where k.market='NGX' and k.trade_date=c.calendar_date and k.slot=target.slot)
+        and not exists(select 1 from public.market_scheduler_claims k
+          where k.market='NGX' and k.trade_date=c.calendar_date and k.slot=target.slot
+            and (k.status in ('success','failed','no_session') or (k.status='running' and k.lease_expires_at>p_now)))
         and not exists(select 1 from public.market_scheduler_claims k where k.market='NGX' and k.trade_date=c.calendar_date and k.status='success' and k.slot<target.slot)
     )
  loop

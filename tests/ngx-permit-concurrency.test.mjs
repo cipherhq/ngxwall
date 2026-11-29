@@ -15,19 +15,21 @@ function sql(query) {
 }
 const url='https://doclib.ngxgroup.com/DownloadsContent/DAILY%20SUMMARY%20FOR%2001-01-2025.pdf';
 const put=token=>`select public.market_put_ngx_document('${token}'::uuid,'${url}','JVBERi0=','${'a'.repeat(64)}',null,null);`;
+const beginPermit=(date,slot,lease)=>`select public.market_begin_ngx_request('${date}','${slot}','${lease}'::uuid);`;
+const claim=(date,slot='16:30')=>sql(`select public.market_claim_scheduler_slot('${date}','${slot}');`);
 
 test('permit internals and cache writes are not exposed to client roles', {skip:!enabled,timeout:60000},async()=>{
- assert.equal(await sql("select has_table_privilege('anon','public.market_ngx_request_permits','select') or has_table_privilege('authenticated','public.market_ngx_request_permits','select') or has_table_privilege('service_role','public.market_document_cache','insert') or has_function_privilege('anon','public.market_begin_ngx_request()','execute') or has_function_privilege('authenticated','public.market_put_ngx_document(uuid,text,text,text,text,text)','execute');"),'f');
+ assert.equal(await sql("select has_table_privilege('anon','public.market_ngx_request_permits','select') or has_table_privilege('authenticated','public.market_ngx_request_permits','select') or has_table_privilege('service_role','public.market_document_cache','insert') or has_function_privilege('anon','public.market_begin_ngx_request(date,text,uuid)','execute') or has_function_privilege('authenticated','public.market_put_ngx_document(uuid,text,text,text,text,text)','execute');"),'f');
 });
 
 test('stop drains admitted HTTP and cache writes and blocks later requests', {skip:!enabled,timeout:60000},async()=>{
- let token;
+ let token;const date='2025-12-01';
  try {
   assert.equal(await sql('select public.market_set_ngx_collection(true);'),'enabled');
-  token=await sql('select public.market_begin_ngx_request();');
+  const lease=await claim(date);token=await sql(beginPermit(date,'16:30',lease));
   assert.match(token,/^[0-9a-f-]{36}$/);
   assert.equal(await sql('select public.market_set_ngx_collection(false);'),'draining');
-  assert.equal(await sql('select public.market_begin_ngx_request();'),'');
+  assert.equal(await sql(beginPermit(date,'16:30',lease)),'');
   assert.equal(await sql('select public.market_ngx_collection_state();'),'draining');
   await assert.rejects(sql('select public.market_set_ngx_collection(true);'),/draining/);
   // An already admitted worker can finish its cache write, but stopping is
@@ -39,17 +41,18 @@ test('stop drains admitted HTTP and cache writes and blocks later requests', {sk
   await assert.rejects(sql(put(token)),/permit missing/);
  } finally {
   if(token) await sql(`select public.market_end_ngx_request('${token}'::uuid);`);
-  await sql(`delete from public.market_document_cache where source_url='${url}'; select public.market_set_ngx_collection(false);`);
+  await sql(`delete from public.market_document_cache where source_url='${url}'; delete from public.market_scheduler_claims where trade_date='${date}'; select public.market_set_ngx_collection(false);`);
  }
 });
 
 test('simultaneous permit and stop cannot yield a completed stop with a live permit', {skip:!enabled,timeout:60000},async()=>{
- let token;
+ let token;const date='2025-12-02';
  try {
   await sql('select public.market_set_ngx_collection(true);');
   // The permit transaction holds the flag lock open after admission, forcing
   // the simultaneous stop to wait until the permit is visible.
-  const acquiring=sql('begin; select public.market_begin_ngx_request(); select pg_sleep(1); commit;');
+  const lease=await claim(date);
+  const acquiring=sql(`begin; ${beginPermit(date,'16:30',lease)} select pg_sleep(1); commit;`);
   const stopping=new Promise(resolve=>setTimeout(resolve,200)).then(()=>sql('select public.market_set_ngx_collection(false);'));
   const result=await Promise.all([acquiring,stopping]);token=result[0];
   assert.match(token,/^[0-9a-f-]{36}$/);assert.equal(result[1],'draining');
@@ -58,15 +61,15 @@ test('simultaneous permit and stop cannot yield a completed stop with a live per
   assert.equal(await sql('select public.market_ngx_collection_state();'),'stopped');
  } finally {
   if(token) await sql(`select public.market_end_ngx_request('${token}'::uuid);`);
-  await sql('select public.market_set_ngx_collection(false);');
+  await sql(`delete from public.market_scheduler_claims where trade_date='${date}'; select public.market_set_ngx_collection(false);`);
  }
 });
 
 test('stop remains draining while an admitted cache write is in flight', {skip:!enabled,timeout:60000},async()=>{
- let token;
+ let token;const date='2025-12-03';
  try {
   await sql('select public.market_set_ngx_collection(true);');
-  token=await sql('select public.market_begin_ngx_request();');
+  const lease=await claim(date);token=await sql(beginPermit(date,'16:30',lease));
   const writing=sql(`begin; ${put(token)} select pg_sleep(1); commit;`);
   await new Promise(resolve=>setTimeout(resolve,200));
   assert.equal(await sql('select public.market_set_ngx_collection(false);'),'draining');
@@ -77,6 +80,26 @@ test('stop remains draining while an admitted cache write is in flight', {skip:!
   await assert.rejects(sql(put(token)),/permit missing/);
  } finally {
   if(token) await sql(`select public.market_end_ngx_request('${token}'::uuid);`);
-  await sql(`delete from public.market_document_cache where source_url='${url}'; select public.market_set_ngx_collection(false);`);
+  await sql(`delete from public.market_document_cache where source_url='${url}'; delete from public.market_scheduler_claims where trade_date='${date}'; select public.market_set_ngx_collection(false);`);
+ }
+});
+
+test('expired or superseded lease cannot obtain a new outbound permit', {skip:!enabled,timeout:60000},async()=>{
+ const date='2025-12-04';let freshPermit;
+ try {
+  await sql('select public.market_set_ngx_collection(true);');
+  const old=await claim(date);
+  assert.match(old,/^[0-9a-f-]{36}$/);
+  const first=await sql(beginPermit(date,'16:30',old));
+  assert.match(first,/^[0-9a-f-]{36}$/);
+  await sql(`select public.market_end_ngx_request('${first}'::uuid);`);
+  await sql(`update public.market_scheduler_claims set lease_expires_at=clock_timestamp()-interval '1 second' where trade_date='${date}' and slot='16:30';`);
+  assert.equal(await sql(beginPermit(date,'16:30',old)),'','expired worker must not start another fetch');
+  const fresh=await claim(date,'17:00');assert.match(fresh,/^[0-9a-f-]{36}$/);
+  const [oldPermit,newPermit]=await Promise.all([sql(beginPermit(date,'16:30',old)),sql(beginPermit(date,'17:00',fresh))]);
+  assert.equal(oldPermit,'');freshPermit=newPermit;assert.match(freshPermit,/^[0-9a-f-]{36}$/);
+ } finally {
+  if(freshPermit) await sql(`select public.market_end_ngx_request('${freshPermit}'::uuid);`);
+  await sql(`delete from public.market_scheduler_claims where trade_date='${date}'; select public.market_set_ngx_collection(false);`);
  }
 });
