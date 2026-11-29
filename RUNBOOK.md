@@ -143,6 +143,8 @@ Release checks include disposable revision/concurrency/role tests, browser width
 
 ## Forecast rejection diagnostics and missing market inputs
 
+The provider-native generation change was reverted after production verification failed to obtain measured usage or publish a valid report. The additive SQL diagnostics and legacy settlement wrapper remain. Keep the uncertainty pause and outstanding reservations until provider-side usage is verified; a timeout is not proof of zero cost. The original Forecast incident remains unresolved. Missing-data explanations below remain applicable.
+
 A Forecast is published only after provider output passes the existing independent application and database validators and the reservation publication fence. Provider-native JSON schema improves structural reliability; it does not establish citation truth or replace semantic validation. Rejected model text is never retained. A historical generic validation alert without a recorded rejection code cannot establish the precise original cause. Keep the consumed fingerprint and billed usage; retry only a genuinely new material snapshot through the normal shared $3 daily cap.
 
 A later valid, committed Forecast may resolve attributable older Forecast failure alerts while keeping their history. Unrelated operational failures must remain active. A provider response alone is not publication proof.
