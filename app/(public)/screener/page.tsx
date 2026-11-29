@@ -1,0 +1,58 @@
+import Link from 'next/link';
+import { Card, PageHeading } from '@/components/market-ui';
+import { getPublicMarket, type PublicPrice } from '@/lib/market/queries';
+
+type Params = Record<string, string | string[] | undefined>;
+function single(value: string | string[] | undefined) { return typeof value === 'string' ? value : ''; }
+function numberFilter(value: string, signed=false): number | null { if (!value.trim()) return null; const n = Number(value); return Number.isFinite(n) && (signed || n >= 0) ? n : null; }
+function value(v:number|null, format:(n:number)=>string = n=>n.toLocaleString('en-US')) { return v===null ? '—' : format(v); }
+function Range({name,label,disabled,signed=false,params}:{name:string;label:string;disabled:boolean;signed?:boolean;params:Params}) { return <label>{label}<input name={name} type="number" min={signed ? undefined : 0} step="any" defaultValue={single(params[name])} disabled={disabled}/></label>; }
+function ScreenControls({params,prices,enabled}:{params:Params;prices:PublicPrice[];enabled:boolean}) {
+  const sectors=[...new Set(prices.map(p=>p.sector).filter((v):v is string=>Boolean(v)))].sort();
+  const has=(key:keyof PublicPrice)=>prices.some(p=>p[key]!==null && p[key]!==undefined);
+  const volume=prices.some(p=>p.volume!==null && p.avgVolume20!==null && p.avgVolume20>0);
+  const range=prices.some(p=>p.high52!==null && p.low52!==null);
+  return <form className="screener-form" action="/screener" method="get">
+    <label>Sector<select name="sector" defaultValue={single(params.sector)} disabled={!enabled || !sectors.length}><option value="">All sectors</option>{sectors.map(s=><option key={s} value={s}>{s}</option>)}</select></label>
+    <Range name="cap_min" label="Market cap minimum (₦)" params={params} disabled={!enabled||!has('marketCap')}/><Range name="cap_max" label="Market cap maximum (₦)" params={params} disabled={!enabled||!has('marketCap')}/>
+    <Range name="price_min" label="Minimum price (₦)" params={params} disabled={!enabled}/><Range name="price_max" label="Maximum price (₦)" params={params} disabled={!enabled}/>
+    <Range name="change_min" label="Minimum change (%)" params={params} signed disabled={!enabled||!has('changePct')}/><Range name="change_max" label="Maximum change (%)" params={params} signed disabled={!enabled||!has('changePct')}/>
+    <Range name="volume_min" label="Volume / 20-day average minimum" params={params} disabled={!enabled||!volume}/>
+    <Range name="pe_min" label="P/E minimum" params={params} signed disabled={!enabled||!has('pe')}/><Range name="pe_max" label="P/E maximum" params={params} signed disabled={!enabled||!has('pe')}/>
+    <Range name="yield_min" label="Minimum dividend yield (%)" params={params} disabled={!enabled||!has('dividendYield')}/>
+    <label>52-week position<select name="position" defaultValue={single(params.position)} disabled={!enabled||!range}><option value="">Any position</option><option value="high">Near high</option><option value="low">Near low</option></select></label><Range name="within_pct" label="Within (%) of 52-week level" params={params} disabled={!enabled||!range}/>
+    <Range name="score_min" label="Minimum signal score" params={params} disabled={!has('score')}/>
+    <label>News sentiment<select name="sentiment" defaultValue={single(params.sentiment)} disabled={!has('sentiment')}><option value="">Any sentiment</option><option value="positive">Positive</option><option value="neutral">Neutral</option><option value="negative">Negative</option></select></label>
+    <label>Liquidity<select name="liquid" defaultValue={single(params.liquid)} disabled={!has('liquid')}><option value="">All stocks</option><option value="yes">Liquid only</option></select></label>
+    <button type="submit">Apply filters</button><Link href="/screener" className="text-link">Clear</Link>
+  </form>;
+}
+export default async function Screener({ searchParams }: { searchParams: Promise<Params> }) {
+  const params=await searchParams, market=await getPublicMarket();
+  const n=(key:string,signed=false)=>numberFilter(single(params[key]),signed);
+  const sector=single(params.sector).slice(0,100), position=single(params.position), sentiment=single(params.sentiment), liquid=single(params.liquid), within=n('within_pct');
+  const needsDistance=(position==='high'||position==='low') && within===null;
+  const prices=market.prices.filter(p=>{
+    if(needsDistance)return false;
+    const inRange=(v:number|null,min:number|null,max:number|null)=> (min===null&&max===null) || (v!==null && (min===null||v>=min) && (max===null||v<=max));
+    if(sector && p.sector!==sector)return false;
+    if(!inRange(p.price,n('price_min'),n('price_max'))||!inRange(p.marketCap,n('cap_min'),n('cap_max'))||!inRange(p.changePct,n('change_min',true),n('change_max',true))||!inRange(p.pe,n('pe_min',true),n('pe_max',true))||!inRange(p.dividendYield,n('yield_min'),null)||!inRange(p.score,n('score_min'),null))return false;
+    if(n('volume_min')!==null && (p.volume===null || p.avgVolume20===null || p.avgVolume20<=0 || p.volume/p.avgVolume20<n('volume_min')!))return false;
+    if((position==='high'||position==='low') && within!==null){const level=position==='high'?p.high52:p.low52;if(level===null||level<=0||Math.abs(p.price-level)/level*100>within)return false;}
+    if(['positive','neutral','negative'].includes(sentiment)&&p.sentiment!==sentiment)return false;
+    if(liquid==='yes'&&p.liquid!==true)return false;
+    return true;
+  });
+  const shareParams = new URLSearchParams();
+  for (const [key,val] of Object.entries(params)) if (typeof val === 'string' && val.length <= 100) shareParams.set(key,val);
+  const preset=single(params.preset);
+  if(preset==='score')prices.sort((a,b)=>(b.score??-Infinity)-(a.score??-Infinity));
+  if(preset==='dividend')prices.sort((a,b)=>(b.dividendYield??-Infinity)-(a.dividendYield??-Infinity));
+  if(preset==='momentum')prices.sort((a,b)=>(b.momentum20Pct??-Infinity)-(a.momentum20Pct??-Infinity));
+  if(preset==='value')prices.sort((a,b)=>(a.pe??Infinity)-(b.pe??Infinity));
+  const heatmapGroups=[...new Set(prices.map(p=>p.sector).filter((value):value is string=>Boolean(value)))].sort();
+  const presets=[{name:'Top score',id:'score',available:prices.some(p=>p.score!==null)},{name:'Dividend',id:'dividend',available:prices.some(p=>p.dividendYield!==null)},{name:'Momentum',id:'momentum',available:prices.some(p=>p.momentum20Pct!==null)},{name:'Value',id:'value',available:prices.some(p=>p.pe!==null)}];
+  return <><PageHeading eyebrow="FIND YOUR NEXT IDEA" title="Screener" description="Explore NGX end-of-day data and market signals."/><Card title="Screen the market" kicker="Filters become available as their data sources connect."><ScreenControls params={params} prices={market.prices} enabled={market.enabled}/>{needsDistance && <p role="status" className="filter-hint">Enter a percentage distance for the 52-week position filter.</p>}<div className="preset-row" aria-label="Preset screens">{presets.map(p=>p.available?<Link key={p.id} href={`/screener?preset=${p.id}`}>{p.name}</Link>:<span key={p.id} aria-disabled="true">{p.name}</span>)}</div><p className="filter-hint">Unavailable filters and presets need connected data. Near-high/low requires a percentage distance. <Link href={`/screens?${shareParams.toString()}`}>Save or open your private screens</Link>.</p></Card>
+  <div className="section-gap"><Card title="Market overview" kicker="Price, fundamentals and signals">{market.prices.length ? <><p className="source-note">Source: NGX, end of day</p><div className="table-wrap"><table><thead><tr>{['Stock','Price','Change','Volume / 20d','Market cap','P/E','Yield','52w range','Sentiment','Score'].map(v=><th key={v}>{v}</th>)}</tr></thead><tbody>{prices.map(p=><tr key={p.symbol}><td><Link href={`/stock?symbol=${encodeURIComponent(p.symbol)}`}>{p.name}</Link><small className="table-meta">{p.symbol}</small></td><td>₦{p.price.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})}<small className="table-meta">{p.asOfLabel} {p.stale && <span className="stale-badge">Stale</span>}</small></td><td>{value(p.changePct,x=>`${x.toFixed(2)}%`)}</td><td>{p.volume!==null&&p.avgVolume20 ? `${(p.volume/p.avgVolume20).toFixed(2)}×`:'—'}</td><td>{value(p.marketCap,x=>`₦${x.toLocaleString('en-US')}`)}</td><td>{value(p.pe)}</td><td>{value(p.dividendYield,x=>`${x.toFixed(2)}%`)}</td><td>{p.low52!==null&&p.high52!==null?`₦${p.low52} – ₦${p.high52}`:'—'}</td><td>{p.sentiment??'—'}</td><td>{value(p.score)}</td></tr>)}</tbody></table></div>{!prices.length && <p className="filter-hint">No stocks match these filters.</p>}</> : <p className="filter-hint">Price unavailable. Last known date unavailable.</p>}</Card></div>
+  <div className="section-gap"><Card title="Heatmap" kicker="End-of-day change by sector">{prices.some(p=>p.sector && p.changePct!==null)?<><p className="source-note">Source: NGX, end of day</p>{heatmapGroups.map(sector=><section key={sector} className="heatmap-sector"><h3>{sector}</h3><div className="heatmap-grid">{prices.filter(p=>p.sector===sector && p.changePct!==null).map(p=><Link href={`/stock?symbol=${encodeURIComponent(p.symbol)}`} className={`heatmap-cell ${p.changePct! > 0 ? 'move-up' : p.changePct! < 0 ? 'move-down' : ''}`} key={p.symbol}><strong>{p.symbol}</strong><span>{p.changePct!.toFixed(2)}%</span><small>{p.asOfLabel} {p.stale && <span className="stale-badge">Stale</span>}</small></Link>)}</div></section>)}</>:<p className="filter-hint">Sector moves. Data appears once NGX prices are connected.</p>}</Card></div></>;
+}

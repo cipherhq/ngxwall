@@ -1,0 +1,1 @@
+export function runScheduledImport(options:{authorization:string|null;secret:string|undefined;now:Date;calendarLookup:(date:string)=>Promise<boolean|null>;claim:(slot:{date:string;slot:string})=>Promise<'claimed'|'duplicate'|'error'>;run:(date:string)=>Promise<unknown>;complete:(slot:{date:string;slot:string},status:'success'|'failed')=>Promise<void>}):Promise<number>;

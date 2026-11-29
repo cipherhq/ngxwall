@@ -1,0 +1,1 @@
+export function fetchCompletePages<T>(fetchPage:(start:number,end:number)=>PromiseLike<{data:T[]|null;count:number|null;error:unknown}>,options:{maxRows:number;pageSize?:number;allowPrefix?:boolean}):Promise<T[]|null>;

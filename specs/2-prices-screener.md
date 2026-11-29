@@ -36,6 +36,8 @@ Enforce allowlist and authorization at every private route and privileged action
 
 ## Assumptions and feasibility checks
 
+- Owner CSV uploads are limited to 900,000 file bytes, leaving multipart overhead within Next.js’s default 1 MB server-action limit. The lower-level import validator retains a 2 MB defense-in-depth bound.
+
 - The Momentum preset ranks by the return from the close 20 verified trading days earlier to the latest close, descending. It remains unavailable when the verified calendar or complete history is insufficient. Market-cap and 52-week-distance thresholds are user-entered rather than invented. Dividend ranks available yields descending; Value ranks available P/E ascending; Top score ranks available scores descending.
 
 - No extra product decisions are invented. Routine unspecified product details will be resolved from mockups and existing owner decisions and recorded here before implementation; ask the owner only for costs, weakening security/privacy, data deletion or irreversible actions. Preserve all explicitly decided product behavior.

@@ -20,6 +20,10 @@ def missing_rls(sql: str) -> list[str]:
     # grammar. Exempt the complete FOR EACH trigger clause, not EXECUTE alone.
     scan = re.sub(rf'\bfor\s+each\s+(?:row|statement)\s+execute\s+(?:function|procedure)\s+{TABLE}\s*\([^;]*\)\s*;',
                   'static_trigger;', scan, flags=re.I | re.S)
+    # Remove only static function privilege syntax with simple type and role names.
+    # Never exempt generic EXECUTE statements or arbitrary statement bodies.
+    scan = re.sub(rf'\b(?:grant|revoke)\s+(?:all|execute)\s+on\s+function\s+{TABLE}\s*\(\s*[a-z_0-9,\s]*\)\s+(?:to|from)\s+[a-z_0-9,\s]+;',
+                  'static_privilege;', scan, flags=re.I)
     if re.search(r'\b(?:execute|format)\b', scan, re.I):
         return ['dynamic SQL requires a stronger migration check']
     # A table declared inside a DO/function body is not a reliable top-level
