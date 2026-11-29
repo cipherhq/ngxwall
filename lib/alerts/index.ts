@@ -44,3 +44,26 @@ export async function hasOperationalAlert(): Promise<boolean | null> {
     return (data?.length ?? 0) > 0;
   } catch { console.error('Operational alert status unavailable'); return null; }
 }
+
+/** Current Wall status; history remains unchanged in the owner Alerts list. */
+export async function getWallOperationalAlert(): Promise<{active: boolean | null; detail: string | null}> {
+  const user = await requireUser();
+  try {
+    const db = adminClient();
+    const success = await db.from('market_import_runs').select('observed_at').eq('market','NGX').eq('status','success').order('observed_at',{ascending:false}).limit(1);
+    if (success.error) throw success.error;
+    const recoveredAt = success.data?.[0]?.observed_at;
+    // Preserve the server's microseconds. Rounding to JS milliseconds could
+    // falsely resolve a simultaneous failure. Invalid data proves no recovery.
+    if (recoveredAt !== undefined && (typeof recoveredAt !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/.test(recoveredAt) || !Number.isFinite(Date.parse(recoveredAt)))) throw new Error('Invalid import status');
+    let query = db.from('app_operational_alerts').select(user.role === 'owner' ? 'id,detail' : 'id').is('acknowledged_at',null);
+    if (recoveredAt) query = query.or(`kind.neq.price_import_failed,created_at.gte.${recoveredAt}`);
+    const result = await query.order('created_at',{ascending:false}).limit(1);
+    if (result.error) throw result.error;
+    const rows = result.data as unknown as Array<{id:string;detail?:string}> | null;
+    return {active:(rows?.length ?? 0)>0,detail:user.role === 'owner' ? rows?.[0]?.detail ?? null : null};
+  } catch {
+    console.error('Operational status unavailable');
+    return {active:null,detail:null};
+  }
+}
