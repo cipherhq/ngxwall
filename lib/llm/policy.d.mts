@@ -1,0 +1,9 @@
+export type Price={input:number;output:number;cached:number;maxInput:number};
+export type Tag={article_id:string;summary:string;tickers:Array<{symbol:string;direction:'up'|'down'|'neutral'}>;sectors:string[];event_type:string;sentiment:number;impact:number;horizon:number;confidence:number;why:string};
+export const PRICING_VERSION:string;
+export const MAX_INPUT_TOKENS:number,MAX_OUTPUT_TOKENS:number;
+export function pricing(provider:unknown,model:unknown,now?:Date):Price|null;
+export function costMicro(price:Price,input:number,output:number,cached?:number):number;
+export function config(env:NodeJS.ProcessEnv,now?:Date):{provider:'openai'|'anthropic';model:string;key:string;price:Price}|null;
+export function validateTag(value:unknown,articleId:string,symbols:Set<string>,sectors:Set<string>):Tag;
+export function makePrompt(article:{id:string;headline:string},symbols:Set<string>,sectors:Set<string>):{system:string;user:string};

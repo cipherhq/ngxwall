@@ -33,14 +33,14 @@ test('detailed alert reads require owner; member indicator selects id only',asyn
  const alerts=load('lib/alerts/index.ts',{'server-only':{},'@/lib/auth/supabase':{adminClient:admin},'@/lib/auth/session':session});
  await assert.rejects(alerts.getOwnerAlerts(),/redirect/);assert.equal(await alerts.hasOperationalAlert(),true);assert.deepEqual(selected,['id']);
  role='anonymous';await assert.rejects(alerts.hasOperationalAlert(),/redirect/);await assert.rejects(alerts.getOwnerAlerts(),/redirect/);
- role='owner';assert.equal((await alerts.getOwnerAlerts())[0].detail,'sensitive detail');assert.equal(selected[1],'id,kind,detail,created_at,acknowledged_at');
+ role='owner';assert.equal((await alerts.getOwnerAlerts())[0].detail,'sensitive detail');assert.equal(selected[1],'id,kind,detail,created_at,acknowledged_at,resolved_at');
  acknowledged=true;assert.equal(await alerts.hasOperationalAlert(),false);
 });
 
 test('Wall displays details only to owner, with generic member indicator',async()=>{
  let role='member';let detailReads=0;
  const components={PageHeading:()=>null,Card:({children})=>React.createElement('section',null,children),Empty:()=>null,SectionLink:({children,href})=>React.createElement('a',{href},children)};
- const deps={'react/jsx-runtime':jsx,'@/components/market-ui':components,'@/lib/auth/session':{requireUser:async()=>({role})},'@/lib/alerts':{getWallOperationalAlert:async()=>{if(role==='owner')detailReads++;return {active:true,detail:role==='owner'?'owner only secret':null}}},'@/components/market-heatmap':{MarketHeatmap:()=>null},'@/lib/market/missed-run':{detectMissedRuns:async()=>{}},'@/lib/market/queries':{getPublicMarket:async()=>({enabled:true,prices:[],latestImportFailed:false})}};
+ const deps={'react/jsx-runtime':jsx,'@/lib/news/queries':{getNews:async()=>({stories:[],hasMore:false,unavailable:false})},'@/components/news-cards':{NewsCards:()=>null},'@/components/market-ui':components,'@/lib/auth/session':{requireUser:async()=>({role})},'@/lib/alerts':{getWallOperationalAlert:async()=>{if(role==='owner')detailReads++;return {active:true,detail:role==='owner'?'owner only secret':null}}},'@/components/market-heatmap':{MarketHeatmap:()=>null},'@/lib/market/missed-run':{detectMissedRuns:async()=>{}},'@/lib/market/queries':{getPublicMarket:async()=>({enabled:true,prices:[],latestImportFailed:false})}};
  const {default:Wall}=load('app/(protected)/page.tsx',deps);
  let html=renderToStaticMarkup(await Wall());assert.match(html,/An operational event needs attention/);assert.doesNotMatch(html,/owner only secret/);assert.equal(detailReads,0);
  role='owner';html=renderToStaticMarkup(await Wall());assert.match(html,/owner only secret/);assert.match(html,/href="\/alerts"/);assert.equal(detailReads,1);

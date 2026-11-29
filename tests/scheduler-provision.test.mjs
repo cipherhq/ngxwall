@@ -11,7 +11,7 @@ test('Vercel cron expressions reach the three approved WAT slots', async () => {
     ['0 16 * * *', '2026-11-27T16:00:00Z', '17:00'],
     ['0 17 * * *', '2026-11-27T17:00:00Z', '18:00'],
   ];
-  assert.deepEqual(config.crons, expected.map(([schedule]) => ({ path: '/api/internal/ngx-eod', schedule })));
+  assert.deepEqual(config.crons, [...expected.map(([schedule]) => ({ path: '/api/internal/ngx-eod', schedule })), {path:'/api/internal/news',schedule:'*/30 * * * *'}, {path:'/api/internal/news/tag',schedule:'15,45 * * * *'}]);
   for (const [, instant, slot] of expected) {
     assert.deepEqual(eodSlot(new Date(instant), true), { date: '2026-11-27', slot });
     assert.equal(eodSlot(new Date(instant), false), null);
@@ -36,10 +36,10 @@ test('cron bearer is independently checked before any job work', async () => {
   assert.equal(touched, 3);
 });
 
-test('only the intended GET route uses the Vercel secret in proxy and handler', async () => {
+test('only explicitly registered scheduler GET routes use the Vercel secret', async () => {
   const proxy = await readFile(new URL('../proxy.ts', import.meta.url), 'utf8');
   const route = await readFile(new URL('../app/api/internal/ngx-eod/route.ts', import.meta.url), 'utf8');
-  assert.match(proxy, /request\.method === 'GET' && request\.nextUrl\.pathname === '\/api\/internal\/ngx-eod'/);
+  assert.match(proxy, /request\.method === 'GET' \?/); assert.match(proxy, /'\/api\/internal\/ngx-eod': 'service:ngx-eod'/); assert.match(proxy, /'\/api\/internal\/news': 'service:news'/); assert.match(proxy, /'\/api\/internal\/news\/tag': 'service:news-tag'/);
   assert.match(proxy, /isSchedulerAuthorized\(request\.headers\.get\('authorization'\), process\.env\.CRON_SECRET\)/);
   assert.match(route, /export async function GET\(request:NextRequest\)/);
   assert.match(route, /isSchedulerAuthorized\(request\.headers\.get\('authorization'\),process\.env\.CRON_SECRET\)/);

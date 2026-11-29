@@ -14,7 +14,8 @@ export async function proxy(request: NextRequest) {
   const key = process.env.SUPABASE_PUBLISHABLE_KEY;
   // A scheduled GET performs a write: apply the same fail-closed service
   // quota as an interactive write in addition to the IP-keyed auth limit.
-  const schedulerRequest = request.method === 'GET' && request.nextUrl.pathname === '/api/internal/ngx-eod';
+  const schedulerSubject = request.method === 'GET' ? ({ '/api/internal/ngx-eod': 'service:ngx-eod', '/api/internal/news': 'service:news', '/api/internal/news/tag': 'service:news-tag' } as Record<string,string>)[request.nextUrl.pathname] : undefined;
+  const schedulerRequest = Boolean(schedulerSubject);
   const classified = classifyRequest(request.nextUrl.pathname, request.method, request.nextUrl.searchParams.size > 0);
   const rules = schedulerRequest ? { ...classified, write: true } : classified;
   const ip = platformIp(request.headers, process.env.VERCEL === '1', isIP);
@@ -44,7 +45,7 @@ export async function proxy(request: NextRequest) {
     }
     if (!isSchedulerAuthorized(request.headers.get('authorization'), process.env.CRON_SECRET)) return new NextResponse('Unauthorized', { status: 401, headers: { 'Cache-Control': 'no-store' } });
     // A stable, server-selected service subject gets the same write quota.
-    verifiedUser = 'service:ngx-eod';
+    verifiedUser = schedulerSubject!;
   }
   // Human write limits use a verified user, never a caller-provided header.
   if (rules.write && !schedulerRequest) {

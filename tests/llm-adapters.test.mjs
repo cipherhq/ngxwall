@@ -1,0 +1,17 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {readFileSync} from 'node:fs';import {runInNewContext} from 'node:vm';import ts from 'typescript';
+function load(fetch){const src=readFileSync(new URL('../lib/llm/providers.ts',import.meta.url),'utf8');const js=ts.transpileModule(src,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;const exports={};runInNewContext(`(function(exports,require){${js}\n})`,{fetch,AbortSignal,TextDecoder,Uint8Array})(exports,n=>n==='server-only'?{}:{MAX_OUTPUT_TOKENS:1600});return exports;}
+const r={model:'snapshot',key:'mock-key',system:'Only quoted data',user:'headline',requestId:'client-id'};
+test('OpenAI adapter is bounded no-tools and requires complete measured usage',async()=>{
+ let request;const m=load(async(url,options)=>{request={url,...options};return Response.json({id:'response-id',model:'snapshot',choices:[{finish_reason:'stop',message:{content:'{}'}}],usage:{prompt_tokens:100,completion_tokens:50,prompt_tokens_details:{cached_tokens:0}}});});
+ const result=await m.openaiProvider.tag(r);assert.equal(result.input,100);const body=JSON.parse(request.body);assert.equal(body.tools,undefined);assert.equal(body.max_completion_tokens,1600);assert.equal(body.store,false);assert.equal(request.redirect,'error');assert.equal(result.requestId,'response-id');assert.equal(request.headers['X-Client-Request-Id'],'client-id');
+ for(const data of [{choices:[]},{choices:[{finish_reason:'length',message:{content:'{}'}}],usage:{}},{choices:[{finish_reason:'stop',message:{content:'{}'}}],usage:{prompt_tokens:3,completion_tokens:1}}]){const x=load(async()=>Response.json(data));await assert.rejects(x.openaiProvider.tag(r));}
+});
+test('Anthropic adapter sends no tools or caching and rejects unexpected billable categories',async()=>{
+ let request;const data={id:'anthropic-id',model:'snapshot',stop_reason:'end_turn',content:[{type:'text',text:'{}'}],usage:{input_tokens:100,output_tokens:50}};
+ const m=load(async(url,options)=>{request={url,...options};return Response.json(data)});assert.equal((await m.anthropicProvider.tag(r)).output,50);const body=JSON.parse(request.body);assert.equal(body.tools,undefined);assert.equal(body.max_tokens,1600);assert.equal(body.thinking,undefined);
+ const x=load(async()=>Response.json({...data,usage:{...data.usage,cache_creation_input_tokens:5}}));await assert.rejects(x.anthropicProvider.tag(r));
+});
+test('network, HTTP and oversized failures remain sanitized and cannot be retried by adapter',async()=>{
+ let calls=0;const m=load(async()=>{calls++;return new Response('secret error',{status:500})});await assert.rejects(m.openaiProvider.tag(r),/Provider request failed/);assert.equal(calls,1);
+ const huge=load(async()=>new Response('x'.repeat(70000)));await assert.rejects(huge.openaiProvider.tag(r),/too large/);
+});
