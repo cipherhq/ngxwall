@@ -16,7 +16,7 @@ export async function reconcileUsage(input:{reservation:unknown;input:unknown;ou
  const owner=await requireOwner();
  if(typeof input.reservation!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.reservation)||typeof input.request!=='string'||!/^[\w.:-]{1,200}$/.test(input.request))throw Error('Verified reservation and provider request ID are required.');
  const n=(v:unknown,max:number)=>{if(typeof v!=='string'||!/^\d{1,7}$/.test(v)||Number(v)>max)throw Error('Invalid verified token usage.');return Number(v)};
- const tokens={p_input:n(input.input,1047576),p_output:n(input.output,1600),p_cached:n(input.cached,1047576)};
+ const tokens={p_input:n(input.input,1047576),p_output:n(input.output,6000),p_cached:n(input.cached,1047576)};
  if(tokens.p_cached>tokens.p_input)throw Error('Invalid cached token usage.');
  const r=await adminClient().rpc('llm_owner_reconcile',{p_owner:owner.id,p_reservation:input.reservation,...tokens,p_request:input.request});
  if(r.error)throw Error('Usage reconciliation failed.');

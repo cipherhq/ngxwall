@@ -1,0 +1,59 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {validateReport} from '../lib/reports/policy.mjs';import {spawn,spawnSync} from 'node:child_process';
+const enabled=process.env.REPORT_BUDGET_DISPOSABLE==='1';
+const run=(args,env=process.env)=>{const r=spawnSync('psql',['-X','-v','ON_ERROR_STOP=1',...args],{encoding:'utf8',env});assert.equal(r.status,0,r.stderr);return r.stdout;};
+function fixture(name){const base=process.env.PGDATABASE;if(!base?.includes('disposable'))throw Error('Disposable template required');let r=spawnSync('createdb',['-T',base,name],{encoding:'utf8'});assert.equal(r.status,0,r.stderr);const env={...process.env,PGDATABASE:name};
+run(['-c',`insert into auth.users(id) values('30000000-0000-4000-8000-000000000001');insert into public.app_allowlist(user_id,email,role,status) values('30000000-0000-4000-8000-000000000001','owner@report.test','owner','active');
+insert into public.news_clusters(id,headline,normalized_headline,first_published_at,latest_published_at) values('40000000-0000-4000-8000-000000000001','Synthetic','synthetic',now(),now());
+insert into public.news_articles(id,source_id,cluster_id,headline,url,published_at,item_key) select ('50000000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid,'punch','40000000-0000-4000-8000-000000000001','Synthetic'||n,'https://punchng.com/report-'||n,now(),lpad(n::text,64,'0') from generate_series(1,2)n;
+insert into public.llm_days(wat_day) values((now() at time zone 'Africa/Lagos')::date);
+insert into public.llm_reservations(id,article_id,wat_day,provider,model,pricing_version,maximum_micro,state) values('60000000-0000-4000-8000-000000000001','50000000-0000-4000-8000-000000000001',(now() at time zone 'Africa/Lagos')::date,'anthropic','claude-haiku-5-5','2026-11-29-claude55',504000,'settled');
+insert into public.llm_usage_ledger(reservation_id,input_tokens,output_tokens,cached_tokens,cost_micro,provider_request_id) values('60000000-0000-4000-8000-000000000001',1,1,0,1,'fixture');
+insert into public.news_tags(article_id,reservation_id,summary,why,tickers,sectors,event_type,sentiment,impact,horizon,confidence) values('50000000-0000-4000-8000-000000000001','60000000-0000-4000-8000-000000000001','Supply remains uncertain.','Headline evidence.','[]','["Macro"]','macro',0,4,1,.8);
+select public.news_start_quality_pass('30000000-0000-4000-8000-000000000001');`],env);return env;}
+const reserve=(finger='a',window='window')=>`select coalesce(public.forecast_reserve(repeat('${finger}',64),'${window}',jsonb_build_object('cutoff',clock_timestamp(),'sources',(select jsonb_agg(jsonb_build_object('id',a.id,'headline',a.headline,'summary',t.summary,'impact',t.impact,'url',a.url,'sourceName',s.name,'publishedAt',a.published_at)) from public.news_articles a join public.news_tags t on t.article_id=a.id join public.news_sources s on s.id=a.source_id),'signals','[]'::jsonb,'knownSymbols','[]'::jsonb,'gaps','["Missing full signals"]'::jsonb,'houseRevision',0),'anthropic','claude-sonnet-5-5','2026-11-29-claude55')::text,'DENIED');`;
+const parallel=(sql,env)=>new Promise((resolve,reject)=>{const c=spawn('psql',['-X','-At','-v','ON_ERROR_STOP=1','-c',`begin;${sql}select pg_sleep(.1);commit;`],{env});let out='',err='';c.stdout.on('data',x=>out+=x);c.stderr.on('data',x=>err+=x);c.on('error',reject);c.on('exit',code=>code===0?resolve(out):reject(Error(err)));});
+for(const same of [false,true])test(same?'report fingerprints and trigger leases permit exactly one paid attempt':'parallel report and tag admissions share one atomic cap',{skip:!enabled},async()=>{
+ const name=`report_race_${process.pid}_${same?'same':'mixed'}_disposable`,env=fixture(name);try{
+ if(!same)run(['-c','update public.llm_settings set daily_cap_micro=2060000'],env);
+ const tag=`select coalesce(public.llm_reserve_quality('50000000-0000-4000-8000-000000000002','anthropic','claude-haiku-5-5','2026-11-29-claude55','rss-context-v2',null)::text,'DENIED');`;
+ const results=await Promise.all([parallel(reserve(),env),parallel(same?reserve():tag,env)]);assert.equal(results.filter(x=>x.includes('DENIED')).length,1);
+ const exposure=Number(run(['-At','-c','select committed_micro+reserved_micro from public.llm_days'],env).trim());assert.ok(exposure<=(same?3000000:2060000));
+ const rights=run(['-At','-c',`select has_function_privilege('anon','public.forecast_reserve(text,text,jsonb,text,text,text)','execute'),has_function_privilege('authenticated','public.forecast_settle(uuid,integer,integer,integer,text,jsonb)','execute'),has_table_privilege('service_role','public.forecast_reports','insert');`],env).trim();assert.equal(rights,'f|f|f');
+ }finally{const r=spawnSync('dropdb',[name],{encoding:'utf8'});assert.equal(r.status,0,r.stderr);}
+});
+test('report invalid content settles measured cost once, uncertainty persists across midnight and reconciliation keeps workload bounds',{skip:!enabled},()=>{
+ const name=`report_settle_${process.pid}_disposable`,env=fixture(name);try{
+ const id=run(['-At','-c',reserve()],env).trim();assert.match(id,/^[0-9a-f-]{36}$/);
+ assert.equal(run(['-At','-c',`select public.forecast_settle('${id}',1000,6000,0,'fake-provider',null);select count(*) from public.forecast_reports;select count(*) from public.llm_usage_ledger where reservation_id='${id}';select public.forecast_settle('${id}',1000,6000,0,'fake-provider',null);`],env).trim(),'f\n0\n1\nf');
+ assert.equal(run(['-At','-c',reserve()],env).trim(),'DENIED');
+ assert.equal(run(['-At','-c',"select count(*) from public.app_operational_alerts where kind='job_failed' and detail like 'Forecast output failed validation%'"],env).trim(),'1');
+ run(['-c',`update public.llm_days set committed_micro=0;update public.llm_settings set daily_cap_micro=10000000;`],env);
+ const next=run(['-At','-c',reserve('b','next')],env).trim();run(['-c',`insert into public.llm_days(wat_day) values((now() at time zone 'Africa/Lagos')::date-1);update public.llm_days set reserved_micro=2060000 where wat_day=(now() at time zone 'Africa/Lagos')::date-1;update public.llm_days set reserved_micro=0 where wat_day=(now() at time zone 'Africa/Lagos')::date;update public.llm_reservations set wat_day=(now() at time zone 'Africa/Lagos')::date-1,lease_expires_at=now()-interval '1 minute' where id='${next}';select public.llm_expire_uncertain();`],env);
+ assert.equal(run(['-At','-c',reserve('c','third')],env).trim(),'DENIED');
+ run(['-c',`select public.llm_owner_reconcile('30000000-0000-4000-8000-000000000001','${next}',1000,6000,0,'verified-report');`],env);
+ assert.equal(run(['-At','-c',`select committed_micro||'|'||reserved_micro from public.llm_days where wat_day=(now() at time zone 'Africa/Lagos')::date-1`],env).trim(),'62000|0');
+ const invalid=spawnSync('psql',['-X','-v','ON_ERROR_STOP=1','-c',"select public.llm_cost_micro('anthropic','claude-sonnet-5-5',1000,1601,0)"],{env,encoding:'utf8'});assert.notEqual(invalid.status,0);
+ assert.equal(run(['-At','-c',"select count(*) from information_schema.tables where table_schema='public' and table_name in ('forecast_attempts','forecast_reports','forecast_job_status') and not exists(select 1 from pg_class c join pg_namespace n on n.oid=c.relnamespace where c.relname=table_name and n.nspname='public' and c.relrowsecurity)"],env).trim(),'0');
+ }finally{const r=spawnSync('dropdb',[name],{encoding:'utf8'});assert.equal(r.status,0,r.stderr);}
+});
+
+test('application and SQL validators agree on exact ticker tokens, Unicode currency/numerals and null schema',{skip:!enabled},()=>{
+ const name=`report_parity_${process.pid}_disposable`,env=fixture(name);try{
+ const snapshot={cutoff:'2026-11-29T12:00:00Z',sources:[{id:'news',headline:'CAPEX may change as oil supply shifts',summary:'Oil supply remains uncertain.',url:'https://example.test/story',sourceName:'Publisher',publishedAt:'2026-11-29T11:00:00Z',impact:4}],signals:[],knownSymbols:['CAP','ALPHA'],gaps:[],houseRevision:0};
+ const content={headline:{text:'CAPEX remains dependent on oil supply.',evidence:['news']},...Object.fromEntries(['whatChanged','buyNow','trim','sellWatch','hold','bull','base','bear','risks','calendar','scorecard'].map(s=>[s,[]]))};
+ const sql=v=>"'"+JSON.stringify(v).replaceAll("'","''")+"'::jsonb";
+ for(const text of ['CAPEX remains dependent on oil supply.','FAKECO will rise.','N1 is attractive.','Price reaches ¥500.', 'Price reaches Ⅳ.',null]){
+  const value={...content,headline:{text,evidence:['news']}};let valid=true;try{validateReport(value,snapshot)}catch{valid=false;}
+  assert.equal(run(['-At','-c',`select coalesce(public.forecast_validate(${sql(value)},${sql(snapshot)}),false)`],env).trim(),valid?'t':'f',String(text));
+ }
+ }finally{const r=spawnSync('dropdb',[name],{encoding:'utf8'});assert.equal(r.status,0,r.stderr);}
+});
+test('successful cited publication is atomic, frozen and append-only through privileged SQL',{skip:!enabled},()=>{
+ const name=`report_publish_${process.pid}_disposable`,env=fixture(name);try{
+ const id=run(['-At','-c',reserve()],env).trim();const source='50000000-0000-4000-8000-000000000001';const content={headline:{text:'Supply uncertainty remains a research risk.',evidence:[source]},...Object.fromEntries(['whatChanged','buyNow','trim','sellWatch','hold','bull','base','bear','risks','calendar','scorecard'].map(s=>[s,[]]))};
+ const json="'"+JSON.stringify(content).replaceAll("'","''")+"'::jsonb";
+ assert.equal(run(['-At','-c',`select public.forecast_settle('${id}',1000,100,0,'measured-publish',${json});select count(*) from public.forecast_reports where snapshot->'sources'->0->>'id'='${source}';select count(*) from public.llm_usage_ledger where reservation_id='${id}';`],env).trim(),'t\n1\n1');
+ for(const table of ['forecast_reports','forecast_attempts']){const mutation=spawnSync('psql',['-X','-v','ON_ERROR_STOP=1','-c',`delete from public.${table}`],{env,encoding:'utf8'});assert.notEqual(mutation.status,0);assert.match(mutation.stderr,/Append-only/);}
+ assert.equal(run(['-At','-c',reserve()],env).trim(),'DENIED');
+ }finally{const r=spawnSync('dropdb',[name],{encoding:'utf8'});assert.equal(r.status,0,r.stderr);}
+});

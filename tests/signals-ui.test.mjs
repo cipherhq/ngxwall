@@ -40,7 +40,7 @@ test('Stock chart uses full-history evidence independently of seven-day score ev
   '@/components/news-cards':{NewsCards:()=>null},'@/lib/news/queries':{getNews:async()=>({stories:[],unavailable:false})},
   '@/lib/market/queries':{getPublicStock:async()=>stock,getPublicStockHistory:async()=>[{tradeDate:'2026-11-18',price:9},{tradeDate:'2026-11-27',price:10}]},
   '@/lib/signals/queries':{getSignal:async()=>signal({evidence:[]}),getChartEvidence:async(...args)=>{calls.push(args);return{unavailable:false,evidence:[evidence({headline:'Older validated ticker evidence',publishedAt:'2026-11-20T12:00:00Z'})]}}},
-  '@/components/signal-research':ui,'@/components/stock-price-chart':chart
+  '@/components/signal-research':ui,'@/components/stock-price-chart':chart,'@/app/(protected)/paper/actions':{proposePaper:async()=>{}}
  }).default;
  const html=render(await Page({searchParams:Promise.resolve({symbol:'ALPHA'})}));
  assert.deepEqual(calls,[['ALPHA','2026-11-18','2026-11-27']]);assert.match(html,/Older validated ticker evidence/);assert.match(html,/No closing-price observation for this date/);

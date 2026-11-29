@@ -1,2 +1,7 @@
-import { Card, Empty, PageHeading } from '@/components/market-ui';
-export default function MyPaper() { return <><PageHeading eyebrow="YOUR PAPER ACCOUNT" title="My paper account" description="Review your proposals and compare your results."/><p className="simulation-label">Simulation, dummy money</p><div className="two-column"><Card title="Your approval account" kicker="Review each proposal"><Empty what="Your approval account and open proposals" source="the paper trading engine is"/></Card><Card title="You vs AI" kicker="Your account compared with the shared AI account"><Empty what="Your comparison and veto statistics" source="paper account history is"/></Card></div></>; }
+import { PaperAccountView } from '@/components/paper-account';
+import { getPaperState } from '@/lib/paper/queries';
+export default async function MyPaper({ searchParams }: {
+    searchParams: Promise<{
+        state?: string;
+    }>;
+}) { const [state, params] = await Promise.all([getPaperState('mine'), searchParams]); return <PaperAccountView state={state} status={params.state}/>; }

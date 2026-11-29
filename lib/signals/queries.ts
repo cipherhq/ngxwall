@@ -3,22 +3,26 @@ import {cache} from 'react';
 import {unstable_noStore as noStore} from 'next/cache';
 import {requireUser} from '@/lib/auth/session';
 import {adminClient} from '@/lib/auth/supabase';
-import {getBaseMarket,type PublicMarket} from '@/lib/market/queries';
-import {getHouseRules} from '@/lib/rules/queries';
+import {getBaseMarket,readMarketForJob,type PublicMarket} from '@/lib/market/queries';
+import {DEFAULT_RULES,validateRules} from '@/lib/rules/policy.mjs';
 import {fetchCompletePages} from '@/lib/market/pagination.mjs';
 import {watDate} from '@/lib/market/validation.mjs';
 import {computeSignal,newsContribution,isValidSignalTag,safeEvidenceUrl,type SignalEvidence,type StockSignal,type SignalArticle,type StoredSignalTag,type SignalSource,type FundamentalRow,type CalendarRow,type PriceHistory} from './policy.mjs';
 export type {StockSignal} from './policy.mjs';
-export type SignalResult={signals:StockSignal[];unavailable:boolean;market:PublicMarket};
+export type SignalResult={signals:StockSignal[];unavailable:boolean;market:PublicMarket;houseRevision?:number};
 /** Shared, server-only, request-scoped computation. No imports, model calls,
  * persistence or public cache occurs on a research read. */
 export const getSignals=cache(async function getSignals():Promise<SignalResult>{
  await requireUser();noStore();
- const market=await getBaseMarket();
+ return readSignalsForJob(new Date(),await getBaseMarket());
+});
+/** Job-authorized callers use this stored-only core, never a fabricated session. */
+export async function readSignalsForJob(now=new Date(),base?:PublicMarket):Promise<SignalResult>{
+ const market=base??await readMarketForJob(watDate(now));
  const failure:SignalResult={signals:[],unavailable:true,market};
  if(!market.enabled)return failure;
  try{
-  const db=adminClient(),now=new Date(),today=watDate(now),since=new Date(now.getTime()-7*86400000).toISOString();
+  const db=adminClient(),today=watDate(now),since=new Date(now.getTime()-7*86400000).toISOString();
   const historySince=new Date(now.getTime()-64*86400000).toISOString().slice(0,10);
   const [calendar,history,articles,sources,fundamentals,house]=await Promise.all([
    fetchCompletePages((start,end)=>db.from('market_calendar').select('calendar_date,is_trading_day',{count:'exact'}).eq('market','NGX').gte('calendar_date',historySince).lte('calendar_date',today).order('calendar_date').range(start,end),{maxRows:66}),
@@ -26,9 +30,9 @@ export const getSignals=cache(async function getSignals():Promise<SignalResult>{
    fetchCompletePages((start,end)=>db.from('news_articles').select('id,market,currency,source_id,cluster_id,headline,url,published_at',{count:'exact'}).eq('market','NGX').eq('currency','NGN').gte('published_at',since).lte('published_at',now.toISOString()).order('published_at').order('id').range(start,end),{maxRows:10000}),
    db.from('news_sources').select('id,name,publisher_group,independence_verified,source_type').order('id'),
    fetchCompletePages((start,end)=>db.from('market_fundamental_snapshots').select('id,market,symbol,currency,pe,dividend_yield,as_of,source_url,created_at',{count:'exact'}).eq('market','NGX').eq('currency','NGN').lte('as_of',today).lte('created_at',now.toISOString()).order('symbol').order('as_of',{ascending:false}).order('created_at',{ascending:false}).order('id').range(start,end),{maxRows:10000}),
-   getHouseRules(),
+   db.from('strategy_rule_versions').select('revision,rules').eq('scope','house').is('user_id',null).lte('created_at',now.toISOString()).order('revision',{ascending:false}).limit(1),
   ]);
-  if(!calendar||!history||!articles||sources.error||!fundamentals)throw Error('Signal inputs unavailable');
+  if(!calendar||!history||!articles||sources.error||!fundamentals||house.error)throw Error('Signal inputs unavailable');
   // Bound URL/filter length and still require complete rows for every batch.
   const tags:StoredSignalTag[]=[];
   for(let offset=0;offset<articles.length;offset+=200){
@@ -56,10 +60,10 @@ export const getSignals=cache(async function getSignals():Promise<SignalResult>{
     ts.push(tag);as.push(article);tickerTags.set(ticker.symbol,ts);tickerArticles.set(ticker.symbol,as);
    }
   }
-  const common={calendar:calendar as CalendarRow[],sources:(sources.data??[]) as SignalSource[],houseRules:house.rules,houseRevision:house.revision,now};
-  return {signals:market.prices.map(stock=>computeSignal(stock,{...common,history:histories.get(stock.symbol)??[],fundamentals:fundamentalRows.get(stock.symbol)??[],tags:tickerTags.get(stock.symbol)??[],articles:tickerArticles.get(stock.symbol)??[]})),unavailable:false,market};
+  const common={calendar:calendar as CalendarRow[],sources:(sources.data??[]) as SignalSource[],houseRules:house.data?.[0]?validateRules(house.data[0].rules):{...DEFAULT_RULES},houseRevision:house.data?.[0]?.revision??0,now};
+  return {houseRevision:house.data?.[0]?.revision??0,signals:market.prices.map(stock=>computeSignal(stock,{...common,history:histories.get(stock.symbol)??[],fundamentals:fundamentalRows.get(stock.symbol)??[],tags:tickerTags.get(stock.symbol)??[],articles:tickerArticles.get(stock.symbol)??[]})),unavailable:false,market};
  }catch{console.error('Stored signals unavailable');return failure;}
-});
+}
 export async function getSignal(symbol:string):Promise<StockSignal|null>{
  await requireUser();if(!/^[A-Z0-9][A-Z0-9.-]{0,19}$/.test(symbol))return null;
  return (await getSignals()).signals.find(s=>s.symbol===symbol)??null;

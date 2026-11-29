@@ -1,8 +1,9 @@
 import 'server-only';
-import {MAX_OUTPUT_TOKENS} from './policy.mjs';
-export type ModelRequest={model:string;key:string;system:string;user:string;requestId:string};
+import {MAX_OUTPUT_TOKENS,MAX_REPORT_OUTPUT_TOKENS} from './policy.mjs';
+export type ModelRequest={model:string;key:string;system:string;user:string;requestId:string;maxOutputTokens?:number};
 export type ModelResult={text:string|null;input:number;output:number;cached:number;requestId:string};
 export interface TagProvider { tag(request:ModelRequest):Promise<ModelResult> }
+function outputBound(r:ModelRequest){const n=r.maxOutputTokens??MAX_OUTPUT_TOKENS;if(n!==MAX_OUTPUT_TOKENS&&n!==MAX_REPORT_OUTPUT_TOKENS)throw Error('Unsupported output bound');return n;}
 type Json=Record<string,unknown>;
 function object(x:unknown):Json {if(!x||typeof x!=='object'||Array.isArray(x))throw Error('Invalid provider response');return x as Json;}
 function count(x:unknown):number {if(!Number.isSafeInteger(x)||Number(x)<0)throw Error('Missing provider usage');return Number(x);}
@@ -17,7 +18,7 @@ async function response(url:string,headers:Record<string,string>,body:unknown):P
  return object(JSON.parse(new TextDecoder().decode(bytes)));
 }
 export const openaiProvider:TagProvider={async tag(r){
- const d=await response('https://api.openai.com/v1/chat/completions',{'authorization':`Bearer ${r.key}`,'X-Client-Request-Id':r.requestId},{model:r.model,messages:[{role:'system',content:r.system},{role:'user',content:r.user}],response_format:{type:'json_object'},max_completion_tokens:MAX_OUTPUT_TOKENS,temperature:0,store:false,service_tier:'default'});
+ const d=await response('https://api.openai.com/v1/chat/completions',{'authorization':`Bearer ${r.key}`,'X-Client-Request-Id':r.requestId},{model:r.model,messages:[{role:'system',content:r.system},{role:'user',content:r.user}],response_format:{type:'json_object'},max_completion_tokens:outputBound(r),temperature:0,store:false,service_tier:'default'});
  const u=object(d.usage);
  if(d.model!==r.model||typeof d.id!=='string'||d.id.length<1||d.id.length>200)throw Error('Unknown provider billing identity');
  const usage={input:count(u.prompt_tokens),output:count(u.completion_tokens),cached:count(object(u.prompt_tokens_details).cached_tokens)};
@@ -32,7 +33,7 @@ export const openaiProvider:TagProvider={async tag(r){
 export const anthropicProvider:TagProvider={async tag(r){
  const modern=r.model==='claude-haiku-5-5'||r.model==='claude-sonnet-5-5';
  const controls=modern?{thinking:{type:'adaptive'},output_config:{effort:'low'}}:{temperature:0};
- const d=await response('https://api.anthropic.com/v1/messages',{'x-api-key':r.key,'anthropic-version':'2023-06-01'},{model:r.model,system:r.system,messages:[{role:'user',content:r.user}],max_tokens:MAX_OUTPUT_TOKENS,...controls,service_tier:'standard_only'});
+ const d=await response('https://api.anthropic.com/v1/messages',{'x-api-key':r.key,'anthropic-version':'2023-06-01'},{model:r.model,system:r.system,messages:[{role:'user',content:r.user}],max_tokens:outputBound(r),...controls,service_tier:'standard_only'});
  const u=object(d.usage);
  // Writes and server tools were not requested and cannot be assumed free.
  if(d.model!==r.model||typeof d.id!=='string'||d.id.length<1||d.id.length>200||u.server_tool_use||count(u.cache_creation_input_tokens??0)!==0)throw Error('Unknown provider billing identity or usage');

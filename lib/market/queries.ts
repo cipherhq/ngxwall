@@ -46,7 +46,7 @@ function formatClose(date: string): string {
 
 // Shared market data is served only after an active allowlist check. The
 // public_prices flag controls anonymous publication, never private access.
-async function readMarket(today:string):Promise<PublicMarket> {
+export async function readMarketForJob(today:string):Promise<PublicMarket> {
   const db=adminClient();
   const since = new Date(`${today}T00:00:00Z`); since.setUTCDate(since.getUTCDate() - 32);
   const [instruments, prices, calendar, importRun] = await Promise.all([
@@ -77,7 +77,7 @@ export async function getBaseMarket():Promise<PublicMarket> {
   await requireUser();
   try {
     noStore();
-    return await readMarket(watDate());
+    return await readMarketForJob(watDate());
   } catch { return disabled(); }
 }
 
