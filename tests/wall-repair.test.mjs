@@ -1,0 +1,69 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import ts from 'typescript';
+import React from 'react';
+import * as jsx from 'react/jsx-runtime';
+import { renderToStaticMarkup } from 'react-dom/server';
+function load(path,deps) {
+ const js=ts.transpileModule(readFileSync(new URL(`../${path}`,import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022,esModuleInterop:true}}).outputText;
+ const exports={};runInNewContext(`(function(exports,require){${js}\n})`,{console,Date,Map,Number,encodeURIComponent})(exports,name=>{if(!(name in deps))throw Error(`Unexpected dependency ${name}`);return deps[name]});return exports;
+}
+const Link=({href,children,...props})=>React.createElement('a',{href,...props},children);
+const {MarketHeatmap}=load('components/market-heatmap.tsx',{'react/jsx-runtime':jsx,'next/link':{__esModule:true,default:Link}});
+const row=(symbol,sector,changePct=null)=>({symbol,sector,changePct,price:108,asOfLabel:'Close, Nov 27',stale:true});
+test('heatmap includes every price exactly once despite absent sectors and missing change',()=>{
+ const prices=[row('ALPHA',null),row('BETA','  '),row('GAMMA',undefined,2),row('DELTA','Banking',-1),row('EPSILON',' Banking ',0)];
+ const html=renderToStaticMarkup(React.createElement(MarketHeatmap,{prices}));
+ assert.equal((html.match(/class="heatmap-cell/g)||[]).length,5);
+ for(const p of prices)assert.equal((html.match(new RegExp(`href="/stock\\?symbol=${p.symbol}"`,'g'))||[]).length,1);
+ assert.equal((html.match(/<h3>Unclassified<\/h3>/g)||[]).length,1);assert.equal((html.match(/<h3>Banking<\/h3>/g)||[]).length,1);
+ assert.match(html,/₦108\.00/);assert.match(html,/Close, Nov 27/);assert.match(html,/Stale/);assert.match(html,/Change unavailable/);assert.match(html,/2\.00%/);assert.match(html,/Source: NGX, end of day/);
+ assert.match(renderToStaticMarkup(React.createElement(MarketHeatmap,{prices:[]})),/Price unavailable/);
+});
+function alertFixture() {
+ const state={role:'owner',success:'2026-11-29T12:18:37.384224+00:00',failSuccess:false,failAlerts:false,filters:[],selected:[],rows:[]};
+ const db={from(table){let fields='',filter='';const q={select(value){fields=value;return q},eq(){return q},is(){return q},or(value){filter=value;state.filters.push(value);return q},order(){return q},async limit(){
+  if(table==='market_import_runs')return {data:state.success===null?[]:[{observed_at:state.success}],error:state.failSuccess?Error('db'):null};
+  state.selected.push(fields);
+  let rows=state.rows.filter(r=>!r.acknowledged_at);
+  if(filter){const boundary=filter.split('created_at.gte.')[1];rows=rows.filter(r=>r.kind!=='price_import_failed'||r.created_at>=boundary)}
+  return {data:rows.slice().sort((a,b)=>b.created_at.localeCompare(a.created_at)).slice(0,1).map(r=>fields==='id'?{id:r.id}:{id:r.id,detail:r.detail}),error:state.failAlerts?Error('db'):null};
+ }};return q}};
+ const alerts=load('lib/alerts/index.ts',{'server-only':{},'@/lib/auth/supabase':{adminClient:()=>db},'@/lib/auth/session':{requireUser:async()=>{if(state.role==='anonymous')throw Error('denied');return {role:state.role}}}});
+ return {state,alerts};
+}
+const failure=(created_at,kind='price_import_failed')=>({id:created_at,created_at,kind,detail:'Historical failure',acknowledged_at:null});
+test('only a strictly later successful import recovers old price alerts without modifying history',async()=>{
+ const {state,alerts}=alertFixture();state.rows=[failure('2026-11-29T12:09:12.000000+00:00')];
+ const before=JSON.stringify(state.rows);assert.equal((await alerts.getWallOperationalAlert()).active,false);assert.equal(JSON.stringify(state.rows),before);
+ state.rows.push(failure(state.success));assert.equal((await alerts.getWallOperationalAlert()).active,true);
+ state.rows=[failure('2026-11-29T12:19:00.000000+00:00')];assert.equal((await alerts.getWallOperationalAlert()).active,true);
+ state.success=null;assert.equal((await alerts.getWallOperationalAlert()).active,true);
+});
+test('unrelated active alerts survive recovery; members read id only and receive no details',async()=>{
+ const {state,alerts}=alertFixture();state.rows=[failure('2026-11-29T12:09:00.000000+00:00'),failure('2026-11-29T12:10:00.000000+00:00','auth_anomaly')];
+ assert.equal((await alerts.getWallOperationalAlert()).detail,'Historical failure');
+ state.role='member';const result=await alerts.getWallOperationalAlert();assert.equal(result.active,true);assert.equal(result.detail,null);assert.equal(state.selected.at(-1),'id');
+ state.rows[1].acknowledged_at='2026-11-29T13:00:00Z';assert.equal((await alerts.getWallOperationalAlert()).active,false);
+ state.role='anonymous';await assert.rejects(alerts.getWallOperationalAlert(),/denied/);
+});
+test('status lookup and alert failures cannot claim recovery; unsafe timestamps never enter a filter',async()=>{
+ for(const key of ['failSuccess','failAlerts']){const {state,alerts}=alertFixture();state[key]=true;assert.equal((await alerts.getWallOperationalAlert()).active,null)}
+ const {state,alerts}=alertFixture();state.success='2026-11-29T12:18:00Z,kind.eq.auth_anomaly';assert.equal((await alerts.getWallOperationalAlert()).active,null);assert.equal(state.filters.length,0);
+});
+test('success lookup is scoped independently to NGX successful runs',async()=>{
+ const calls=[];const q={select(v){calls.push(['select',v]);return q},eq(k,v){calls.push(['eq',k,v]);return q},order(){return q},is(){return q},async limit(){return {data:[],error:null}}};
+ const alerts=load('lib/alerts/index.ts',{'server-only':{},'@/lib/auth/supabase':{adminClient:()=>({from:table=>{calls.push(['from',table]);return q}})},'@/lib/auth/session':{requireUser:async()=>({role:'member'})}});
+ assert.equal((await alerts.getWallOperationalAlert()).active,false);assert.ok(calls.some(c=>c[0]==='eq'&&c[1]==='status'&&c[2]==='success'));assert.ok(calls.some(c=>c[0]==='eq'&&c[1]==='market'&&c[2]==='NGX'));
+});
+test('rendered Wall clears recovered banner while showing unknown-sector prices and honest indicators',async()=>{
+ const {state,alerts}=alertFixture();state.rows=[failure('2026-11-29T12:09:00.000000+00:00')];
+ const components={PageHeading:({title})=>React.createElement('h1',null,title),Card:({title,children})=>React.createElement('section',null,React.createElement('h2',null,title),children),Empty:()=>null,SectionLink:Link};
+ const {default:Wall}=load('app/(protected)/page.tsx',{'react/jsx-runtime':jsx,'@/components/market-ui':components,'@/components/market-heatmap':{MarketHeatmap},'@/lib/auth/session':{requireUser:async()=>({role:state.role})},'@/lib/market/missed-run':{detectMissedRuns:async()=>{}},'@/lib/market/queries':{getPublicMarket:async()=>({enabled:true,prices:[row('ALPHA',null)],latestImportFailed:false})},'@/lib/alerts':alerts});
+ let html=renderToStaticMarkup(await Wall());assert.doesNotMatch(html,/status-banner|Historical failure/);assert.match(html,/Unclassified/);assert.match(html,/₦108\.00/);assert.match(html,/verified sources are connected/);assert.match(html,/href="\/screener"/);
+ state.rows.push(failure('2026-11-29T12:19:00.000000+00:00'));html=renderToStaticMarkup(await Wall());assert.match(html,/Historical failure/);
+ state.role='member';html=renderToStaticMarkup(await Wall());assert.match(html,/An operational event needs attention/);assert.doesNotMatch(html,/Historical failure/);
+ state.role='owner';state.failSuccess=true;html=renderToStaticMarkup(await Wall());assert.match(html,/Operational status is temporarily unavailable/);
+});
