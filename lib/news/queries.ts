@@ -9,9 +9,9 @@ export type NewsResult={stories:NewsStory[];hasMore:boolean;unavailable:boolean;
 type Options={type?:string;minImpact?:number;page?:number;symbol?:string;limit?:number};
 /** Reader paths query stored text only; they never call adapters or models. */
 export async function getNews(options:Options={}):Promise<NewsResult>{
- await requireUser();noStore();
+ const user=await requireUser();noStore();
  const empty:NewsResult={stories:[],hasMore:false,unavailable:false};
- if(options.type==='holdings')return empty;
+ const holdings=options.type==='holdings';
  const type=['news','filing','macro','world','social'].includes(options.type??'')?options.type:null;
  const impact=Number.isInteger(options.minImpact)&&options.minImpact!>=1&&options.minImpact!<=5?options.minImpact!:null;
  const symbol=options.symbol&&/^[A-Z0-9][A-Z0-9.-]{0,19}$/.test(options.symbol)?options.symbol:null;
@@ -23,9 +23,9 @@ export async function getNews(options:Options={}):Promise<NewsResult>{
   const db=adminClient();
   const sources=await db.from('news_sources').select('id,name,source_type,publisher_group,independence_verified');
   if(sources.error)throw Error('News sources unavailable');
-  const clusters=await db.rpc('news_filtered_clusters',{p_type:type,p_min_impact:impact,p_symbol:symbol,p_page:page,p_limit:limit});
+  const clusters=holdings?await db.rpc('portfolio_news_clusters',{p_actor:user.id,p_min_impact:impact,p_page:page,p_limit:limit}):await db.rpc('news_filtered_clusters',{p_type:type,p_min_impact:impact,p_symbol:symbol,p_page:page,p_limit:limit});
   if(clusters.error)throw Error('News unavailable');
-  const clusterRows=(clusters.data??[]) as Array<{id:string;headline:string;latest_published_at:string}>;
+  const clusterRows=(clusters.data??[]) as Array<{id:string;headline:string;latest_published_at:string;held_symbols?:string[]}>;
   if(page===9998&&clusterRows.length>limit)return {...empty,unavailable:true};
   const selected=clusterRows.slice(0,limit);if(!selected.length)return empty;
   const articles=await fetchCompletePages((start,end)=>db.from('news_articles').select('id,source_id,cluster_id,headline,url,published_at',{count:'exact'}).in('cluster_id',selected.map(c=>c.id)).order('published_at',{ascending:false}).order('id').range(start,end),{maxRows:10000});
@@ -34,12 +34,13 @@ export async function getNews(options:Options={}):Promise<NewsResult>{
   const analysisUnavailable=!tags;
   if(analysisUnavailable){
    console.error('Stored news analysis unavailable');
-   if(impact!==null||symbol)throw Error('Filtered news analysis unavailable');
+   if(impact!==null||symbol||holdings)throw Error('Filtered news analysis unavailable');
   }
   const storyTags=new Map();for(const tag of tags??[])if(!storyTags.has(tag.article_id))storyTags.set(tag.article_id,tag);
   const sourceMap=new Map((sources.data??[]).map(s=>[s.id,s]));
   const stories:NewsStory[]=selected.flatMap(cluster=>{
    const members=articles.filter(a=>a.cluster_id===cluster.id);if(!members.length)return [];
+   const held=new Set(cluster.held_symbols??[]);
    const provenance=members.flatMap(a=>{const source=sourceMap.get(a.source_id);return source?[{name:source.name,url:a.url,type:source.source_type}]:[];});
    const groups=new Set(members.flatMap(a=>{const s=sourceMap.get(a.source_id);return s?.independence_verified?[s.publisher_group]:[]}));
    // A cluster can include several independently tagged publisher articles.
@@ -47,12 +48,12 @@ export async function getNews(options:Options={}):Promise<NewsResult>{
    // preserving every source attribution in the cluster.
    const tagRow=members.flatMap(article=>{
     const candidate=storyTags.get(article.id);
-    if(!candidate||(type&&sourceMap.get(article.source_id)?.source_type!==type)||(impact!==null&&candidate.impact<impact)||(symbol&&!candidate.tickers.some((ticker:{symbol:string})=>ticker.symbol===symbol)))return [];
+    if(!candidate||(type&&sourceMap.get(article.source_id)?.source_type!==type)||(impact!==null&&candidate.impact<impact)||(symbol&&!candidate.tickers.some((ticker:{symbol:string})=>ticker.symbol===symbol))||(holdings&&!candidate.tickers.some((ticker:{symbol:string})=>held.has(ticker.symbol))))return [];
     return [candidate];
    })[0];
    // A newer tag can arrive between the page RPC and this projection. Never
    // show an unqualified/pending card inside a tag-filtered result.
-   if((impact!==null||symbol)&&!tagRow)return [];
+   if((impact!==null||symbol||holdings)&&!tagRow)return [];
    const tag:NewsTag|null=tagRow?{summary:tagRow.summary,impact:tagRow.impact,why:tagRow.why,sentiment:Number(tagRow.sentiment),sectors:tagRow.sectors??[],eventType:tagRow.event_type??'other',tickers:tagRow.tickers}:null;
    return [{id:cluster.id,headline:cluster.headline,publishedAt:cluster.latest_published_at,sources:provenance,tag,sourceCount:new Set(members.map(a=>a.source_id)).size,independentSourceCount:groups.size,scoreEligible:groups.size>=2&&members.some(a=>sourceMap.get(a.source_id)?.source_type!=='social')}];
   });

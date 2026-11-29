@@ -3,7 +3,7 @@ import { Card, PageHeading } from '@/components/market-ui';
 import { listSavedScreens, saveScreen } from '@/lib/market/saved-screens';
 
 export const dynamic = 'force-dynamic';
-const fields = ['sector','cap_min','cap_max','price_min','price_max','change_min','change_max','volume_min','pe_min','pe_max','yield_min','position','within_pct','score_min','sentiment','liquid','preset'] as const;
+const fields = ['q','sector','cap_min','cap_max','price_min','price_max','change_min','change_max','volume_min','pe_min','pe_max','yield_min','position','within_pct','score_min','sentiment','liquid','preset'] as const;
 type Params = Record<string,string|string[]|undefined>;
 export default async function SavedScreens({searchParams}:{searchParams:Promise<Params>}) {
   const [params,screens] = await Promise.all([searchParams,listSavedScreens()]);

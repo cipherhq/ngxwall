@@ -8,23 +8,26 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import * as jsx from 'react/jsx-runtime';
 import ts from 'typescript';
-import { personalNavigation } from '../components/navigation.mjs';
+import { personalNavigation, navigationCurrent } from '../components/navigation.mjs';
 
 const notice = 'AI powered news aggregator. Not financial advice.';
 const Link = ({ href, children, ...props }) => React.createElement('a', { href, ...props }, children);
-function load(path, user) {
+function load(path, user, exportName = 'default') {
   const input = readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
   const js = ts.transpileModule(input, { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022, esModuleInterop: true } }).outputText;
   const dependencies = {
     'react/jsx-runtime': jsx,
+    'react': React,
+    'next/navigation': { usePathname: () => '/portfolio' },
     'next/link': { __esModule: true, default: Link },
     '@/lib/auth/session': { requireUser: async () => { if (!user) throw new Error('redirect:/login'); return user; } },
-    './navigation.mjs': { personalNavigation },
+    './navigation.mjs': { personalNavigation, navigationCurrent },
+    './navigation-links': path === 'components/app-shell.tsx' ? { NavigationLinks: load('components/navigation-links.tsx', user, 'NavigationLinks'), MobileAccount: load('components/navigation-links.tsx', user, 'MobileAccount') } : {},
   };
   const require = name => { if (!(name in dependencies)) throw new Error(`Unexpected dependency ${name}`); return dependencies[name]; };
   const exports = {};
   runInNewContext(`(function(exports, require) { ${js}\n})`, {})(exports, require);
-  return exports.default;
+  return exports[exportName];
 }
 async function shell(role) {
   const user = role ? { role, email: 'person@example.test' } : null;
