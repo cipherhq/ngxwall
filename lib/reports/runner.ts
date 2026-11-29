@@ -8,17 +8,19 @@ import {fetchCompletePages} from '@/lib/market/pagination.mjs';
 import {safeEvidenceUrl} from '@/lib/signals/policy.mjs';
 import {watDate} from '@/lib/market/validation.mjs';
 import {reportConfig,costMicro,MAX_REPORT_OUTPUT_TOKENS,PRICING_VERSION} from '@/lib/llm/policy.mjs';
-import {anthropicProvider,openaiProvider} from '@/lib/llm/providers';
-import {fingerprint,material,reportSlot,makeReportPrompt,validateReport,type ReportSnapshot,type ReportSource,type ReportContent} from './policy.mjs';
-export type ForecastRun={status:'skipped'|'unavailable'|'paused'|'reported'|'invalid'|'uncertain';count:number};
+import {anthropicProvider,openaiProvider,providerFailureReason} from '@/lib/llm/providers';
+import {fingerprint,material,reportSlot,makeReportPrompt,validateReport,reportRejection,type ReportSnapshot,type ReportSource,type ReportContent,type ReportRejection} from './policy.mjs';
+export type ForecastRun={status:'skipped'|'unavailable'|'paused'|'reported'|'invalid'|'unverified'|'uncertain';count:number};
 /** Only the CRON_SECRET-protected internal route may invoke scheduled mode.
  * Manual identity is re-derived here; reads never invoke this runner. */
-export async function runForecastJob(trigger:'manual'|'scheduled'='scheduled'):Promise<ForecastRun>{
+export async function runForecastJob(trigger:'manual'|'scheduled'='scheduled',requestDeadlineAt=Date.now()+55000):Promise<ForecastRun>{
+ const deadlineAt=Math.min(requestDeadlineAt,Date.now()+55000);
  if(trigger==='manual')await requireOwner();
  const db=adminClient(),now=new Date();let reservation:string|null=null;
  const status=async(reason:string)=>{const r=await db.rpc('forecast_record_status',{p_reason:reason});if(r.error)throw Error('Forecast status unavailable');};
+ const failureAlert=async()=>{try{if(!await emitAlert({kind:'job_failed',detail:'Forecast processing failed. Stored inputs, reservations or publication could not be verified.'}))console.error('Forecast job failure alert unavailable');}catch{console.error('Forecast job failure alert unavailable');}};
  try{
- const safety=await db.rpc('llm_expire_uncertain');if(safety.error)throw Error('Usage fence unavailable');if(safety.data){await status('Report and tagging jobs are paused pending verified usage reconciliation.');return {status:'paused',count:0};}
+ const safety=await db.rpc('llm_expire_uncertain');if(safety.error)throw Error('Usage fence unavailable');if(safety.data){await status('Report and tagging jobs are paused by daily accounting or independent safety safeguards.');return {status:'paused',count:0};}
  const calendar=await db.from('market_calendar').select('calendar_date,is_trading_day').eq('market','NGX').eq('calendar_date',watDate(now));if(calendar.error)throw Error('Calendar unavailable');
  const slot=trigger==='manual'?`${watDate(now)}:manual:${Math.floor(now.getTime()/900000)}`:reportSlot(now,calendar.data??[]);if(!slot)return {status:'skipped',count:0};
  const setup=reportConfig(process.env,now);if(!setup){await status('Report model configuration or verified pricing is unavailable.');return {status:'unavailable',count:0};}
@@ -54,11 +56,19 @@ export async function runForecastJob(trigger:'manual'|'scheduled'='scheduled'):P
  if(!material(snapshot,(previous.data?.[0]?.snapshot??null) as ReportSnapshot|null)){await status('Skipped: stored inputs are unchanged or not material.');return {status:'skipped',count:0};}
  if(evidence.length===0){await status('Material data gap: no validated cited news is available; stock actions remain unavailable.');return {status:'unavailable',count:0};}
  const prompt=makeReportPrompt(snapshot),maximum=costMicro(setup.price,setup.price.maxInput,MAX_REPORT_OUTPUT_TOKENS,0,MAX_REPORT_OUTPUT_TOKENS);
+ if(!Number.isFinite(deadlineAt)||deadlineAt-Date.now()<48000)throw Error('Insufficient request runtime');
  const grant=await db.rpc('forecast_reserve',{p_fingerprint:fingerprint(snapshot),p_window:slot,p_snapshot:snapshot,p_provider:setup.provider,p_model:setup.model,p_version:PRICING_VERSION});if(grant.error)throw Error('Report reservation unavailable');if(!grant.data){await status('Skipped: this snapshot was already attempted, a slot is occupied, or shared budget is unavailable.');return {status:'skipped',count:0};}
  reservation=grant.data;
- const result=await (setup.provider==='openai'?openaiProvider:anthropicProvider).tag({...setup,...prompt,requestId:reservation!,maxOutputTokens:MAX_REPORT_OUTPUT_TOKENS});
+ const result=await (setup.provider==='openai'?openaiProvider:anthropicProvider).tag({...setup,...prompt,deadlineAt,requestId:reservation!,maxOutputTokens:MAX_REPORT_OUTPUT_TOKENS});
  if(costMicro(setup.price,result.input,result.output,result.cached,MAX_REPORT_OUTPUT_TOKENS)>maximum)throw Error('Usage exceeds reservation');
- let content:ReportContent|null=null;if(result.text!==null)try{content=validateReport(JSON.parse(result.text),snapshot);}catch{/* Never retain invalid output or model reasoning. */}
- const settle=await db.rpc('forecast_settle',{p_reservation:reservation,p_input:result.input,p_output:result.output,p_cached:result.cached,p_request:result.requestId,p_content:content});if(settle.error)throw Error('Report settlement unavailable');return {status:settle.data?'reported':'invalid',count:settle.data?1:0};
- }catch{try{if(!await emitAlert({kind:'job_failed',detail:'Forecast processing failed. Stored inputs, reservations or publication could not be verified.'}))console.error('Forecast job failure alert unavailable');}catch{console.error('Forecast job failure alert unavailable');}if(reservation){const r=await db.rpc('llm_mark_uncertain',{p_reservation:reservation});if(r.error)console.error('Forecast usage fence unavailable');return {status:'uncertain',count:0};}try{await status('Forecast job failed before dispatch. Stored evidence or configuration could not be verified.');}catch{console.error('Forecast status unavailable');}console.error('Forecast job unavailable');return {status:'unavailable',count:0};}
+ let content:ReportContent|null=null,rejection:ReportRejection|null=result.text===null?(result.rejection??'provider_shape'):null;
+ if(result.text!==null){let parsed:unknown;try{parsed=JSON.parse(result.text);}catch{rejection='json';}if(rejection===null)try{content=validateReport(parsed,snapshot);}catch(error){rejection=reportRejection(error);}}
+ const settle=await db.rpc('forecast_settle_checked',{p_reservation:reservation,p_input:result.input,p_output:result.output,p_cached:result.cached,p_request:result.requestId,p_content:content,p_rejection:rejection});if(settle.error)throw Error('Report settlement unavailable');return {status:settle.data?'reported':'invalid',count:settle.data?1:0};
+ }catch(error){
+  if(reservation){
+   try{const charged=await db.rpc('llm_settle_unverified_max',{p_reservation:reservation,p_reason:providerFailureReason(error)});if(charged.error)throw Error('Conservative settlement unavailable');return {status:'unverified',count:0};}
+   catch{await failureAlert();const r=await db.rpc('llm_mark_uncertain',{p_reservation:reservation});if(r.error)console.error('Forecast usage fence unavailable');return {status:'uncertain',count:0};}
+  }
+  await failureAlert();try{await status('Forecast job failed before dispatch. Stored evidence or configuration could not be verified.');}catch{console.error('Forecast status unavailable');}console.error('Forecast job unavailable');return {status:'unavailable',count:0};
+ }
 }

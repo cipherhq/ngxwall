@@ -13,7 +13,7 @@ test('Anthropic adapter sends no tools or caching and rejects unexpected billabl
 });
 test('network, HTTP and oversized failures remain sanitized and cannot be retried by adapter',async()=>{
  let calls=0;const m=load(async()=>{calls++;return new Response('secret error',{status:500})});await assert.rejects(m.openaiProvider.tag(r),/Provider request failed/);assert.equal(calls,1);
- const huge=load(async()=>new Response('x'.repeat(70000)));await assert.rejects(huge.openaiProvider.tag(r),/too large/);
+ const huge=load(async()=>new Response('x'.repeat(70000)));await assert.rejects(huge.openaiProvider.tag(r),error=>error.reason==='response_limit');
 });
 
 test('OpenAI output token limit keeps measured billing separate from invalid content',async()=>{

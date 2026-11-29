@@ -21,7 +21,7 @@ for(const same of [false,true])test(same?'report fingerprints and trigger leases
  const rights=run(['-At','-c',`select has_function_privilege('anon','public.forecast_reserve(text,text,jsonb,text,text,text)','execute'),has_function_privilege('authenticated','public.forecast_settle(uuid,integer,integer,integer,text,jsonb)','execute'),has_table_privilege('service_role','public.forecast_reports','insert');`],env).trim();assert.equal(rights,'f|f|f');
  }finally{const r=spawnSync('dropdb',[name],{encoding:'utf8'});assert.equal(r.status,0,r.stderr);}
 });
-test('report invalid content settles measured cost once, uncertainty persists across midnight and reconciliation keeps workload bounds',{skip:!enabled},()=>{
+test('report invalid content settles measured cost once, expired missing usage charges its original day and workload bounds remain',{skip:!enabled},()=>{
  const name=`report_settle_${process.pid}_disposable`,env=fixture(name);try{
  const id=run(['-At','-c',reserve()],env).trim();assert.match(id,/^[0-9a-f-]{36}$/);
  assert.equal(run(['-At','-c',`select public.forecast_settle('${id}',1000,6000,0,'fake-provider',null);select count(*) from public.forecast_reports;select count(*) from public.llm_usage_ledger where reservation_id='${id}';select public.forecast_settle('${id}',1000,6000,0,'fake-provider',null);`],env).trim(),'f\n0\n1\nf');
@@ -29,9 +29,9 @@ test('report invalid content settles measured cost once, uncertainty persists ac
  assert.equal(run(['-At','-c',"select count(*) from public.app_operational_alerts where kind='job_failed' and detail='Forecast output rejected: unclassified. No model text was retained.'"],env).trim(),'1');
  run(['-c',`update public.llm_days set committed_micro=0;update public.llm_settings set daily_cap_micro=10000000;`],env);
  const next=run(['-At','-c',reserve('b','next')],env).trim();run(['-c',`insert into public.llm_days(wat_day) values((now() at time zone 'Africa/Lagos')::date-1);update public.llm_days set reserved_micro=2060000 where wat_day=(now() at time zone 'Africa/Lagos')::date-1;update public.llm_days set reserved_micro=0 where wat_day=(now() at time zone 'Africa/Lagos')::date;update public.llm_reservations set wat_day=(now() at time zone 'Africa/Lagos')::date-1,lease_expires_at=now()-interval '1 minute' where id='${next}';select public.llm_expire_uncertain();`],env);
- assert.equal(run(['-At','-c',reserve('c','third')],env).trim(),'DENIED');
- run(['-c',`select public.llm_owner_reconcile('30000000-0000-4000-8000-000000000001','${next}',1000,6000,0,'verified-report');`],env);
- assert.equal(run(['-At','-c',`select committed_micro||'|'||reserved_micro from public.llm_days where wat_day=(now() at time zone 'Africa/Lagos')::date-1`],env).trim(),'62000|0');
+ assert.match(run(['-At','-c',reserve('c','third')],env).trim(),/^[0-9a-f-]{36}$/);
+ assert.equal(run(['-At','-c',`select settlement_basis from public.llm_usage_ledger where reservation_id='${next}'`],env).trim(),'settled_unverified_max');
+ assert.equal(run(['-At','-c',`select committed_micro||'|'||reserved_micro from public.llm_days where wat_day=(now() at time zone 'Africa/Lagos')::date-1`],env).trim(),'2060000|0');
  const invalid=spawnSync('psql',['-X','-v','ON_ERROR_STOP=1','-c',"select public.llm_cost_micro('anthropic','claude-sonnet-5-5',1000,1601,0)"],{env,encoding:'utf8'});assert.notEqual(invalid.status,0);
  assert.equal(run(['-At','-c',"select count(*) from information_schema.tables where table_schema='public' and table_name in ('forecast_attempts','forecast_reports','forecast_job_status') and not exists(select 1 from pg_class c join pg_namespace n on n.oid=c.relnamespace where c.relname=table_name and n.nspname='public' and c.relrowsecurity)"],env).trim(),'0');
  }finally{const r=spawnSync('dropdb',[name],{encoding:'utf8'});assert.equal(r.status,0,r.stderr);}

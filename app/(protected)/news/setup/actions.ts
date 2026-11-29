@@ -5,7 +5,7 @@ import {startQualityPass} from '@/lib/news/quality';
 import {runNewsIngestion} from '@/lib/news/ingest';
 import { redirect } from 'next/navigation';
 import { requireOwner } from '@/lib/auth/session';
-import { reconcileUsage, resumeTagging, setDailyCap as updateCap } from '@/lib/llm/admin';
+import { reconcileUsage, recoverUnverifiedMaximum, resumeTagging, setDailyCap as updateCap } from '@/lib/llm/admin';
 import { setNewsSourceEnabled } from '@/lib/news/queries';
 
 export async function toggleSource(form:FormData):Promise<void> {
@@ -48,4 +48,14 @@ export async function startNewsQualityPass():Promise<void>{
   await startQualityPass();
  }catch{redirect('/news/setup?state=quality_unavailable');}
  redirect('/news/setup?state=quality_started');
+}
+
+/** Same-origin owner action; proxy enforces the existing per-user write quota. */
+export async function chargeUnverifiedMaximum(form:FormData):Promise<void>{
+ await requireOwner();
+ try{
+  if((await headers()).get('origin')!==appOrigin()||form.get('conservative')!=='yes')throw Error('Conservative recovery confirmation required');
+  await recoverUnverifiedMaximum(form.get('reservation'));
+ }catch{redirect('/news/setup?state=failed');}
+ redirect('/news/setup?state=conservative_settled');
 }
