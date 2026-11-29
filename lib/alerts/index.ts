@@ -4,7 +4,7 @@ import { requireOwner, requireUser } from '@/lib/auth/session';
 
 export type AlertKind = 'price_import_failed' | 'llm_cap' | 'auth_anomaly' | 'job_failed' | 'protection_unavailable';
 export type AlertEvent = { kind: AlertKind; detail: string };
-export type StoredAlert = AlertEvent & { id: string; created_at: string };
+export type StoredAlert = AlertEvent & { id: string; created_at: string; acknowledged_at: string | null };
 export interface AlertSink { send(event: AlertEvent): Promise<boolean> }
 
 const allowed = new Set<AlertKind>(['price_import_failed', 'llm_cap', 'auth_anomaly', 'job_failed', 'protection_unavailable']);
@@ -29,7 +29,7 @@ export async function emitAlert(event: AlertEvent): Promise<boolean> { return in
 export async function getOwnerAlerts(): Promise<StoredAlert[] | null> {
   await requireOwner();
   try {
-    const { data, error } = await adminClient().from('app_operational_alerts').select('id,kind,detail,created_at').order('created_at', { ascending: false }).limit(100);
+    const { data, error } = await adminClient().from('app_operational_alerts').select('id,kind,detail,created_at,acknowledged_at').order('created_at', { ascending: false }).limit(100);
     if (error) throw error;
     return data as StoredAlert[];
   } catch { console.error('Operational alerts unavailable'); return null; }
@@ -39,7 +39,7 @@ export async function getOwnerAlerts(): Promise<StoredAlert[] | null> {
 export async function hasOperationalAlert(): Promise<boolean | null> {
   await requireUser();
   try {
-    const { data, error } = await adminClient().from('app_operational_alerts').select('id').limit(1);
+    const { data, error } = await adminClient().from('app_operational_alerts').select('id').is('acknowledged_at',null).limit(1);
     if (error) throw error;
     return (data?.length ?? 0) > 0;
   } catch { console.error('Operational alert status unavailable'); return null; }

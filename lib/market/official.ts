@@ -1,12 +1,13 @@
 import 'server-only';
 import { adminClient } from '@/lib/auth/supabase';
-import { officialSummaryUrl, officialSharesUrl, parseOfficialSummary } from './official-parser.mjs';
+import { officialSummaryUrl, officialSharesUrl, summaryReportDate } from './official-parser.mjs';
 import { isEodDateReady } from './validation.mjs';
 
 import { downloadNgxPdf } from './download.mjs';
 import { parseOfficialShares, type SharesItem } from './official-shares-parser.mjs';
 import { fetchCompletePages } from './pagination.mjs';
-import { emitAlert } from '@/lib/alerts';
+import { documentCache, getRecentSharesReport } from '@/lib/market/document-cache';
+import { resolveOfficialRecords } from './official-universe.mjs';
 
 async function extractPages(bytes:Uint8Array):Promise<SharesItem[][]> {
   const {getDocument}=await import('pdfjs-dist/legacy/build/pdf.mjs');
@@ -36,33 +37,46 @@ function summaryText(pages:SharesItem[][]):string {
 }
 /** Private entry point for a trusted scheduler. Never called from public paths.
  * Requires a verified calendar date and enabled source-rights gate. */
-export async function importOfficialEod(date:string):Promise<number> {
+export async function importOfficialEod(date:string,slot:string,token:string):Promise<number | 'no_session'> {
   const url=officialSummaryUrl(date), db=adminClient();
-  try {
   const [flag,calendar]=await Promise.all([
-    db.from('market_feature_flags').select('enabled').eq('name','source_rights_verified').maybeSingle(),
+    db.from('market_feature_flags').select('enabled').eq('name','ngx_collection_enabled').maybeSingle(),
     db.from('market_calendar').select('is_trading_day').eq('market','NGX').eq('calendar_date',date).maybeSingle(),
   ]);
   if(flag.error || flag.data?.enabled!==true || calendar.error || calendar.data?.is_trading_day!==true || !isEodDateReady(date)) throw new Error('NGX source is not enabled for this date');
-    const [summaryBytes,sharesBytes]=await Promise.all([downloadNgxPdf(url),downloadNgxPdf(officialSharesUrl(date))]);
-    const [summaryPages,sharesPages]=await Promise.all([extractPages(summaryBytes),extractPages(sharesBytes)]);
-    const universe=parseOfficialShares(sharesPages,date);
+    const assertEnabled=async()=>{
+      const state=await db.from('market_feature_flags').select('enabled').eq('name','ngx_collection_enabled').maybeSingle();
+      if(state.error || state.data?.enabled!==true) throw new Error('NGX collection is disabled');
+    };
+    await assertEnabled();
+    const summaryBytes=await downloadNgxPdf(url,undefined,undefined,documentCache);
+    const summaryPages=await extractPages(summaryBytes);
+    const text=summaryText(summaryPages);
+    const asOf=summaryReportDate(text,date);
     const existing=await fetchCompletePages((start,end)=>db.from('market_instruments').select('name,symbol,sector',{count:'exact'}).eq('market','NGX').order('symbol').range(start,end),{maxRows:2000});
     if (!existing) throw new Error('Existing instrument metadata unavailable');
-    for (const item of existing) {
-      const match=universe.names.get(item.name);
-      if (match?.length===1 && match[0].symbol===item.symbol) match[0].sector=item.sector;
+    const loadUniverse=async (body:Uint8Array,reportDate:string)=>{
+      const universe=parseOfficialShares(await extractPages(body),reportDate);
+      for (const item of existing) {
+        const match=universe.names.get(item.name);
+        if (match?.length===1 && match[0].symbol===item.symbol) match[0].sector=item.sector;
+      }
+      return universe;
+    };
+    const cached=await getRecentSharesReport(date);
+    const cachedUniverse=cached ? await loadUniverse(cached.body,cached.reportDate) : null;
+    const fetchUniverse=async()=>{
+      await assertEnabled();
+      return loadUniverse(await downloadNgxPdf(officialSharesUrl(date),undefined,undefined,documentCache),date);
+    };
+    const records=await resolveOfficialRecords({text,date,asOf,cachedUniverse,fetchUniverse});
+    if(asOf!==date) {
+      const prior=await db.from('market_eod_prices').select('trade_date').eq('market','NGX').lte('trade_date',date).order('trade_date',{ascending:false}).limit(1).maybeSingle();
+      const age=(Date.parse(`${date}T00:00:00Z`)-Date.parse(`${asOf}T00:00:00Z`))/86400000;
+      if (prior.error || prior.data?.trade_date!==asOf || age<1 || age>7) throw new Error('Prior trade date unavailable or stale');
+      return 'no_session';
     }
-    const records=parseOfficialSummary(summaryText(summaryPages),date,universe.names,universe.symbols);
-    const result=await db.rpc('import_market_csv',{p_records:records,p_source_url:url});
+    const result=await db.rpc('market_import_scheduled',{p_trade_date:date,p_slot:slot,p_token:token,p_records:records,p_source_url:url});
     if(result.error || typeof result.data!=='number') throw new Error('NGX import rejected');
-       return result.data;
-  } catch(error) {
-    // The only public-facing detail is failed/succeeded. Do not store body or
-    // user data; avoid leaking keys, URLs with credentials, or request headers.
-    const recorded=await db.from('market_import_runs').insert({market:'NGX',status:'failed',source_url:url});
-    if (recorded.error) console.error('Failed to record NGX import failure');
-    await emitAlert({kind:'price_import_failed',detail:'The latest NGX price import failed.'});
-    throw error;
-  }
+    return result.data;
 }

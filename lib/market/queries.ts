@@ -46,11 +46,6 @@ function formatClose(date: string): string {
 
 // Shared market data is served only after an active allowlist check. The
 // public_prices flag controls anonymous publication, never private access.
-async function sourceRightsEnabled(db:ReturnType<typeof adminClient>):Promise<boolean> {
-  noStore();
-  const flag=await db.from('market_feature_flags').select('enabled').eq('name','source_rights_verified').maybeSingle();
-  return !flag.error && flag.data?.enabled === true;
-}
 async function readMarket(today:string):Promise<PublicMarket> {
   const db=adminClient();
   const since = new Date(`${today}T00:00:00Z`); since.setUTCDate(since.getUTCDate() - 32);
@@ -81,10 +76,8 @@ async function readMarket(today:string):Promise<PublicMarket> {
 export async function getPublicMarket():Promise<PublicMarket> {
   await requireUser();
   try {
-    const db=adminClient();
-    if (!await sourceRightsEnabled(db)) return disabled();
-    const value=await readMarket(watDate());
-    return await sourceRightsEnabled(db) ? value : disabled();
+    noStore();
+    return await readMarket(watDate());
   } catch { return disabled(); }
 }
 
@@ -108,9 +101,7 @@ export async function getPublicStockHistory(symbol:string):Promise<Array<{tradeD
   await requireUser();
   if (!/^[A-Z0-9][A-Z0-9.-]{0,19}$/.test(symbol)) return [];
   try {
-    const db=adminClient();
-    if (!await sourceRightsEnabled(db)) return [];
-    const value=await readStockHistory(symbol,watDate());
-    return await sourceRightsEnabled(db) ? value : [];
+    noStore();
+    return await readStockHistory(symbol,watDate());
   } catch { return []; }
 }

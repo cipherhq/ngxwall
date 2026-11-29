@@ -21,3 +21,22 @@ test('setup requires owner and verified official source before service writes',a
  await assert.rejects(exp.importMarketSetup('instruments',csv,'https://evil.example/',true));
  assert.equal(writes,0);await exp.importMarketSetup('instruments',csv,'https://ngxgroup.com/data',true);assert.equal(writes,1);assert.equal(invalidations,0);
 });
+
+test('only the owner can stop or resume automated collection',async()=>{
+ let owner=true, rows=true, writes=[];
+ const deps={
+  'next/navigation':{redirect(path){throw Error(`redirect:${path}`)}},
+  '@/lib/auth/session':{async requireOwner(){if(!owner)throw Error('forbidden')}},
+  '@/lib/market/setup':{},
+  '@/lib/auth/supabase':{adminClient:()=>({from(table){assert.equal(table,'market_feature_flags');return {update(payload){writes.push(payload);return {eq(column,value){assert.equal(column,'name');assert.equal(value,'ngx_collection_enabled');return {select(){return {async maybeSingle(){return {data:rows?{enabled:payload.enabled}:null,error:null}}}}}}}}}}})},
+ };
+ const source=readFileSync(new URL('../app/(protected)/market-setup/actions.ts',import.meta.url),'utf8');
+ const compiled=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
+ const exp={};runInNewContext(`(function(exports,require){${compiled}})`,{Error})(exp,n=>deps[n]);
+ const form=value=>({get(name){return name==='enabled'?value:null}});
+ owner=false;await assert.rejects(exp.setCollectionEnabled(form('false')),/forbidden/);assert.equal(writes.length,0);
+ owner=true;await assert.rejects(exp.setCollectionEnabled(form('invalid')),/collection=error/);assert.equal(writes.length,0);
+ await assert.rejects(exp.setCollectionEnabled(form('false')),/collection=saved/);assert.equal(writes.at(-1).enabled,false);
+ await assert.rejects(exp.setCollectionEnabled(form('true')),/collection=saved/);assert.equal(writes.at(-1).enabled,true);
+ rows=false;await assert.rejects(exp.setCollectionEnabled(form('false')),/collection=error/);
+});

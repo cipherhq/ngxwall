@@ -1,5 +1,6 @@
 -- Run on a disposable database after migration; all fixtures roll back.
 begin;
+update public.market_feature_flags set enabled=true where name='ngx_collection_enabled';
 do $$
 declare denied boolean := false; payload jsonb;
 begin
@@ -24,15 +25,74 @@ begin
 end;
 $$;
 
--- Repeated triggers and later slots after success must not run a second import.
-do $$ begin
+-- Expired leases may be reclaimed and stale workers cannot write or finish.
+do $$
+declare first_token uuid; retry_token uuid; denied boolean:=false; payload jsonb;
+begin
  if has_function_privilege('anon','public.market_claim_scheduler_slot(date,text)','execute') or has_function_privilege('authenticated','public.market_claim_scheduler_slot(date,text)','execute') then raise exception 'scheduler claim exposed'; end if;
- if not public.market_claim_scheduler_slot('2025-01-02','16:30') then raise exception 'initial claim failed'; end if;
- if public.market_claim_scheduler_slot('2025-01-02','17:00') then raise exception 'overlap accepted'; end if;
- update public.market_scheduler_claims set status='failed' where trade_date='2025-01-02' and slot='16:30';
- if not public.market_claim_scheduler_slot('2025-01-02','17:00') then raise exception 'retry after failure denied'; end if;
- update public.market_scheduler_claims set status='success' where trade_date='2025-01-02' and slot='17:00';
- if public.market_claim_scheduler_slot('2025-01-02','18:00') then raise exception 'retry after success accepted'; end if;
+ if has_function_privilege('anon','public.market_import_scheduled(date,text,uuid,jsonb,text)','execute') or has_function_privilege('authenticated','public.market_finish_scheduler_slot(date,text,uuid,text,text)','execute') then raise exception 'scheduler writer exposed'; end if;
+ first_token:=public.market_claim_scheduler_slot('2025-01-02','16:30');
+ if first_token is null then raise exception 'initial claim failed'; end if;
+ if public.market_claim_scheduler_slot('2025-01-02','17:00') is not null then raise exception 'overlap accepted'; end if;
+ update public.market_scheduler_claims set lease_expires_at=clock_timestamp()-interval '1 second' where trade_date='2025-01-02' and slot='16:30';
+ retry_token:=public.market_claim_scheduler_slot('2025-01-02','17:00');
+ if retry_token is null or retry_token=first_token then raise exception 'expired lease not reclaimed'; end if;
+ payload := '[{"market":"NGX","currency":"NGN","symbol":"LEASE","name":"LEASE TEST","sector":null,"tradeDate":"2025-01-02","close":12.5,"open":null,"high":null,"low":null,"volume":100,"changePct":null,"marketCap":null}]'::jsonb;
+ begin perform public.market_import_scheduled('2025-01-02','16:30',first_token,payload,'https://doclib.ngxgroup.com/test.pdf'); exception when others then denied:=true; end;
+ if not denied or exists(select 1 from public.market_eod_prices where symbol='LEASE') then raise exception 'stale lease wrote prices'; end if;
+ if public.market_finish_scheduler_slot('2025-01-02','16:30',first_token,'failed','https://doclib.ngxgroup.com/test.pdf') then raise exception 'stale lease finished'; end if;
+ if public.market_import_scheduled('2025-01-02','17:00',retry_token,payload,'https://doclib.ngxgroup.com/test.pdf')<>1 then raise exception 'retry import failed'; end if;
+ if public.market_claim_scheduler_slot('2025-01-02','18:00') is not null then raise exception 'retry after success accepted'; end if;
+end $$;
+
+-- Failed duplicate deliveries wait for the next slot; expired crashes can reclaim.
+do $$
+declare first_token uuid; second_token uuid;
+begin
+ first_token:=public.market_claim_scheduler_slot('2025-01-05','16:30');
+ if not public.market_finish_scheduler_slot('2025-01-05','16:30',first_token,'failed','https://doclib.ngxgroup.com/test.pdf') then raise exception 'failure not recorded'; end if;
+ if public.market_claim_scheduler_slot('2025-01-05','16:30') is not null then raise exception 'duplicate failed slot consumed attempt'; end if;
+ second_token:=public.market_claim_scheduler_slot('2025-01-05','17:00');
+ update public.market_scheduler_claims set lease_expires_at=clock_timestamp()-interval '1 second' where trade_date='2025-01-05' and slot='17:00';
+ first_token:=public.market_claim_scheduler_slot('2025-01-05','17:00');
+ if first_token is null or first_token=second_token then raise exception 'expired slot not reclaimed'; end if;
+end $$;
+
+-- Scheduler attempts are capped at three per trade date, even repeated calls.
+do $$
+declare a uuid; i int;
+begin
+ for i in 1..3 loop
+   a:=public.market_claim_scheduler_slot('2025-01-04',(array['16:30','17:00','18:00'])[i]);
+   if a is null then raise exception 'attempt prematurely rejected'; end if;
+   if not public.market_finish_scheduler_slot('2025-01-04',(array['16:30','17:00','18:00'])[i],a,'failed','https://doclib.ngxgroup.com/test.pdf') then raise exception 'failure not recorded'; end if;
+ end loop;
+ if public.market_claim_scheduler_slot('2025-01-04','16:30') is not null then raise exception 'daily attempt cap bypass'; end if;
+end $$;
+
+-- The automatic-collection switch does not disable owner CSV import.
+do $$
+declare a uuid; denied boolean:=false; payload jsonb;
+begin
+ update public.market_feature_flags set enabled=false where name='ngx_collection_enabled';
+ payload := '[{"market":"NGX","currency":"NGN","symbol":"OFFCSV","name":"OFF TEST","sector":null,"tradeDate":"2025-01-06","close":12.5,"open":null,"high":null,"low":null,"volume":100,"changePct":null,"marketCap":null}]'::jsonb;
+ if public.import_market_csv(payload,'https://doclib.ngxgroup.com/test.csv')<>1 then raise exception 'CSV blocked while auto disabled'; end if;
+ a:=public.market_claim_scheduler_slot('2025-01-06','16:30');
+ begin perform public.market_import_scheduled('2025-01-06','16:30',a,payload,'https://doclib.ngxgroup.com/test.pdf'); exception when others then denied:=true; end;
+ if not denied then raise exception 'automatic import not blocked'; end if;
+ update public.market_feature_flags set enabled=true where name='ngx_collection_enabled';
+end $$;
+
+-- A confirmed no-session result is fenced and does not suppress later slots.
+do $$
+declare first_token uuid; retry_token uuid;
+begin
+ first_token:=public.market_claim_scheduler_slot('2025-01-03','16:30');
+ if not public.market_finish_scheduler_slot('2025-01-03','16:30',first_token,'no_session','https://doclib.ngxgroup.com/test.pdf') then raise exception 'no session not recorded'; end if;
+ if public.market_claim_scheduler_slot('2025-01-03','16:30') is not null then raise exception 'duplicate no session claim'; end if;
+ retry_token:=public.market_claim_scheduler_slot('2025-01-03','17:00');
+ if retry_token is null then raise exception 'later retry after no session was blocked'; end if;
+ if not public.market_finish_scheduler_slot('2025-01-03','17:00',retry_token,'failed','https://doclib.ngxgroup.com/test.pdf') then raise exception 'failure not recorded'; end if;
 end $$;
 
 insert into public.market_instruments(market,symbol,currency,name) values ('NGX','HISTORY','NGN','SYNTHETIC HISTORY');

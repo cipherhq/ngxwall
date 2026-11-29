@@ -27,12 +27,14 @@ test('alert sink records supported events, logs failures, and never sends email'
 test('detailed alert reads require owner; member indicator selects id only',async()=>{
  let role='member',selected=[];
  const rows=[{id:'1',kind:'job_failed',detail:'sensitive detail',created_at:'2026-11-29T00:00:00Z'}];
- const admin=()=>({from:()=>({select:fields=>{selected.push(fields);return {limit:async()=>({data:rows,error:null}),order:()=>({limit:async()=>({data:rows,error:null})})}}})});
+ let acknowledged=false;
+ const admin=()=>({from:()=>({select:fields=>{selected.push(fields);return {is:(name,value)=>{assert.equal(name,'acknowledged_at');assert.equal(value,null);return {limit:async()=>({data:acknowledged?[]:rows,error:null})}},order:()=>({limit:async()=>({data:rows,error:null})})}}})});
  const session={requireUser:async()=>{if(role==='anonymous')throw Error('redirect')},requireOwner:async()=>{if(role!=='owner')throw Error('redirect')}};
  const alerts=load('lib/alerts/index.ts',{'server-only':{},'@/lib/auth/supabase':{adminClient:admin},'@/lib/auth/session':session});
  await assert.rejects(alerts.getOwnerAlerts(),/redirect/);assert.equal(await alerts.hasOperationalAlert(),true);assert.deepEqual(selected,['id']);
  role='anonymous';await assert.rejects(alerts.hasOperationalAlert(),/redirect/);await assert.rejects(alerts.getOwnerAlerts(),/redirect/);
- role='owner';assert.equal((await alerts.getOwnerAlerts())[0].detail,'sensitive detail');assert.equal(selected[1],'id,kind,detail,created_at');
+ role='owner';assert.equal((await alerts.getOwnerAlerts())[0].detail,'sensitive detail');assert.equal(selected[1],'id,kind,detail,created_at,acknowledged_at');
+ acknowledged=true;assert.equal(await alerts.hasOperationalAlert(),false);
 });
 
 test('Wall displays details only to owner, with generic member indicator',async()=>{
@@ -44,11 +46,31 @@ test('Wall displays details only to owner, with generic member indicator',async(
  role='owner';html=renderToStaticMarkup(await Wall());assert.match(html,/owner only secret/);assert.match(html,/href="\/alerts"/);assert.equal(detailReads,1);
 });
 
+test('only an owner can acknowledge a valid alert',async()=>{
+ let role='member',writes=0;
+ const action=load('app/(protected)/alerts/actions.ts',{'next/cache':{revalidatePath:()=>{}},'@/lib/auth/session':{requireOwner:async()=>{if(role!=='owner')throw Error('denied')}},'@/lib/auth/supabase':{adminClient:()=>({from:()=>({update:()=>({eq:()=>({is:async()=>{writes++;return {error:null}}})})})})}});
+ const form={get:()=> 'be22ab21-24d1-4ab8-a812-987654321abc'};
+ await assert.rejects(action.acknowledgeAlert(form),/denied/); assert.equal(writes,0);
+ role='owner'; await assert.rejects(action.acknowledgeAlert({get:()=> 'not-a-uuid'}),/Invalid alert/); assert.equal(writes,0);
+ await action.acknowledgeAlert(form); assert.equal(writes,1);
+});
+
 test('scheduled job failure emits a generic in-app alert after runner rejection',async()=>{
  const events=[];
  class ResponseMock { constructor(body,init){this.body=body;this.status=init.status} }
- const deps={'next/server':{NextResponse:ResponseMock},'@/lib/auth/supabase':{adminClient:()=>({})},'@/lib/market/scheduler-auth.mjs':{isSchedulerAuthorized:()=>true},'@/lib/market/scheduler-runner.mjs':{runScheduledImport:async()=>503},'@/lib/market/official':{importOfficialEod:async()=>{}},'@/lib/market/official-parser.mjs':{officialSummaryUrl:()=>''},'@/lib/alerts':{emitAlert:async event=>{events.push(event);return true}}};
+ const deps={'next/server':{NextResponse:ResponseMock},'@/lib/auth/supabase':{adminClient:()=>({from:()=>({select:()=>({eq:()=>({maybeSingle:async()=>({data:{enabled:true},error:null})})})})})},'@/lib/market/scheduler-auth.mjs':{isSchedulerAuthorized:()=>true},'@/lib/market/scheduler-runner.mjs':{runScheduledImport:async()=>503},'@/lib/market/official':{importOfficialEod:async()=>{}},'@/lib/market/official-parser.mjs':{officialSummaryUrl:()=>''},'@/lib/alerts':{emitAlert:async event=>{events.push(event);return true}}};
  const {GET}=load('app/api/internal/ngx-eod/route.ts',deps,{process:{env:{CRON_SECRET:'test'}}});
  const result=await GET({headers:new Headers({authorization:'Bearer test'})});
  assert.equal(result.status,503);assert.equal(events.length,1);assert.equal(events[0].kind,'job_failed');
+});
+
+test('disabled collection or flag lookup failure never runs a job',async()=>{
+ for (const flag of [{data:{enabled:false},error:null},{data:null,error:new Error('db')}]) {
+  const events=[];let calls=0;
+  class ResponseMock { constructor(body,init){this.body=body;this.status=init.status} }
+  const deps={'next/server':{NextResponse:ResponseMock},'@/lib/auth/supabase':{adminClient:()=>({from:()=>({select:()=>({eq:()=>({maybeSingle:async()=>flag})})})})},'@/lib/market/scheduler-auth.mjs':{isSchedulerAuthorized:()=>true},'@/lib/market/scheduler-runner.mjs':{runScheduledImport:async()=>{calls++;return 503}},'@/lib/market/official':{importOfficialEod:async()=>{}},'@/lib/market/official-parser.mjs':{officialSummaryUrl:()=>''},'@/lib/alerts':{emitAlert:async e=>{events.push(e);return true}}};
+  const {GET}=load('app/api/internal/ngx-eod/route.ts',deps,{process:{env:{CRON_SECRET:'test'}},console:{error:()=>{}}});
+  const result=await GET({headers:new Headers({authorization:'Bearer test'})});
+  assert.equal(result.status,flag.error?503:204);assert.equal(calls,0);assert.equal(events.length,0);
+ }
 });

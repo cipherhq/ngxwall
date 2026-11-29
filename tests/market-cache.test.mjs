@@ -43,8 +43,7 @@ test('signed-in users see private prices with public_prices off and data is not 
  state.price=20;assert.equal((await queries.getPublicMarket()).prices[0].price,20);assert.equal(state.reads,2);
  state.authorized=false;await assert.rejects(queries.getPublicMarket(),/redirect/);await assert.rejects(queries.getPublicStockHistory('ABC'),/redirect/);
 });
-test('missing source rights and query errors fail closed',async()=>{
- const {state,queries}=fixture();state.rights=false;assert.equal((await queries.getPublicMarket()).prices.length,0);
- state.rights=true;state.flagError=true;assert.equal((await queries.getPublicMarket()).prices.length,0);state.flagError=false;
+test('stopping collection preserves private prices; query errors fail closed',async()=>{
+ const {state,queries}=fixture();state.rights=false;assert.equal((await queries.getPublicMarket()).prices.length,1);
  state.failPrices=true;assert.equal((await queries.getPublicMarket()).prices.length,0);
 });

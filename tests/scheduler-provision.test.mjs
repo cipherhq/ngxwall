@@ -33,7 +33,7 @@ test('cron bearer is independently checked before any job work', async () => {
   assert.equal(await runScheduledImport({ ...params, authorization: 'Bearer short', secret: 'short' }), 401);
   assert.equal(touched, 0);
   assert.equal(await runScheduledImport({ ...params, authorization: `Bearer ${secret}` }), 204);
-  assert.equal(touched, 4);
+  assert.equal(touched, 3);
 });
 
 test('only the intended GET route uses the Vercel secret in proxy and handler', async () => {

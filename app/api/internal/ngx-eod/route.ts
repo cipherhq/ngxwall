@@ -13,25 +13,28 @@ export const dynamic = 'force-dynamic';
 export async function GET(request:NextRequest) {
   if (!isSchedulerAuthorized(request.headers.get('authorization'),process.env.CRON_SECRET)) return new NextResponse('Unauthorized',{status:401,headers:{'Cache-Control':'no-store'}});
   const db=adminClient();
+  const collection=await db.from('market_feature_flags').select('enabled').eq('name','ngx_collection_enabled').maybeSingle();
+  if (collection.error || !collection.data) {
+    console.error('NGX collection setting unavailable');
+    return new NextResponse('Temporarily unavailable',{status:503,headers:{'Cache-Control':'no-store'}});
+  }
+  if (!collection.data.enabled) return new NextResponse(null,{status:204,headers:{'Cache-Control':'no-store'}});
   const status=await runScheduledImport({
     authorization:request.headers.get('authorization'), secret:process.env.CRON_SECRET, now:new Date(),
     calendarLookup:async date=>{
       const r=await db.from('market_calendar').select('is_trading_day').eq('market','NGX').eq('calendar_date',date).maybeSingle();
-      if (r.error || !r.data) {
-        const failure=await db.from('market_import_runs').insert({market:'NGX',status:'failed',source_url:officialSummaryUrl(date)});
-        if (failure.error) console.error('Failed to record missing market calendar');
-        return null;
-      }
-      return r.data.is_trading_day;
+      return r.error || !r.data ? null : r.data.is_trading_day;
     },
     claim:async slot=>{
       const r=await db.rpc('market_claim_scheduler_slot',{p_trade_date:slot.date,p_slot:slot.slot});
-      return r.error ? 'error' : r.data===true ? 'claimed' : r.data===false ? 'duplicate' : 'error';
+      return r.error ? undefined : r.data;
     },
     run:importOfficialEod,
-    complete:async (slot,status)=>{
-      const r=await db.from('market_scheduler_claims').update({status}).eq('market','NGX').eq('trade_date',slot.date).eq('slot',slot.slot);
+    complete:async (slot,token,status)=>{
+      const r=await db.rpc('market_finish_scheduler_slot',{p_trade_date:slot.date,p_slot:slot.slot,p_token:token,p_status:status,p_source_url:officialSummaryUrl(slot.date)});
       if(r.error) throw new Error('Failed to record job result');
+      if(r.data===true && status==='failed') await emitAlert({kind:'price_import_failed',detail:'The latest NGX price import failed.'});
+      return r.data===true;
     },
   });
   if (status === 503) await emitAlert({ kind: 'job_failed', detail: 'The scheduled NGX price job failed. Check market setup and import status.' });

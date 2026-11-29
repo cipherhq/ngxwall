@@ -48,7 +48,7 @@ alter table public.market_calendar enable row level security;
 create table public.market_import_runs (
   id uuid primary key default gen_random_uuid(),
   market text not null check (market = 'NGX'),
-  status text not null check (status in ('success','failed')),
+  status text not null check (status in ('success','failed','no_session')),
   observed_at timestamptz not null default now(),
   source_url text not null
 );
@@ -56,7 +56,7 @@ alter table public.market_import_runs enable row level security;
 create index market_import_runs_observed_idx on public.market_import_runs(observed_at desc);
 
 create table public.market_feature_flags (
-  name text primary key check (name in ('public_prices','intraday_snapshots','source_rights_verified')),
+  name text primary key check (name in ('public_prices','intraday_snapshots','ngx_collection_enabled')),
   enabled boolean not null
 );
 alter table public.market_feature_flags enable row level security;
@@ -76,9 +76,8 @@ create policy market_saved_screens_owner on public.market_saved_screens to authe
 revoke all on public.market_instruments, public.market_eod_prices, public.market_calendar, public.market_import_runs, public.market_feature_flags, public.market_saved_screens from public, anon, authenticated;
 grant select, insert, update on public.market_instruments, public.market_eod_prices, public.market_calendar, public.market_import_runs, public.market_feature_flags, public.market_saved_screens to service_role;
 
--- Owner confirmed written permission for automated NGX collection and public
--- EOD distribution. Separate guard permits a rapid server-side shutdown.
-insert into public.market_feature_flags (name, enabled) values ('source_rights_verified', true);
+-- NGX collection is disabled until the owner enables it after rights are resolved.
+insert into public.market_feature_flags (name, enabled) values ('ngx_collection_enabled', false);
 
 -- Atomic, service-only owner CSV ingestion. Conflicting prior values abort the
 -- entire batch instead of silently changing historical prices. Uploaded CSV
@@ -88,9 +87,6 @@ language plpgsql security invoker set search_path = ''
 as $$
 declare item jsonb; imported integer := 0;
 begin
-  if not exists (select 1 from public.market_feature_flags where name='source_rights_verified' and enabled) then
-    raise exception 'Source rights are not verified';
-  end if;
   if p_source_url !~ '^https://doclib[.]ngxgroup[.]com/' or pg_catalog.length(p_source_url) > 1000 then
     raise exception 'Invalid source';
   end if;
@@ -128,37 +124,83 @@ $$;
 revoke all on function public.import_market_csv(jsonb,text) from public, anon, authenticated;
 grant execute on function public.import_market_csv(jsonb,text) to service_role;
 
--- A unique claim prevents concurrent scheduler deliveries from triggering
--- multiple imports for the same trading date and configured retry slot.
+-- Per-slot leases use opaque, rotating fencing tokens and database time.
 create table public.market_scheduler_claims (
   market text not null check (market = 'NGX'),
   trade_date date not null,
   slot text not null check (slot in ('16:30','17:00','18:00')),
-  status text not null check (status in ('running','success','failed')),
-  started_at timestamptz not null default now(),
+  status text not null check (status in ('running','success','failed','no_session','expired')),
+  lease_token uuid not null,
+  attempt_count integer not null default 1 check (attempt_count between 1 and 3),
+  lease_expires_at timestamptz not null,
+  started_at timestamptz not null default clock_timestamp(),
   primary key (market, trade_date, slot)
 );
 alter table public.market_scheduler_claims enable row level security;
 revoke all on public.market_scheduler_claims from public, anon, authenticated;
 grant select, insert, update on public.market_scheduler_claims to service_role;
 
--- Serialize daily claims. A completed success or in-flight import suppresses
--- later retries, while a failed slot permits the next scheduled attempt.
+-- The advisory lock serializes claims across slots for one trade date. An
+-- expired worker is fenced out of every subsequent write before a new claim.
 create function public.market_claim_scheduler_slot(p_trade_date date,p_slot text)
-returns boolean language plpgsql security definer set search_path = '' as $$
+returns uuid language plpgsql security definer set search_path = '' as $$
+declare token uuid := gen_random_uuid();
 begin
   if p_trade_date is null or p_slot not in ('16:30','17:00','18:00') then
     raise exception 'Invalid schedule claim' using errcode = '22023';
   end if;
   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('ngx-eod:' || p_trade_date::text,0));
-  if exists(select 1 from public.market_scheduler_claims where market='NGX' and trade_date=p_trade_date and (status in ('running','success') or slot=p_slot)) then return false; end if;
-  insert into public.market_scheduler_claims(market,trade_date,slot,status) values ('NGX',p_trade_date,p_slot,'running');
-  return true;
-end;
-$$;
+  update public.market_scheduler_claims set status='expired'
+    where market='NGX' and trade_date=p_trade_date and status='running' and lease_expires_at <= clock_timestamp();
+  if exists(select 1 from public.market_scheduler_claims where market='NGX' and trade_date=p_trade_date and (status in ('running','success') or (status in ('no_session','failed') and slot=p_slot))) then return null; end if;
+  if (select coalesce(sum(attempt_count),0) from public.market_scheduler_claims where market='NGX' and trade_date=p_trade_date)>=3 then return null; end if;
+  insert into public.market_scheduler_claims(market,trade_date,slot,status,lease_token,lease_expires_at,started_at)
+  values ('NGX',p_trade_date,p_slot,'running',token,clock_timestamp()+interval '10 minutes',clock_timestamp())
+  on conflict (market,trade_date,slot) do update set status='running', lease_token=excluded.lease_token, attempt_count=public.market_scheduler_claims.attempt_count+1,
+    lease_expires_at=excluded.lease_expires_at,started_at=excluded.started_at;
+  return token;
+end $$;
 revoke all on function public.market_claim_scheduler_slot(date,text) from public, anon, authenticated;
 grant execute on function public.market_claim_scheduler_slot(date,text) to service_role;
 
+-- Price writes, import status, and success are committed in one transaction
+-- under the lease row lock. Expiry after import also aborts the whole batch.
+create function public.market_import_scheduled(p_trade_date date,p_slot text,p_token uuid,p_records jsonb,p_source_url text)
+returns integer language plpgsql security invoker set search_path = '' as $$
+declare expiry timestamptz; n integer;
+begin
+  -- Lock the switch through commit: a disable cannot complete while a
+  -- previously authorized import is still committing.
+  perform 1 from public.market_feature_flags where name='ngx_collection_enabled' and enabled for share;
+  if not found then raise exception 'NGX collection is disabled'; end if;
+  select lease_expires_at into expiry from public.market_scheduler_claims
+    where market='NGX' and trade_date=p_trade_date and slot=p_slot and status='running' and lease_token=p_token
+    for update;
+  if expiry is null or expiry <= clock_timestamp() then raise exception 'Expired scheduler lease'; end if;
+  if exists(select 1 from pg_catalog.jsonb_array_elements(p_records) x where (x->>'tradeDate')::date <> p_trade_date) then raise exception 'Scheduled date mismatch'; end if;
+  n:=public.import_market_csv(p_records,p_source_url);
+  if expiry <= clock_timestamp() then raise exception 'Expired scheduler lease'; end if;
+  update public.market_scheduler_claims set status='success' where market='NGX' and trade_date=p_trade_date and slot=p_slot and lease_token=p_token;
+  return n;
+end $$;
+revoke all on function public.market_import_scheduled(date,text,uuid,jsonb,text) from public, anon, authenticated;
+grant execute on function public.market_import_scheduled(date,text,uuid,jsonb,text) to service_role;
+
+-- Failure and confirmed no-session writes use the same lease fencing.
+create function public.market_finish_scheduler_slot(p_trade_date date,p_slot text,p_token uuid,p_status text,p_source_url text)
+returns boolean language plpgsql security invoker set search_path = '' as $$
+declare expiry timestamptz;
+begin
+  if p_status not in ('failed','no_session') or p_source_url !~ '^https://doclib[.]ngxgroup[.]com/' then raise exception 'Invalid completion'; end if;
+  select lease_expires_at into expiry from public.market_scheduler_claims
+    where market='NGX' and trade_date=p_trade_date and slot=p_slot and status='running' and lease_token=p_token for update;
+  if expiry is null or expiry <= clock_timestamp() then return false; end if;
+  insert into public.market_import_runs(market,status,source_url) values ('NGX',p_status,p_source_url);
+  update public.market_scheduler_claims set status=p_status where market='NGX' and trade_date=p_trade_date and slot=p_slot and lease_token=p_token;
+  return true;
+end $$;
+revoke all on function public.market_finish_scheduler_slot(date,text,uuid,text,text) from public, anon, authenticated;
+grant execute on function public.market_finish_scheduler_slot(date,text,uuid,text,text) to service_role;
 
 -- One latest observation per instrument, with bounded calendar-backed metrics.
 -- This function is available only to the trusted service layer.
