@@ -57,9 +57,10 @@ test('EOD schedule uses WAT and only verified trading days',async()=>{
 test('NGX downloader uses one identified request per scheduled attempt',async()=>{
  const {downloadNgxPdf}=await import('../lib/market/download.mjs'); const url=officialSummaryUrl('2026-11-20'); let calls=0;
  const fetcher=async (input,init)=>{calls++;assert.equal(input,url);assert.equal(init.redirect,'error');assert.match(init.headers['User-Agent'],/ngxwall/);return new Response('',{status:503});};
- await assert.rejects(()=>downloadNgxPdf(url,fetcher,async()=>{}),/503/);assert.equal(calls,1);
+ const cache={get:async()=>null,put:async()=>{},admit:async()=>true};
+ await assert.rejects(()=>downloadNgxPdf(url,fetcher,async()=>{},cache),/503/);assert.equal(calls,1);
  await assert.rejects(()=>downloadNgxPdf('https://evil.example/file.pdf',fetcher,async()=>{}),/Invalid NGX URL/);
- await assert.rejects(()=>downloadNgxPdf(url,async()=>new Response('not a PDF'),async()=>{}),/Invalid NGX PDF/);
+ await assert.rejects(()=>downloadNgxPdf(url,async()=>new Response('not a PDF'),async()=>{},cache),/Invalid NGX PDF/);
 });
 
 test('shares listing demands matching date, complete pages and unique exact identities',()=>{

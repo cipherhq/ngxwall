@@ -18,7 +18,10 @@ const documentCacheReader = {
 };
 
 export function documentCacheForPermit(token:string):NgxDocumentCache {
-  return { ...documentCacheReader, async put(url:string,entry:NgxDocument) {
+  return { ...documentCacheReader, async admit() {
+    const {data,error} = await adminClient().rpc('market_admit_ngx_request',{p_token:token});
+    return !error && data===token;
+  }, async put(url:string,entry:NgxDocument) {
     const {error} = await adminClient().rpc('market_put_ngx_document',{p_token:token,p_url:url,p_body:Buffer.from(entry.body).toString('base64'),p_sha256:createHash('sha256').update(entry.body).digest('hex'),p_etag:entry.etag,p_last_modified:entry.lastModified});
     if (error) throw new Error('Document cache unavailable');
   } };
