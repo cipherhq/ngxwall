@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {officialSummaryUrl,officialSharesUrl,parseOfficialSummary,summaryReportDate} from '../lib/market/official-parser.mjs';
+import {officialSummaryUrl,officialSharesUrl,parseOfficialSummary,parseOfficialSummaryDetailed,summaryReportDate} from '../lib/market/official-parser.mjs';
 import {parseOfficialShares} from '../lib/market/official-shares-parser.mjs';
 const header='Prices for Securities Traded as of 20/11/2026\nPrinted 20/11/2026 16:08:43.043\nPrice List (Equities)\nS/N BANKING MARKET CAP(Nm) PRICE %CHANGE TRADES VOLUME\n';
 const line='1 ALPHA PLC 1,690,503.71 38.25 -1.03 910 6,611,332';
@@ -10,6 +10,22 @@ test('official EOD parser keeps units, null unavailable OHLC, and exact matching
   const rows=parseOfficialSummary(header+line+emptyFunds+'\nEQUITIES TOTALS 910 6,611,332','2026-11-20',names,new Set(['ALPHA']));
   assert.equal(rows[0].marketCap,1_690_503_710_000);assert.equal(rows[0].close,38.25);assert.equal(rows[0].volume,6_611_332);assert.equal(rows[0].open,null);
   assert.ok(officialSummaryUrl('2026-11-20').endsWith('20-11-2026.pdf'));
+});
+test('validated skipped-fund count is separate from imported rows',()=>{
+ const funds='\n2 ZERO FUND 100.00 10.00 - 0 0\n3 ACTIVE FUND 100.00 10.00 - 1 20';
+ const result=parseOfficialSummaryDetailed(header+line+emptyFunds+funds+'\nEQUITIES TOTALS 911 6,611,352','2026-11-20',names,new Set(['ALPHA']));
+ assert.equal(result.records.length,1);assert.equal(result.mutualFundsSkipped,2);assert.equal(result.records[0].symbol,'ALPHA');
+ assert.throws(()=>parseOfficialSummaryDetailed(header+line+emptyFunds+funds+'\nEQUITIES TOTALS 910 6,611,332','2026-11-20',names,new Set(['ALPHA'])),/totals/);
+});
+test('market capitalization converts decimal millions exactly before database persistence',()=>{
+ const cases=[['131,072.01',131_072_010_000],['131,072.02',131_072_020_000],['131,072.04',131_072_040_000],['131,072.05',131_072_050_000],['131,072.08',131_072_080_000]];
+ for(const [source,expected] of cases){
+  const text=header+line.replace('1,690,503.71',source)+emptyFunds+'\nEQUITIES TOTALS 910 6,611,332';
+  const [row]=parseOfficialSummary(text,'2026-11-20',names,new Set(['ALPHA']));
+  assert.equal(row.marketCap,expected);assert.equal(Number.isSafeInteger(row.marketCap),true);
+ }
+ const overflow=header+line.replace('1,690,503.71','9,007,199,254.75')+emptyFunds+'\nEQUITIES TOTALS 910 6,611,332';
+ assert.throws(()=>parseOfficialSummary(overflow,'2026-11-20',names,new Set(['ALPHA'])),/market cap/);
 });
 test('official EOD parser rejects guessed identity, malformed rows and dates',()=>{
   assert.throws(()=>parseOfficialSummary(header+line,'2026-11-20',new Map(),new Set(['ALPHA'])),/Unmapped/);
