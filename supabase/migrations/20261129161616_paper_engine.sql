@@ -135,7 +135,7 @@ create function public.paper_set_paused(p_actor uuid,p_paused boolean)returns vo
 -- The account lock serializes every proposal, decision and fill. Caps include
 -- already issued pending orders and fee reservations, independently of workers.
 create function public.paper_safe_quantity(p_account uuid,p_opportunity uuid,p_rules jsonb,p_exclude uuid default null)returns bigint language plpgsql security definer set search_path='' as $$
-declare o public.paper_opportunities;ep jsonb;s jsonb;r jsonb;equity numeric;cash numeric;dd numeric;position_exposure numeric:=0;sector_exposure numeric:=0;bucket_exposure numeric:=0;v record;remaining numeric;n bigint;gross bigint;fee bigint;risk numeric;stop_price numeric;cap numeric;personal_cap numeric;policy_paused boolean;purchase_budget numeric:=1000000000000000000;risk_budget numeric:=1000000000000000000;risk_distance numeric:=0;
+declare o public.paper_opportunities;ep jsonb;s jsonb;r jsonb;equity numeric;cash numeric;dd numeric;position_exposure numeric:=0;sector_exposure numeric:=0;bucket_exposure numeric:=0;v record;remaining numeric;n bigint;gross bigint;fee bigint;risk numeric;stop_price numeric;cap numeric;personal_cap numeric;policy_paused boolean;purchase_budget numeric:=1000000000000000000;risk_budget numeric:=1000000000000000000;risk_distance numeric:=0;own_quantity bigint:=0;own_basis numeric:=0;own_exit_gross bigint;
 begin
  select *into o from public.paper_opportunities where id=p_opportunity;if not found then return 0;end if;
  perform pg_advisory_xact_lock(hashtextextended('paper-book:'||p_account,0));
@@ -149,13 +149,20 @@ begin
  if equity is null or equity<=0 or cash<=0 or dd is null then return 0;end if;
  select policy into ep from public.paper_execution_policies where id=o.policy_id;
  if not public.paper_policy_valid(ep)then return 0;end if;
+ -- A continuation shares the original lot's risk allowance. Filled shares and
+ -- their actual fee-inclusive remaining basis are already committed risk.
+ if p_exclude is not null then
+  select coalesce(sum(f.quantity),0),coalesce(sum(f.basis_minor),0)into own_quantity,own_basis from public.paper_fills f join public.paper_proposals existing on existing.id=f.proposal_id where existing.id=p_exclude and existing.account_id=p_account;
+  select greatest(0,own_quantity-coalesce(sum(f.quantity),0)),greatest(0,own_basis-coalesce(sum(f.basis_minor),0))into own_quantity,own_basis from public.paper_fills f join public.paper_proposals sold on sold.id=f.proposal_id where sold.lot_id=p_exclude and sold.account_id=p_account;
+ end if;
+
  -- Current house and personal rules may tighten frozen rules, never relax them.
  personal_cap:=1000000000000;
  for r in select p_rules union all select public.paper_current_rules(p_account)union all select coalesce((select rules from public.strategy_rule_versions where scope='house'order by revision desc limit 1),public.paper_defaults())loop
   select coalesce((select paused from public.paper_controls order by created_at desc,id desc limit 1),false)into policy_paused;
   if(r->>'pauseNewTrades')::boolean or dd>=(r->>'haltDrawdown')::numeric or(policy_paused and exists(select 1 from public.paper_accounts where id=p_account and scope='shared'))then return 0;end if;
   position_exposure:=0;sector_exposure:=0;bucket_exposure:=0;
-  for v in select p.id,x.symbol,x.sector,x.bucket,x.side,x.limit_price,coalesce((select sum(f.quantity)from public.paper_fills f where f.proposal_id=p.id),0)filled,public.paper_remaining(p.id)pending from public.paper_proposals p join public.paper_opportunities x on x.id=p.opportunity_id where p.account_id=p_account and x.side='buy'and p.id is distinct from p_exclude loop
+  for v in select p.id,x.symbol,x.sector,x.bucket,x.side,x.limit_price,coalesce((select sum(f.quantity)from public.paper_fills f where f.proposal_id=p.id),0)filled,case when p.id=p_exclude then 0 else public.paper_remaining(p.id)end pending from public.paper_proposals p join public.paper_opportunities x on x.id=p.opportunity_id where p.account_id=p_account and x.side='buy'loop
    select greatest(0,v.filled-coalesce(sum(f.quantity),0))into remaining from public.paper_fills f join public.paper_proposals sell on sell.id=f.proposal_id where sell.lot_id=v.id;
    remaining:=(remaining+v.pending)*greatest(v.limit_price,coalesce((select close from public.market_eod_prices where market='NGX'and symbol=v.symbol order by trade_date desc limit 1),v.limit_price))*100;
    if v.symbol=o.symbol then position_exposure:=position_exposure+remaining;end if;
@@ -164,6 +171,8 @@ begin
   end loop;
   stop_price:=ceil(o.limit_price*(1-(r->>'stopPct')::numeric/100)*10000)/10000;
   risk:=equity*(r->>'riskPerTrade')::numeric/100/case when dd>=(r->>'halfRiskDrawdown')::numeric then 2 else 1 end;
+  own_exit_gross:=floor(own_quantity*floor(stop_price*(1-(ep->>'slippageBps')::numeric/10000)*10000)/10000*100);
+  risk:=greatest(0,risk-greatest(0,own_basis-own_exit_gross+case when own_quantity>0 then public.paper_fee(ep,'sell',own_exit_gross)else 0 end));
   cap:=least(floor(risk/((o.limit_price-stop_price)*100)),floor(greatest(0,equity*(r->>case when o.bucket='core'then'coreAllocation'else'satelliteAllocation'end)::numeric/100-bucket_exposure)/(o.limit_price*100)),floor(greatest(0,equity*(r->>case when o.bucket='core'then'maxCorePosition'else'maxSatellitePosition'end)::numeric/100-position_exposure)/(o.limit_price*100)),floor(greatest(0,equity*(r->>'maxSector')::numeric/100-sector_exposure)/(o.limit_price*100)),floor(greatest(0,cash-equity*(r->>'cashAllocation')::numeric/100)/(o.limit_price*100)),floor(greatest(0,(o.signal->>'avgDailyValue')::numeric*100*(r->>'maxDailyValue')::numeric/100-position_exposure)/(o.limit_price*100)));
   personal_cap:=least(personal_cap,greatest(0,cap));
   purchase_budget:=least(purchase_budget,greatest(0,equity*(r->>case when o.bucket='core'then'coreAllocation'else'satelliteAllocation'end)::numeric/100-bucket_exposure),greatest(0,equity*(r->>case when o.bucket='core'then'maxCorePosition'else'maxSatellitePosition'end)::numeric/100-position_exposure),greatest(0,equity*(r->>'maxSector')::numeric/100-sector_exposure),greatest(0,cash-equity*(r->>'cashAllocation')::numeric/100),greatest(0,(o.signal->>'avgDailyValue')::numeric*(r->>'maxDailyValue')::numeric-position_exposure));
