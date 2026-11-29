@@ -1,2 +1,5 @@
 # Empty environment-variable placeholders, not a credential.
 f97e9577351c96e805c164597adce62437c98652:.env.example:generic-api-key:16
+
+# Historical false positive: public maxDuration=60 requirement text, no credential.
+3812ab8e63f9c070e445dba55a01af529adb4778:specs/3-llm55-activation.md:generic-api-key:43
