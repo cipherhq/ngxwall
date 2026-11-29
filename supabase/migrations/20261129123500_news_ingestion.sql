@@ -62,7 +62,7 @@ create function public.news_claim_source(p_source text) returns uuid language pl
 declare token uuid;
 begin
  update public.news_sources set lease_token=gen_random_uuid(),lease_expires_at=clock_timestamp()+interval '60 seconds',next_poll_at=clock_timestamp()+interval '30 minutes'
- where id=p_source and enabled and readiness='ready' and ((lease_token is null and next_poll_at<=clock_timestamp()) or (lease_token is not null and lease_expires_at<=clock_timestamp()))
+ where id=p_source and enabled and readiness='ready' and next_poll_at<=clock_timestamp() and (lease_token is null or lease_expires_at<=clock_timestamp())
  returning lease_token into token; return token;
 end $$;
 create function public.news_admit_source(p_source text,p_token uuid) returns boolean language plpgsql security definer set search_path='' as $$
@@ -76,7 +76,7 @@ begin
  select * into s from public.news_sources where id=p_source and enabled and readiness='ready' and lease_token=p_token and lease_expires_at>clock_timestamp() for update;
  if not found then raise exception 'Stale news lease';end if;
  if p_records is null or p_not_modified is null or p_rejected is null or jsonb_typeof(p_records) is distinct from 'array' or jsonb_array_length(p_records)>200 or p_rejected<0 or p_rejected>200 or length(p_etag)>500 or length(p_last_modified)>200 then raise exception 'Invalid news payload';end if;
- if p_not_modified and (jsonb_array_length(p_records)>0 or s.last_success_at is null) then raise exception 'Unexpected unchanged source';end if;
+ if p_not_modified and (jsonb_array_length(p_records)>0 or s.last_success_at is null or (s.etag is null and s.last_modified is null)) then raise exception 'Unexpected unchanged source';end if;
  -- One lock makes canonical/headline clustering deterministic across publishers.
  perform pg_advisory_xact_lock(hashtextextended('ngxwall-news-cluster',0));
  for item in select value from jsonb_array_elements(p_records) loop
@@ -111,7 +111,16 @@ begin
  -- NULL is a deliberate fail-closed pause for an unrepresentable Retry-After.
  if p_delay is not null and p_delay<1800 then raise exception 'Invalid backoff';end if;
  aid:=s.active_alert_id;
- if aid is null then insert into public.app_operational_alerts(kind,detail) values('job_failed','News source '||s.name||' failed. Showing the last available stories.') returning id into aid;end if;
+ if aid is null then
+  -- Notification persistence is best effort; a source-mandated wait must survive
+  -- an alert outage. Isolate only this insert in a PL/pgSQL subtransaction.
+  begin
+   insert into public.app_operational_alerts(kind,detail) values('job_failed','News source '||s.name||' failed. Showing the last available stories.') returning id into aid;
+  exception when others then
+   aid:=null;
+   raise warning 'News failure alert persistence unavailable';
+  end;
+ end if;
  update public.news_sources set failures=failures+1,last_failure_at=clock_timestamp(),next_poll_at=case when p_delay is null then 'infinity'::timestamptz else clock_timestamp()+make_interval(secs=>p_delay) end,active_alert_id=aid,lease_token=null,lease_expires_at=null where id=p_source;
  return true;
 end $$;

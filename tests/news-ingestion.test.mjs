@@ -50,3 +50,8 @@ test('Retry-After longer than a day is honored and unrepresentable delays pause 
  assert.equal(retryDelay(0,'Wed, 01 Jan 2100 00:00:00 GMT',now.getTime()),null);
  assert.equal(retryDelay(0,'not a retry date',now.getTime()),1800);
 });
+
+test('a 304 without a sent conditional validator fails even after a previous successful poll',async()=>{
+ const withoutValidators={...source,etag:null,last_modified:null,last_success_at:'2026-11-28T10:00:00Z'};
+ await assert.rejects(downloadFeed(withoutValidators,{now,fetchImpl:async(_url,options)=>{assert.equal(options.headers['If-None-Match'],undefined);assert.equal(options.headers['If-Modified-Since'],undefined);return new Response(null,{status:304})}}),/Unsolicited/);
+});
