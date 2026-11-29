@@ -193,14 +193,14 @@ begin
   -- Defensive schema/universe validation, in addition to application validation.
   valid:=jsonb_typeof(p_tag)='object' and (select count(*) from jsonb_object_keys(p_tag))=10 and p_tag->>'article_id'=r.article_id::text
     and (p_tag-'article_id'-'summary'-'why'-'tickers'-'sectors'-'event_type'-'sentiment'-'impact'-'horizon'-'confidence')='{}'::jsonb;
-  if not valid then raise exception 'Invalid tag'; end if;
-  if jsonb_typeof(p_tag->'tickers')<>'array' or jsonb_typeof(p_tag->'sectors')<>'array' then raise exception 'Invalid tag'; end if;
+  if valid is distinct from true then raise exception 'Invalid tag'; end if;
+  if jsonb_typeof(p_tag->'tickers') is distinct from 'array' or jsonb_typeof(p_tag->'sectors') is distinct from 'array' then raise exception 'Invalid tag'; end if;
   for t in select value from jsonb_array_elements(p_tag->'tickers') loop
-   if jsonb_typeof(t)<>'object' or (select count(*) from jsonb_object_keys(t))<>2 or t->>'direction' not in ('up','down','neutral') or not exists(select 1 from public.market_instruments where market='NGX' and symbol=t->>'symbol') then raise exception 'Unknown ticker'; end if;
+   if jsonb_typeof(t) is distinct from 'object' or (select count(*) from jsonb_object_keys(t))<>2 or not t ?& array['symbol','direction'] or jsonb_typeof(t->'symbol') is distinct from 'string' or jsonb_typeof(t->'direction') is distinct from 'string' or coalesce(t->>'direction' not in ('up','down','neutral'),true) or not exists(select 1 from public.market_instruments where market='NGX' and symbol=t->>'symbol') then raise exception 'Unknown ticker'; end if;
   end loop;
   if (select count(*) from jsonb_array_elements(p_tag->'tickers'))<>(select count(distinct value->>'symbol') from jsonb_array_elements(p_tag->'tickers')) then raise exception 'Duplicate ticker'; end if;
   for s in select value from jsonb_array_elements(p_tag->'sectors') loop
-   if jsonb_typeof(s)<>'string' or not (s#>>'{}')=any(array['Banking','Telecom','Oil & gas','Industrial goods','Consumer goods','Agriculture','Insurance','Financial services','Healthcare','Real estate','Macro']) then raise exception 'Unknown sector'; end if;
+   if jsonb_typeof(s) is distinct from 'string' or coalesce(not (s#>>'{}')=any(array['Banking','Telecom','Oil & gas','Industrial goods','Consumer goods','Agriculture','Insurance','Financial services','Healthcare','Real estate','Macro']),true) then raise exception 'Unknown sector'; end if;
   end loop;
   if (select count(*) from jsonb_array_elements(p_tag->'sectors'))<>(select count(distinct value) from jsonb_array_elements(p_tag->'sectors')) then raise exception 'Duplicate sector';end if;
   if r.policy_version='rss-context-v2' and not exists(select 1 from public.news_tag_policy_attempts where article_id=r.article_id and policy_version=r.policy_version and reservation_id=r.id) then raise exception 'Policy admission required';end if;

@@ -6,7 +6,7 @@ insert into public.app_allowlist(user_id,email,role,status) values('70000000-000
 insert into public.news_clusters(id,headline,normalized_headline,first_published_at,latest_published_at) values('71000000-0000-4000-8000-000000000001','Quality synthetic','quality synthetic',now(),now());
 insert into public.news_articles(id,source_id,cluster_id,headline,url,published_at,item_key)
 select ('72000000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid,'punch','71000000-0000-4000-8000-000000000001','Quality synthetic '||n,'https://punchng.com/quality-'||n,now()-interval '1 day',lpad(n::text,64,'0') from generate_series(1,5)n;
-do $$declare tab text;fn text;denied boolean;r uuid;c uuid;s jsonb;before_count integer;begin
+do $$declare tab text;fn text;denied boolean;r uuid;c uuid;s jsonb;before_count integer;bad jsonb;template jsonb;begin
  foreach tab in array array['news_article_contexts','news_tag_quality_campaigns','news_tag_quality_cohort','news_tag_policy_attempts'] loop
  if not(select relrowsecurity from pg_class where oid=('public.'||tab)::regclass) or has_table_privilege('anon','public.'||tab,'select,insert,update,delete') or has_table_privilege('authenticated','public.'||tab,'select,insert,update,delete') or has_table_privilege('service_role','public.'||tab,'insert,update,delete') then raise exception 'Unsafe table %',tab;end if;end loop;
  foreach fn in array array['news_quality_pending_article()','news_start_quality_pass(uuid)','news_quality_status(uuid)','llm_reserve_quality(uuid,text,text,text,text,uuid)','news_claim_source_context(text)','news_finish_source_context(text,uuid,jsonb,boolean,text,text,integer)'] loop
@@ -30,6 +30,24 @@ do $$declare tab text;fn text;denied boolean;r uuid;c uuid;s jsonb;before_count 
  if exists(select 1 from public.news_tag_policy_attempts) then raise exception 'Denied call consumed attempt';end if;
  r:=public.llm_reserve_quality('72000000-0000-4000-8000-000000000001','anthropic','claude-haiku-5-5','2026-11-29-claude55','rss-context-v2',c);if r is null then raise exception 'Valid admission failed';end if;
  if (select context_id<>c or policy_version<>'rss-context-v2' from public.llm_reservations where id=r) then raise exception 'Provenance lost';end if;
+ -- Direct SQL publication rejects nulls and nonexact ticker objects. Each rejected
+ -- settlement must roll back billing so the application can settle measured invalid output with SQL NULL.
+ insert into public.market_instruments(market,symbol,currency,name) values('NGX','QUALITYTEST','NGN','Quality synthetic instrument');
+ template:='{"article_id":"72000000-0000-4000-8000-000000000001","summary":"Rates increased.","why":"Banks are affected.","tickers":[],"sectors":[],"event_type":"macro","sentiment":0,"impact":2,"horizon":5,"confidence":0.5}';
+ foreach bad in array array[
+ jsonb_set(template,'{tickers}','[{"symbol":"QUALITYTEST","direction":null}]'),
+ jsonb_set(template,'{tickers}','[{"symbol":"QUALITYTEST"}]'),
+ jsonb_set(template,'{tickers}','[{"symbol":"QUALITYTEST","unexpected":"up"}]'),
+ jsonb_set(template,'{tickers}','[{"symbol":"QUALITYTEST","direction":"up","unexpected":true}]'),
+ jsonb_set(template,'{tickers}','[{"symbol":"QUALITYTEST","direction":4}]'),
+ jsonb_set(template,'{tickers}','[{"symbol":null,"direction":"up"}]'),
+ jsonb_set(template,'{sectors}','[null]'),
+ jsonb_set(template,'{sectors}','null'),
+ jsonb_set(template,'{tickers}','null')
+ ] loop
+ denied:=false;begin perform public.llm_settle(r,100,100,0,'quality-malformed',bad);exception when others then denied:=true;end;
+ if not denied or exists(select 1 from public.llm_usage_ledger where reservation_id=r) or (select state<>'reserved' from public.llm_reservations where id=r) or exists(select 1 from public.news_tags where reservation_id=r) then raise exception 'Malformed tag accepted or partially billed %',bad;end if;
+ end loop;
  -- Macro sector accepted independent of market_instruments sector metadata.
  if not public.llm_settle(r,100,100,0,'quality-valid','{"article_id":"72000000-0000-4000-8000-000000000001","summary":"Interest rates increased.","why":"Higher rates affect bank margins.","tickers":[],"sectors":["Banking","Macro"],"event_type":"macro","sentiment":0,"impact":2,"horizon":5,"confidence":0.5}') then raise exception 'Fixed sector tagging failed';end if;
  if public.llm_reserve_quality('72000000-0000-4000-8000-000000000001','anthropic','claude-haiku-5-5','2026-11-29-claude55','rss-context-v2',c) is not null then raise exception 'Second paid attempt admitted';end if;
