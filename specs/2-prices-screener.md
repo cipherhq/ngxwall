@@ -158,3 +158,13 @@ The $5/month public WAF rate-limiting ceiling, $3 alert, pre-exceed app-level fa
 This approves the requirements amendment only. Implementation, CI, Supabase checks, independent R4/R5 PASS on the same head and post-merge production verification remain required.
 
 APPROVED
+
+## R2 independent revalidation — written NGX permission and budget APPROVED
+
+The owner's report of written permission for automated NGX collection and public end-of-day distribution is now recorded in AGENTS.md, DESIGN.md, RUNBOOK.md and this spec. Attribute the confirmation to the owner; record the scope and any conditions before enabling the adapter, and do not represent the document as independently reviewed where it has not been. The earlier risk-acceptance decision alone did not establish permission; it must not be read as negating the owner's later, separate report of written permission. Continue to respect applicable terms and robots rules, and keep intraday snapshots off.
+
+The owner-authorized public WAF rate-limit budget remains capped at $5/month, with an alert at $3 and transition to an app-level limiter plus owner notice before the cap would be exceeded. Billable WAF rules remain disabled unless a proactive hard-cap mechanism and safe, effective fallback are proven, including metering delay, concurrency, in-flight charges and fallback costs. Vercel budget alerts are not evidence of a proactive cap. If no compliant mechanism is established, obtain owner direction rather than incur unapproved charges or weaken security/privacy. Other paid features remain separately gated.
+
+This is requirements validation only. It does not change the pending R4/R5 correctness or security review, CI, live source and rate-limit verification, Supabase checks, or post-merge production gates.
+
+APPROVED

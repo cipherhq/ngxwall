@@ -23,4 +23,27 @@ begin
   if (select close from public.market_eod_prices where market='NGX' and symbol='TESTX' and trade_date='2026-01-01') <> 12.5 then raise exception 'existing price changed'; end if;
 end;
 $$;
+
+insert into public.market_instruments(market,symbol,currency,name) values ('NGX','HISTORY','NGN','SYNTHETIC HISTORY');
+insert into public.market_calendar(market,calendar_date,is_trading_day)
+select 'NGX', d::date, extract(isodow from d)<6 from generate_series('2025-01-02'::date,'2026-01-01'::date,'1 day'::interval) d;
+insert into public.market_eod_prices(market,symbol,currency,trade_date,close,high,low,volume,source_url)
+select 'NGX','HISTORY','NGN',calendar_date,10,12,9,100,'https://doclib.ngxgroup.com/test.pdf' from public.market_calendar where is_trading_day;
+do $$
+declare r record;
+begin
+ if has_function_privilege('anon','public.market_eod_summary(date)','execute') or has_function_privilege('authenticated','public.market_eod_summary(date)','execute') then raise exception 'summary exposed'; end if;
+ select * into r from public.market_eod_summary('2026-01-01') where symbol='HISTORY';
+ if r.high52<>12 or r.low52<>9 or r.avg_volume20<>100 or r.momentum20_pct<>0 then raise exception 'complete window wrong: %',row_to_json(r); end if;
+ delete from public.market_calendar where calendar_date='2025-01-04';
+ select * into r from public.market_eod_summary('2026-01-01') where symbol='HISTORY';
+ if r.high52 is not null or r.low52 is not null then raise exception 'calendar gap accepted'; end if;
+ insert into public.market_calendar values ('NGX','2025-01-04',false);
+ update public.market_eod_prices set high=null where symbol='HISTORY' and trade_date='2025-01-03';
+ select * into r from public.market_eod_summary('2026-01-01') where symbol='HISTORY';
+ if r.high52 is not null or r.low52 is not null then raise exception 'missing high accepted'; end if;
+ delete from public.market_eod_prices where symbol='HISTORY' and trade_date='2025-12-31';
+ select * into r from public.market_eod_summary('2026-01-01') where symbol='HISTORY';
+ if r.avg_volume20 is not null or r.momentum20_pct is not null then raise exception 'missing prior price accepted'; end if;
+end $$;
 rollback;

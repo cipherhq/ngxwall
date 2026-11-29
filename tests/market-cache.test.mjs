@@ -28,7 +28,10 @@ function fixture() {
     async range(start,end){if(table==='market_eod_prices'){state.reads++;if(state.failPrices)return{data:null,count:null,error:Error('db')};if(state.disableDuringRead)state.enabled=false}const data=rows()[table];return{data:data.slice(start,end+1),count:data.length,error:null}},
     async limit(n){return{data:rows()[table].slice(0,n),error:null}},
    };return q;
-  },async rpc(){state.price=20;return{data:1,error:null}}};
+  },rpc(name,args,options){
+   if(name==='market_eod_summary'){assert.equal(args.p_today,state.day);assert.equal(options.count,'exact');return db.from('market_eod_prices');}
+   assert.equal(name,'import_market_csv');state.price=20;return Promise.resolve({data:1,error:null});
+  }};
  const deps={'server-only':{},'@/lib/auth/supabase':{adminClient:()=>db},'next/cache':cache,'./validation.mjs':{isStale,averagePriorVolume20,momentumPrior20,watDate:()=>state.day,parseMarketCsv:()=>[{symbol:'ABC'}]},'./pagination.mjs':{fetchCompletePages}};
  const queries=load('lib/market/queries.ts',deps);
  const importer=load('lib/market/import.ts',{...deps,'@/lib/auth/session':{requireUser:async()=>({id:'owner'})}});

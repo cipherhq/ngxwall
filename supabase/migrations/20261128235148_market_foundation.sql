@@ -141,3 +141,46 @@ create table public.market_scheduler_claims (
 alter table public.market_scheduler_claims enable row level security;
 revoke all on public.market_scheduler_claims from public, anon, authenticated;
 grant select, insert, update on public.market_scheduler_claims to service_role;
+
+-- One latest observation per instrument, with bounded calendar-backed metrics.
+-- This function is available only to the trusted service layer.
+create function public.market_eod_summary(p_today date)
+returns table (market text, symbol text, currency text, trade_date date, close numeric,
+  change_pct numeric, volume bigint, market_cap numeric, avg_volume20 numeric,
+  momentum20_pct numeric, high52 numeric, low52 numeric)
+language sql stable security invoker set search_path = '' as $$
+  with latest as (
+    select p.market,p.symbol,p.currency,p.trade_date,p.close,p.change_pct,p.volume,p.market_cap
+    from public.market_instruments i
+    cross join lateral (
+      select x.market,x.symbol,x.currency,x.trade_date,x.close,x.change_pct,x.volume,x.market_cap
+      from public.market_eod_prices x
+      where x.market=i.market and x.symbol=i.symbol and x.currency='NGN' and x.trade_date<=p_today
+      order by x.trade_date desc limit 1
+    ) p
+    where i.market='NGX' and i.currency='NGN'
+  )
+  select l.market,l.symbol,l.currency,l.trade_date,l.close,l.change_pct,l.volume,l.market_cap,
+    case when prior.days=20 and prior.calendar_days=l.trade_date-prior.oldest and prior.prices=20 and prior.volumes=20 then prior.avg_volume end,
+    case when prior.days=20 and prior.calendar_days=l.trade_date-prior.oldest and prior.prices=20 and prior.oldest_close>0 then (l.close/prior.oldest_close-1)*100 end,
+    case when annual.calendar_days=365 and annual.trading_days>0 and annual.complete_days=annual.trading_days then annual.highest end,
+    case when annual.calendar_days=365 and annual.trading_days>0 and annual.complete_days=annual.trading_days then annual.lowest end
+  from latest l
+  cross join lateral (
+    select count(*)::int as days, min(d.calendar_date) as oldest,
+      (select count(*)::int from public.market_calendar c where c.market=l.market and c.calendar_date>=min(d.calendar_date) and c.calendar_date<l.trade_date) as calendar_days,
+      count(p.close)::int as prices, count(p.volume)::int as volumes, avg(p.volume) as avg_volume,
+      (array_agg(p.close order by d.calendar_date asc))[1] as oldest_close
+    from (select c.calendar_date from public.market_calendar c where c.market=l.market and c.is_trading_day and c.calendar_date<l.trade_date order by c.calendar_date desc limit 20) d
+    left join public.market_eod_prices p on p.market=l.market and p.symbol=l.symbol and p.trade_date=d.calendar_date
+  ) prior
+  cross join lateral (
+    select count(*)::int as calendar_days, count(*) filter (where c.is_trading_day)::int as trading_days,
+      count(*) filter (where c.is_trading_day and p.high is not null and p.low is not null)::int as complete_days,
+      max(p.high) filter (where c.is_trading_day) as highest, min(p.low) filter (where c.is_trading_day) as lowest
+    from public.market_calendar c left join public.market_eod_prices p on p.market=l.market and p.symbol=l.symbol and p.trade_date=c.calendar_date
+    where c.market=l.market and c.calendar_date between l.trade_date-364 and l.trade_date
+  ) annual;
+$$;
+revoke all on function public.market_eod_summary(date) from public, anon, authenticated;
+grant execute on function public.market_eod_summary(date) to service_role;
