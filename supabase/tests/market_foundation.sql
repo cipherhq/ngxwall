@@ -46,4 +46,14 @@ begin
  select * into r from public.market_eod_summary('2026-01-01') where symbol='HISTORY';
  if r.avg_volume20 is not null or r.momentum20_pct is not null then raise exception 'missing prior price accepted'; end if;
 end $$;
+
+do $$
+declare denied boolean:=false;
+begin
+ if has_function_privilege('anon','public.import_market_setup(text,jsonb,text)','execute') or has_function_privilege('authenticated','public.import_market_setup(text,jsonb,text)','execute') then raise exception 'setup exposed'; end if;
+ perform public.import_market_setup('instruments','[{"symbol":"SETUP","name":"SETUP COMPANY","sector":null}]','https://ngxgroup.com/source');
+ perform public.import_market_setup('calendar','[{"date":"2027-01-01","isTradingDay":false}]','https://ngxgroup.com/source');
+ begin perform public.import_market_setup('calendar','[{"date":"2027-01-01","isTradingDay":true}]','https://ngxgroup.com/source'); exception when others then denied:=true; end;
+ if not denied or (select is_trading_day from public.market_calendar where market='NGX' and calendar_date='2027-01-01') then raise exception 'calendar conflict accepted'; end if;
+end $$;
 rollback;

@@ -168,3 +168,7 @@ The owner-authorized public WAF rate-limit budget remains capped at $5/month, wi
 This is requirements validation only. It does not change the pending R4/R5 correctness or security review, CI, live source and rate-limit verification, Supabase checks, or post-merge production gates.
 
 APPROVED
+
+## Owner decision: app-level protection cost
+
+The owner authorizes $0 additional monthly spend for the app-level rate-limit fallback. Its Vercel compute and Supabase traffic may be metered outside the $5 WAF authorization. Do not enable the fallback or expose public routes until its required limits and bot protections can be maintained without additional charges; prove the cost controls and preserve fail-closed behavior for private, auth and write routes. Do not assume an allowance or delayed spend alert is a hard cap.

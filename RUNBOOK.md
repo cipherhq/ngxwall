@@ -33,3 +33,13 @@ Current investigation has not established a way to enforce a WAF-only $5 hard ca
 ## Owner confirmation: NGX written permission
 
 The owner reports having written permission for automated NGX collection and public end-of-day price distribution. Record the permission scope and any conditions before enabling the adapter; this report has not been independently verified here. Continue to respect applicable NGX terms and robots rules. Intraday snapshots remain off. This confirmation supersedes earlier statements that no permission had been reported; it does not authorize unrelated paid services.
+
+## Stage 2 market setup and scheduling (not provisioned)
+
+The owner-only `/market-setup` accepts verified instrument mappings and trading-calendar CSVs with official source provenance. Populate the needed history and calendar before enabling imports; missing or ambiguous inputs fail closed. The NGX EOD endpoint accepts only a POST with the server-stored scheduler bearer secret and runs only for a verified trading day in an approved WAT slot.
+
+The intended slots are 15:00, 15:30 and 17:00 WAT (14:00, 14:30 and 16:00 UTC), on verified trading days. A scheduler must supply the authorization header securely without embedding the secret in repository files or public configuration, and its charges require owner approval. The scheduler has not been provisioned. Confirm trusted client IP handling, idempotent slot claims, alerts and the fallback limiter before activation. Do not represent this setup as operational until a real authorized EOD import and the end-to-end schedule are verified.
+
+## Owner decision: app-level protection cost
+
+The owner authorizes $0 additional monthly spend for the app-level rate-limit fallback. Its Vercel compute and Supabase traffic may be metered outside the $5 WAF authorization. Do not enable the fallback or expose public routes until its required limits and bot protections can be maintained without additional charges; prove the cost controls and preserve fail-closed behavior for private, auth and write routes. Do not assume an allowance or delayed spend alert is a hard cap.

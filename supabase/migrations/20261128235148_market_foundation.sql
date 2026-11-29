@@ -184,3 +184,32 @@ language sql stable security invoker set search_path = '' as $$
 $$;
 revoke all on function public.market_eod_summary(date) from public, anon, authenticated;
 grant execute on function public.market_eod_summary(date) to service_role;
+
+-- Auditable source provenance, supplied by the owner for verified setup data.
+create table public.market_setup_imports (
+ id uuid primary key default gen_random_uuid(), kind text not null check(kind in ('instruments','calendar')),
+ source_url text not null, record_count integer not null, created_at timestamptz not null default now()
+);
+alter table public.market_setup_imports enable row level security;
+revoke all on public.market_setup_imports from public, anon, authenticated;
+grant select,insert on public.market_setup_imports to service_role;
+create function public.import_market_setup(p_kind text,p_records jsonb,p_source text) returns integer
+language plpgsql security invoker set search_path='' as $$
+declare item jsonb; n integer:=0;
+begin
+ if p_kind not in ('instruments','calendar') or p_source !~ '^https://(doclib[.]ngxgroup[.]com|ngxgroup[.]com)/' or length(p_source)>1000 or jsonb_typeof(p_records)<>'array' or jsonb_array_length(p_records) not between 1 and 2000 then raise exception 'Invalid setup'; end if;
+ for item in select value from jsonb_array_elements(p_records) loop
+  if p_kind='instruments' then
+   if exists(select 1 from public.market_instruments i where i.market='NGX' and (i.symbol=item->>'symbol' or i.name=item->>'name') and (i.symbol is distinct from item->>'symbol' or i.name is distinct from item->>'name' or i.sector is distinct from item->>'sector')) then raise exception 'Conflicting instrument'; end if;
+   insert into public.market_instruments(market,symbol,currency,name,sector) values('NGX',item->>'symbol','NGN',item->>'name',item->>'sector') on conflict(market,symbol) do nothing;
+  else
+   if exists(select 1 from public.market_calendar c where c.market='NGX' and c.calendar_date=(item->>'date')::date and c.is_trading_day is distinct from (item->>'isTradingDay')::boolean) then raise exception 'Conflicting calendar day'; end if;
+   insert into public.market_calendar(market,calendar_date,is_trading_day) values('NGX',(item->>'date')::date,(item->>'isTradingDay')::boolean) on conflict(market,calendar_date) do nothing;
+  end if;
+  n:=n+1;
+ end loop;
+ insert into public.market_setup_imports(kind,source_url,record_count) values(p_kind,p_source,n);
+ return n;
+end $$;
+revoke all on function public.import_market_setup(text,jsonb,text) from public,anon,authenticated;
+grant execute on function public.import_market_setup(text,jsonb,text) to service_role;
