@@ -72,7 +72,7 @@ test('proxy returns exact 429, fails closed privately and fails open only for pu
 
 test('outage alert uses only owner address and cross-instance idempotency key', async () => {
   const requests = [];
-  const env = { RESEND_API_KEY:'test-key', ALERT_FROM_ADDRESS:'onboarding@resend.dev', OWNER_EMAIL:'owner@example.test' };
+  const env = { RESEND_API_KEY:'test-key', ALERT_FROM_ADDRESS:'onboarding@resend.dev', ALERT_TO_ADDRESS:'owner@example.test' };
   const { alertOwnerOfProtectionFailure } = load('lib/rate-limit/alert.ts', {}, { process:{env}, fetch:async (url, options) => { requests.push({url,options}); return {ok:true}; } });
   await alertOwnerOfProtectionFailure(); await alertOwnerOfProtectionFailure();
   assert.equal(requests.length, 1);

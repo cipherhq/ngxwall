@@ -7,7 +7,7 @@ export async function alertOwnerOfProtectionFailure(): Promise<void> {
   nextAttempt = now + 60_000;
   const key = process.env.RESEND_API_KEY;
   const from = process.env.ALERT_FROM_ADDRESS;
-  const to = process.env.OWNER_EMAIL;
+  const to = process.env.ALERT_TO_ADDRESS;
   if (!key || !from || !to) {
     console.error('Protection alert delivery is not configured');
     return;

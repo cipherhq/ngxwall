@@ -45,3 +45,7 @@ The owner reports having written permission for automated NGX collection and pub
 ## Owner decision: app-level protection cost
 
 The owner authorizes $0 additional monthly spend for the app-level rate-limit fallback. Its Vercel compute and Supabase traffic may be metered outside the $5 WAF authorization. Do not enable the fallback or expose public routes until its required limits and bot protections can be maintained without additional charges; prove the cost controls and preserve fail-closed behavior for private, auth and write routes. Do not assume an allowance or delayed spend alert is a hard cap.
+
+## Owner decision: alert recipient
+
+Send operational alerts to `info@cipherhq.com`, the owner’s Resend account address, using `ALERT_TO_ADDRESS`; keep `OWNER_EMAIL` for the Google sign-in owner. The connected Resend test message was accepted but its status was suppressed, so delivery must be verified before release.

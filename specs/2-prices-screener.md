@@ -172,3 +172,17 @@ APPROVED
 ## Owner decision: app-level protection cost
 
 The owner authorizes $0 additional monthly spend for the app-level rate-limit fallback. Its Vercel compute and Supabase traffic may be metered outside the $5 WAF authorization. Do not enable the fallback or expose public routes until its required limits and bot protections can be maintained without additional charges; prove the cost controls and preserve fail-closed behavior for private, auth and write routes. Do not assume an allowance or delayed spend alert is a hard cap.
+
+## R2 independent revalidation — app-level protection cost APPROVED
+
+The owner authorizes **$0 additional monthly spend** for the app-level rate-limit fallback. AGENTS.md, DESIGN.md, RUNBOOK.md and this spec consistently prohibit enabling that fallback or exposing public routes until the required rate limits and bot protection can be maintained without additional charges. The prior $5/month authorization applies only to public WAF rate limiting and does not authorize additional Vercel compute, Supabase traffic or another paid service. Do not treat a shared plan allowance, current low traffic or a delayed spending alert as proof of a $0 additional-spend bound.
+
+This approval covers the requirements, not proof of their implementation or cost behavior. Verify any proposed controls across instances and cache/direct requests; preserve the specified security and privacy boundaries, fail-closed auth and writes, and the owner's separate protection-outage behavior. Keep public routes and the fallback disabled if cost and protection requirements cannot both be proven. The $3 WAF alert and pre-exceed fallback/notification remain mandatory, and billable WAF limiting requires separate proof of proactive enforcement of its $5 hard ceiling. Obtain owner direction if these constraints cannot be satisfied without cost or weakening protection.
+
+The owner's reported written NGX permission remains recorded as owner-reported, not independently verified; observe its conditions, terms and robots rules. The unresolved email test account affects live verification rather than requirements approval; do not claim production authentication, bot protection or owner notification passes without evidence. CI, Supabase checks, independent R4/R5 on the same head, and post-merge production verification remain required.
+
+APPROVED
+
+## Owner decision: alert recipient
+
+Send operational alerts to `info@cipherhq.com`, the owner’s Resend account address, using `ALERT_TO_ADDRESS`; keep `OWNER_EMAIL` for the Google sign-in owner. The connected Resend test message was accepted but its status was suppressed, so delivery must be verified before release.
