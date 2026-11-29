@@ -26,7 +26,7 @@ test('report invalid content settles measured cost once, uncertainty persists ac
  const id=run(['-At','-c',reserve()],env).trim();assert.match(id,/^[0-9a-f-]{36}$/);
  assert.equal(run(['-At','-c',`select public.forecast_settle('${id}',1000,6000,0,'fake-provider',null);select count(*) from public.forecast_reports;select count(*) from public.llm_usage_ledger where reservation_id='${id}';select public.forecast_settle('${id}',1000,6000,0,'fake-provider',null);`],env).trim(),'f\n0\n1\nf');
  assert.equal(run(['-At','-c',reserve()],env).trim(),'DENIED');
- assert.equal(run(['-At','-c',"select count(*) from public.app_operational_alerts where kind='job_failed' and detail like 'Forecast output failed validation%'"],env).trim(),'1');
+ assert.equal(run(['-At','-c',"select count(*) from public.app_operational_alerts where kind='job_failed' and detail='Forecast output rejected: unclassified. No model text was retained.'"],env).trim(),'1');
  run(['-c',`update public.llm_days set committed_micro=0;update public.llm_settings set daily_cap_micro=10000000;`],env);
  const next=run(['-At','-c',reserve('b','next')],env).trim();run(['-c',`insert into public.llm_days(wat_day) values((now() at time zone 'Africa/Lagos')::date-1);update public.llm_days set reserved_micro=2060000 where wat_day=(now() at time zone 'Africa/Lagos')::date-1;update public.llm_days set reserved_micro=0 where wat_day=(now() at time zone 'Africa/Lagos')::date;update public.llm_reservations set wat_day=(now() at time zone 'Africa/Lagos')::date-1,lease_expires_at=now()-interval '1 minute' where id='${next}';select public.llm_expire_uncertain();`],env);
  assert.equal(run(['-At','-c',reserve('c','third')],env).trim(),'DENIED');
@@ -55,5 +55,29 @@ test('successful cited publication is atomic, frozen and append-only through pri
  assert.equal(run(['-At','-c',`select public.forecast_settle('${id}',1000,100,0,'measured-publish',${json});select count(*) from public.forecast_reports where snapshot->'sources'->0->>'id'='${source}';select count(*) from public.llm_usage_ledger where reservation_id='${id}';`],env).trim(),'t\n1\n1');
  for(const table of ['forecast_reports','forecast_attempts']){const mutation=spawnSync('psql',['-X','-v','ON_ERROR_STOP=1','-c',`delete from public.${table}`],{env,encoding:'utf8'});assert.notEqual(mutation.status,0);assert.match(mutation.stderr,/Append-only/);}
  assert.equal(run(['-At','-c',reserve()],env).trim(),'DENIED');
+ }finally{const r=spawnSync('dropdb',[name],{encoding:'utf8'});assert.equal(r.status,0,r.stderr);}
+});
+
+test('checked settlement records finite reasons and success resolves only attributable older Forecast failures',{skip:!enabled},()=>{
+ const name=`report_repair_${process.pid}_disposable`,env=fixture(name);try{
+ run(['-c',`insert into public.app_operational_alerts(kind,detail,created_at) values('job_failed','Forecast output failed validation or publication fencing. No model text was retained.',clock_timestamp()-interval '1 minute'),('job_failed','Unrelated job failure.',clock_timestamp()-interval '1 minute');`],env);
+ const rejected=run(['-At','-c',reserve()],env).trim();
+ assert.equal(run(['-At','-c',`select public.forecast_settle_checked('${rejected}',1000,100,0,'measured-invalid',null,'json');select reason from public.forecast_attempt_diagnostics where reservation_id='${rejected}';select count(*) from public.forecast_reports;`],env).trim(),'f\njson\n0');
+ assert.equal(run(['-At','-c',reserve()],env).trim(),'DENIED');
+ const id=run(['-At','-c',reserve('b','recovery')],env).trim();
+ // A new failure after admission must survive recovery, even with identical text.
+ run(['-c',`insert into public.app_operational_alerts(kind,detail) values('job_failed','Forecast output failed validation or publication fencing. No model text was retained.');`],env);
+ const source='50000000-0000-4000-8000-000000000001',content={headline:{text:'Supply uncertainty remains a research risk.',evidence:[source]},...Object.fromEntries(['whatChanged','buyNow','trim','sellWatch','hold','bull','base','bear','risks','calendar','scorecard'].map(s=>[s,[]]))};
+ const json="'"+JSON.stringify(content).replaceAll("'","''")+"'::jsonb";
+ assert.equal(run(['-At','-c',`select public.forecast_settle_checked('${id}',1000,100,0,'measured-publish',${json},null);select reason from public.forecast_attempt_diagnostics where reservation_id='${id}';select count(*) from public.forecast_reports;select count(*) from public.app_operational_alerts where resolved_at is not null;select count(*) from public.app_operational_alerts where resolved_at is null;`],env).trim(),'t\npublished\n1\n2\n2');
+ assert.equal(run(['-At','-c',`select public.forecast_settle_checked('${id}',1000,100,0,'measured-publish',${json},null);select count(*) from public.forecast_attempt_diagnostics where reservation_id='${id}';select count(*) from public.llm_usage_ledger where reservation_id='${id}';`],env).trim(),'f\n1\n1');
+ const expired=run(['-At','-c',reserve('c','expired')],env).trim();run(['-c',`update public.llm_reservations set lease_expires_at=now()-interval '1 second' where id='${expired}'`],env);
+ assert.equal(run(['-At','-c',`select public.forecast_settle_checked('${expired}',1000,100,0,'measured-expired',${json},null);select reason from public.forecast_attempt_diagnostics where reservation_id='${expired}';select count(*) from public.forecast_reports;select count(*) from public.app_operational_alerts where resolved_at is not null;`],env).trim(),'f\npublication_fence\n1\n2');
+ const invalid=run(['-At','-c',reserve('d','sql-invalid')],env).trim();
+ assert.equal(run(['-At','-c',`select public.forecast_settle_checked('${invalid}',1000,100,0,'measured-sql','{}'::jsonb,null);select reason from public.forecast_attempt_diagnostics where reservation_id='${invalid}';select count(*) from public.forecast_reports;select count(*) from public.app_operational_alerts where resolved_at is not null;`],env).trim(),'f\nsql_validation\n1\n2');
+ assert.equal(run(['-At','-c',`select has_function_privilege('anon','public.forecast_settle_checked(uuid,integer,integer,integer,text,jsonb,text)','execute'),has_function_privilege('authenticated','public.forecast_settle_checked(uuid,integer,integer,integer,text,jsonb,text)','execute'),has_table_privilege('anon','public.forecast_attempt_diagnostics','select'),has_table_privilege('authenticated','public.forecast_attempt_diagnostics','select'),has_table_privilege('service_role','public.forecast_attempt_diagnostics','insert');select relrowsecurity from pg_class where oid='public.forecast_attempt_diagnostics'::regclass;`],env).trim(),'f|f|f|f|f\nt');
+ const forbidden=spawnSync('psql',['-X','-v','ON_ERROR_STOP=1','-c',`select public.forecast_settle_checked('${invalid}',1000,100,0,'measured-sql',null,'RAW_PRIVATE_DIAGNOSTIC')`],{env,encoding:'utf8'});assert.notEqual(forbidden.status,0);assert.doesNotMatch(forbidden.stderr,/RAW_PRIVATE_DIAGNOSTIC/);
+ const mutation=spawnSync('psql',['-X','-v','ON_ERROR_STOP=1','-c','delete from public.forecast_attempt_diagnostics'],{env,encoding:'utf8'});assert.notEqual(mutation.status,0);assert.match(mutation.stderr,/Append-only/);
+ assert.equal(run(['-At','-c',`select count(*) from public.forecast_attempt_diagnostics where reason not in ('json','published','publication_fence','sql_validation');select safety_paused from public.llm_settings;select reserved_micro from public.llm_days;`],env).trim(),'0\nf\n0');
  }finally{const r=spawnSync('dropdb',[name],{encoding:'utf8'});assert.equal(r.status,0,r.stderr);}
 });
