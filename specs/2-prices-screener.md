@@ -109,3 +109,17 @@ The two official documents can be fetched within a single scheduled attempt, cou
 The owner has corrected the prior permission claim: no written NGX permission exists, and the owner accepts the stated terms risk for private, allowlisted, end-of-day use. The active documents do not represent risk acceptance as permission or compliance. The specified stop on NGX objection, three daily attempts without nested retries, two official documents per attempt, conditional caching and shares-outstanding refresh limits have corresponding tests, including duplicate and concurrent deliveries, cache bootstrap and in-flight persistence after collection is disabled.
 
 The owner-maintained calendar provides sufficient evidence for no-session on weekends and recorded closures; an otherwise scheduled weekday needs positive valid current-source evidence, with errors and stale cached bodies remaining failures. This approves requirements only; source-term and robots checks, implementation and the independent review, CI, database and production gates remain required.
+
+## Stop after NGX objection
+
+If NGX objects, immediately request a durable stop of automated collection; no new request, scheduled attempt or retry may start after the stop request. Hard-timeout any already-admitted outbound source request within 30 seconds. The visible state must progress from `Stopping` to `Stopped` within one minute of the stop request, including in-flight requests, and collection must never resume automatically. The CSV fallback remains available. Implement cross-instance coordination, and fail closed when stop state cannot be checked. Do not silently discard failed cancellation or claim `Stopped` while a source request remains admitted.
+
+## R1 clarification: collection-stop and request-budget tests
+
+Test NGX objection before scheduling, between lease and download, during both official downloads and while retries are queued. Verify a durable stop blocks new starts across instances immediately, already-admitted source calls hard-timeout within 30 seconds, `Stopping` reaches `Stopped` within one minute, no further retries start, and no automatic resumption occurs; test fail-closed stop-state lookup and overlapping requests. Verify no more than three daily scheduled attempts, including duplicate and concurrent invocations, no inner retries, and both files counted as one attempt. Test initial empty shares cache, conditional 304 with and without a valid cached body, validated cache reuse and weekly refresh limit. Protect stale lease writes as previously specified.
+
+## R2 independent validation — collection-stop amendment APPROVED
+
+The owner requires durable cross-instance admission control that prevents new requests, attempts and retries after a stop request; a hard 30-second timeout for already-admitted source requests; and a truthful transition from `Stopping` to `Stopped` within one minute, without automatic resumption. The requirements and tests cover in-flight requests, queued retries, concurrency, stop-state failures and source-request budgets. CSV fallback remains available. The runbook identifies the current non-expiring drain as incomplete and prohibits treating elapsed time or an expired record alone as proof that a request ended.
+
+This approves the owner-directed requirements only. A crash-safe mechanism that establishes network termination and the required deadline remains unproven and is a release blocker until independently implemented and verified. No CI, security, production or other merge gate is waived.
