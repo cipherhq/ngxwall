@@ -1,30 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
-import {runInNewContext} from 'node:vm';
-import {createRequire} from 'node:module';
-import ts from 'typescript';
-const require=createRequire(import.meta.url);
-function fixture() {
- let context,options,instance,refreshes=0,formPending=false;const calls=[],events=new Map(),slots=new Map(),effects=[];let scope,cursor;
- const handle=(target,name,callback)=>events.set(target+name,callback),remove=(target,name)=>events.delete(target+name);
- class Element {constructor(parent=null){this.parent=parent;}closest(selector){if(selector==='form')return this.form??null;if(selector==='main')return this.parent==='main'?this:null;return null;}matches(){return false;}}
- class HTMLElement extends Element {matches(selector){return ['INPUT','SELECT','TEXTAREA'].includes(this.tagName)&&selector.startsWith('input');}}
- class HTMLInputElement extends HTMLElement {constructor(value=''){super();this.tagName='INPUT';this.name='q';this.type='text';this.value=value;}}
- class HTMLTextAreaElement extends HTMLElement {}
- class HTMLSelectElement extends HTMLElement {}
- class HTMLFormElement extends HTMLElement {constructor(elements=[]){super();this.elements=elements;for(const el of elements)el.form=this;}}
- const document={visibilityState:'visible',activeElement:null,scrollingElement:{scrollTop:0},addEventListener:(n,cb)=>handle('document',n,cb),removeEventListener:n=>remove('document',n)};
- const window={innerWidth:390,scrollY:0,addEventListener:(n,cb)=>handle('window',n,cb),removeEventListener:n=>remove('window',n)};
- const slot=init=>{const at=cursor++;if(!slots.get(scope).has(at))slots.get(scope).set(at,init());return [at,slots.get(scope).get(at)];};
- const hooks={createContext:()=>({Provider:'provider'}),useContext:()=>context,useId:()=>scope,useRef:value=>slot(()=>({current:value}))[1],useState:init=>{const [at,value]=slot(()=>init);const store=slots.get(scope);return[value,next=>store.set(at,typeof next==='function'?next(store.get(at)):next)];},useCallback:fn=>{cursor++;return fn;},useMemo:fn=>{cursor++;return fn();},useEffect:fn=>{cursor++;effects.push(fn);},useLayoutEffect:fn=>{cursor++;effects.push(fn);},useTransition:()=>{const [at,pending]=slot(()=>false);const store=slots.get(scope);return[pending,fn=>{store.set(at,true);fn();}];}};
- const deps={react:hooks,'react-dom':{useFormStatus:()=>({pending:formPending})},'react/jsx-runtime':require('react/jsx-runtime'),'next/navigation':{useRouter:()=>({refresh(){refreshes++;}}),usePathname:()=>'/screener',useSearchParams:()=>new URLSearchParams('q=Zenith&sector=Banking')},'@/lib/refresh/coordinator.mjs':{refreshUrl:value=>value,readAge:()=> 'just now',createRefreshCoordinator(value){options=value;instance={start(){},snapshot(){return {status:'pending'};},guardsChanged(){},request(kind){if(!options.isBlocked())calls.push(kind);},receive(){return true;},dispose(){},focus(){},visibilityChanged(){},onlineChanged(){},readFailed(){},transitionSettled(){}};return instance;}}};
- const code=ts.transpileModule(readFileSync(new URL('../components/auto-refresh.tsx',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText,exports={};
- runInNewContext(`(function(exports,require){${code}\n})`,{Element,HTMLElement,HTMLInputElement,HTMLTextAreaElement,HTMLSelectElement,HTMLFormElement,document,window,navigator:{onLine:true},URLSearchParams,Date,Map,Set,WeakMap,queueMicrotask:fn=>fn(),setInterval:()=>1,clearInterval(){}})(exports,name=>{assert.ok(name in deps,name);return deps[name];});
- function render(name,component,props){scope=name;cursor=0;if(!slots.has(scope))slots.set(scope,new Map());const tree=component(props);while(effects.length)effects.shift()();return tree;}
- const children={type:'StableExistingTree',key:null};const tree=render('provider',exports.AutoRefreshProvider,{children});context=tree.props.value;
- return {exports,render,context,document,window,Element,HTMLInputElement,HTMLFormElement,calls,get options(){return options;},get refreshes(){return refreshes;},emit(name,target){events.get('document'+name)?.({target});},touch(name,event){events.get('document'+name)?.(event);},tree,children,setFormPending(v){formPending=v;}};
-}
+import React from 'react';
+import {refreshClientFixture as fixture} from './helpers/refresh-client-fixture.mjs';
+
 test('provider preserves the existing child identity and router dispatch never navigates or mutates',()=>{
  const f=fixture();assert.equal(f.tree.props.children,f.children);assert.equal(f.options.currentUrl(),'/screener?q=Zenith&sector=Banking');f.options.refresh();assert.equal(f.refreshes,1);assert.equal(f.options.isBlocked(),true,'pending refresh itself prevents overlap');
 });
@@ -58,4 +36,48 @@ test('same-URL committed native GET clears only the applied draft and preserves 
  input.value='Dangote';f.emit('input',input);f.context.submitted(form,true);input.value='GTCO';f.emit('input',input);
  f.context.receive({url:'/screener?q=Zenith&sector=Banking'});assert.equal(f.options.isBlocked(),true,'a draft edited during navigation remains protected');
  input.value='Dangote';f.emit('input',input);assert.equal(f.options.isBlocked(),false,'restoring the newly applied draft clears the guard');
+});
+
+const field=value=>React.createElement('input',{name:'q',defaultValue:value});
+function editedAction(){
+ const f=fixture(),input=new f.HTMLInputElement('10'),form=new f.HTMLFormElement([input]);
+ let view=f.renderForm(form,field('10'));
+ input.value='12';f.emit('input',input);view.props.onSubmitCapture({defaultPrevented:false});
+ f.renderForm(form,field('10'),true);
+ return {f,input,form};
+}
+test('edited persistent server-action form advances only after settled committed defaults and receipt',()=>{
+ const {f,input,form}=editedAction();
+ f.renderForm(form,field('12'),false);assert.equal(f.options.isBlocked(),true,'settlement alone is not a committed successful read');
+ f.receive();assert.equal(f.options.isBlocked(),false,'saved 12 is the new baseline, not the original 10');
+ input.value='13';f.emit('input',input);assert.equal(f.options.isBlocked(),true);input.value='12';f.emit('input',input);assert.equal(f.options.isBlocked(),false);
+});
+test('an accepted receipt before action settlement cannot release pending work',()=>{
+ const {f,form}=editedAction();f.receive();assert.equal(f.options.isBlocked(),true);
+ f.renderForm(form,field('12'),false);assert.equal(f.options.isBlocked(),false,'the later actual form commit/settlement completes the baseline lifecycle');
+});
+test('failed save preserves its edited draft despite settlement and a healthy page receipt',()=>{
+ const {f,input,form}=editedAction();f.renderForm(form,field('10'),false);f.receive();
+ assert.equal(input.value,'12');assert.equal(f.options.isBlocked(),true,'unchanged authoritative defaults do not turn a failed draft into saved data');
+ input.value='10';f.emit('input',input);assert.equal(f.options.isBlocked(),false);
+});
+test('typing after submission stays unsaved against the newly committed server baseline',()=>{
+ const {f,input,form}=editedAction();input.value='13';f.emit('input',input);
+ f.renderForm(form,field('12'),false);f.receive();assert.equal(input.value,'13');assert.equal(f.options.isBlocked(),true);
+ input.value='12';f.emit('input',input);assert.equal(f.options.isBlocked(),false,'restoring the saved value clears only the later draft');
+});
+test('committed select defaults use rendered server props without blindly cleaning its live selection',()=>{
+ const f=fixture(),select=new f.HTMLSelectElement('old'),form=new f.HTMLFormElement([select]);
+ const options=value=>React.createElement('select',{name:'choice',defaultValue:value},['old','new','draft'].map(v=>React.createElement('option',{key:v,value:v},v)));
+ let view=f.renderForm(form,options('old'));select.setValue('new');f.emit('change',select);view.props.onSubmitCapture({defaultPrevented:false});f.renderForm(form,options('old'),true);
+ select.setValue('draft');f.emit('change',select);f.renderForm(form,options('new'),false);f.receive();assert.equal(f.options.isBlocked(),true);
+ assert.equal(select.options.find(x=>x.defaultSelected).value,'old','models React retaining the original uncontrolled DOM defaultSelected');
+ select.setValue('new');f.emit('change',select);assert.equal(f.options.isBlocked(),false);
+});
+
+test('another failed page read stays offline without pinning an already committed successful form save',()=>{
+ const f=fixture({realCoordinator:true}),input=new f.HTMLInputElement('10'),form=new f.HTMLFormElement([input]);
+ const view=f.renderForm(form,field('10'));input.value='12';f.emit('input',input);view.props.onSubmitCapture({defaultPrevented:false});f.renderForm(form,field('10'),true);f.renderForm(form,field('12'),false);
+ f.receive(false);assert.equal(f.context.state.status,'offline');assert.equal(f.options.isBlocked(),false,'committed saved defaults are not an unsaved draft');
+ f.advance(30_000);assert.equal(f.refreshes,1,'bounded read retry remains possible without discarding edits');
 });

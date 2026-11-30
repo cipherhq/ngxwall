@@ -1,19 +1,41 @@
 'use client';
-import {createContext,useCallback,useContext,useEffect,useId,useLayoutEffect,useMemo,useRef,useState,useTransition,type ComponentPropsWithoutRef,type ReactNode,type RefObject} from 'react';
+import {Children,isValidElement,createContext,useCallback,useContext,useEffect,useId,useLayoutEffect,useMemo,useRef,useState,useTransition,type ComponentPropsWithoutRef,type ReactNode,type RefObject} from 'react';
 import {useFormStatus} from 'react-dom';
 import {usePathname,useRouter,useSearchParams} from 'next/navigation';
 import {createRefreshCoordinator,readAge,refreshUrl,type ReadReceipt,type RefreshState} from '@/lib/refresh/coordinator.mjs';
 
 type Coordinator=ReturnType<typeof createRefreshCoordinator>;
-type RefreshContextValue={state:RefreshState;ageNow:number;url:string;receive:(value:ReadReceipt)=>void;request:()=>void;block:(id:string,pending:boolean)=>void;capture:(form:HTMLFormElement)=>()=>void;submitted:(form:HTMLFormElement,native:boolean)=>void;settled:(form:HTMLFormElement)=>void;readError:(reset:()=>void)=>()=>void};
+type RefreshContextValue={state:RefreshState;ageNow:number;url:string;readId:string|null;receive:(value:ReadReceipt)=>void;request:()=>boolean;block:(id:string,pending:boolean)=>void;capture:(form:HTMLFormElement)=>()=>void;submitted:(form:HTMLFormElement,native:boolean)=>void;settled:(form:HTMLFormElement)=>void;committed:(form:HTMLFormElement,defaults:string)=>void;readError:(reset:()=>void)=>()=>void};
 const RefreshContext=createContext<RefreshContextValue|null>(null);
 const initialState:RefreshState={status:'pending',refreshing:false,updatedAt:null,calendarKnown:false};
 function editing(element:Element|null) {return element instanceof HTMLElement && (element.matches('input,select,textarea,[contenteditable]:not([contenteditable="false"])') || Boolean(element.closest('[contenteditable]:not([contenteditable="false"])')));}
-function formSnapshot(form:HTMLFormElement) {
+type RenderedDefaults=Map<string,(string|boolean|string[]|undefined)[]>;
+/** Read committed default props rather than treating the user's live DOM as saved.
+ * Select defaults need the rendered props: React does not update defaultSelected
+ * when only an uncontrolled select's defaultValue changes after mount. */
+function renderedDefaults(children:ReactNode) {
+ const values:RenderedDefaults=new Map();
+ function visit(nodes:ReactNode){Children.forEach(nodes,node=>{
+  if(!isValidElement<{name?:string;type?:string;defaultValue?:string|number|readonly string[];defaultChecked?:boolean;children?:ReactNode}>(node))return;
+  const p=node.props,tag=node.type;
+  if(tag==='input'||tag==='textarea'||tag==='select'){
+   const type=tag==='input'?(p.type||'text'):tag,key=`${tag}:${p.name||''}:${type}`;
+   let value:string|boolean|string[]|undefined;
+   if(tag==='input'&&['checkbox','radio'].includes(type)){if(p.defaultChecked!==undefined)value=p.defaultChecked;}
+   else if(p.defaultValue!==undefined)value=tag==='select'?(Array.isArray(p.defaultValue)?p.defaultValue.map(String):[String(p.defaultValue)]):String(p.defaultValue);
+   const entries=values.get(key)||[];entries.push(value);values.set(key,entries);
+  }
+  visit(p.children);
+ });}
+ visit(children);return values;
+}
+function formSnapshot(form:HTMLFormElement,defaults=false,rendered:RenderedDefaults=new Map()) {
+ const positions=new Map<string,number>();
+ const value=(tag:string,name:string,type:string,fallback:unknown)=>{const key=`${tag}:${name}:${type}`,at=positions.get(key)||0;positions.set(key,at+1);return rendered.get(key)?.[at]??fallback;};
  return JSON.stringify(Array.from(form.elements).flatMap((element):unknown[][]=>{
-  if(element instanceof HTMLInputElement){if(['hidden','submit','button','reset','image'].includes(element.type))return [];return [[element.name,element.type,['checkbox','radio'].includes(element.type)?element.checked:element.type==='file'?Array.from(element.files||[]).map(file=>[file.name,file.size,file.lastModified]):element.value]];}
-  if(element instanceof HTMLTextAreaElement)return [[element.name,'textarea',element.value]];
-  if(element instanceof HTMLSelectElement)return [[element.name,'select',Array.from(element.selectedOptions).map(option=>option.value)]];
+  if(element instanceof HTMLInputElement){if(['hidden','submit','button','reset','image'].includes(element.type))return [];const checked=['checkbox','radio'].includes(element.type),fallback=element.type==='file'?[]:checked?element.defaultChecked:element.defaultValue;return [[element.name,element.type,defaults?value('input',element.name,element.type,fallback):checked?element.checked:element.type==='file'?Array.from(element.files||[]).map(file=>[file.name,file.size,file.lastModified]):element.value]];}
+  if(element instanceof HTMLTextAreaElement)return [[element.name,'textarea',defaults?value('textarea',element.name,'textarea',element.defaultValue):element.value]];
+  if(element instanceof HTMLSelectElement)return [[element.name,'select',defaults?value('select',element.name,'select',Array.from(element.options).filter(option=>option.defaultSelected).map(option=>option.value)):Array.from(element.selectedOptions).map(option=>option.value)]];
   return [];
  }));
 }
@@ -25,8 +47,9 @@ export function AutoRefreshProvider({children}:{children:ReactNode}) {
  const controller=useRef<Coordinator|null>(null),receipt=useRef<ReadReceipt|null>(null);
  const blockers=useRef(new Set<string>()),pendingForms=useRef(new Set<HTMLFormElement>()),dirty=useRef(new Set<HTMLFormElement>()),baselines=useRef(new WeakMap<HTMLFormElement,string>());
  const nativeForms=useRef(new Map<HTMLFormElement,string>());
+ const defaults=useRef(new WeakMap<HTMLFormElement,string>()),actionForms=useRef(new Map<HTMLFormElement,{defaults:string;settled:boolean;received:boolean}>());
  const nativeSubmit=useRef(false),transitionBusy=useRef(false),transitionSeen=useRef(false),retryRender=useRef<null|(()=>void)>(null);
- const [pending,startTransition]=useTransition(),[state,setState]=useState<RefreshState>(initialState),[ageNow,setAgeNow]=useState(0);
+ const [pending,startTransition]=useTransition(),[state,setState]=useState<RefreshState>(initialState),[ageNow,setAgeNow]=useState(0),[readId,setReadId]=useState<string|null>(null);
  const pendingRef=useRef(pending);
  useLayoutEffect(()=>{currentUrl.current=url;pendingRef.current=pending;},[url,pending]);
  const guardsChanged=useCallback(()=>controller.current?.guardsChanged(),[]);
@@ -34,10 +57,22 @@ export function AutoRefreshProvider({children}:{children:ReactNode}) {
  const checkDirty=useCallback((form:HTMLFormElement)=>{const previous=baselines.current.get(form);if(previous!==undefined&&previous!==formSnapshot(form))dirty.current.add(form);else dirty.current.delete(form);guardsChanged();},[guardsChanged]);
  const capture=useCallback((form:HTMLFormElement)=>{
   baselines.current.set(form,formSnapshot(form));
-  return ()=>{baselines.current.delete(form);dirty.current.delete(form);pendingForms.current.delete(form);nativeForms.current.delete(form);guardsChanged();};
+  return ()=>{baselines.current.delete(form);dirty.current.delete(form);pendingForms.current.delete(form);nativeForms.current.delete(form);defaults.current.delete(form);actionForms.current.delete(form);guardsChanged();};
  },[guardsChanged]);
- const submitted=useCallback((form:HTMLFormElement,native:boolean)=>{if(native){nativeSubmit.current=true;nativeForms.current.set(form,formSnapshot(form));}else pendingForms.current.add(form);guardsChanged();},[guardsChanged]);
- const settled=useCallback((form:HTMLFormElement)=>{pendingForms.current.delete(form);checkDirty(form);},[checkDirty]);
+ const reconcileAction=useCallback((form:HTMLFormElement)=>{
+  const action=actionForms.current.get(form),applied=defaults.current.get(form);
+  if(action?.settled&&action.received&&applied!==undefined&&applied!==action.defaults){
+   baselines.current.set(form,applied);actionForms.current.delete(form);
+  }
+  checkDirty(form);
+ },[checkDirty]);
+ const submitted=useCallback((form:HTMLFormElement,native:boolean)=>{
+  if(native){nativeSubmit.current=true;nativeForms.current.set(form,formSnapshot(form));}
+  else {pendingForms.current.add(form);actionForms.current.set(form,{defaults:defaults.current.get(form)??formSnapshot(form,true),settled:false,received:false});}
+  guardsChanged();
+ },[guardsChanged]);
+ const settled=useCallback((form:HTMLFormElement)=>{pendingForms.current.delete(form);const action=actionForms.current.get(form);if(action)actionForms.current.set(form,{...action,settled:true});reconcileAction(form);},[reconcileAction]);
+ const committed=useCallback((form:HTMLFormElement,snapshot:string)=>{defaults.current.set(form,snapshot);if(actionForms.current.has(form))reconcileAction(form);},[reconcileAction]);
  const settleNative=useCallback(()=>{
   // Treat committed submitted values as applied, preserving edits in transit.
   for(const [form,snapshot] of nativeForms.current){
@@ -50,11 +85,13 @@ export function AutoRefreshProvider({children}:{children:ReactNode}) {
   receipt.current=value;
   if(controller.current?.receive(value)){
    settleNative();
+   if(value.ok)setReadId(value.id);
+   for(const [form,action]of actionForms.current){actionForms.current.set(form,{...action,received:true});reconcileAction(form);}
    if(!pendingRef.current)transitionBusy.current=false;
    guardsChanged();
   }
- },[guardsChanged,settleNative]);
- const request=useCallback(()=>controller.current?.request('manual'),[]);
+ },[guardsChanged,settleNative,reconcileAction]);
+ const request=useCallback(()=>controller.current?.request('manual')??false,[]);
  const readError=useCallback((reset:()=>void)=>{retryRender.current=reset;nativeSubmit.current=false;nativeForms.current.clear();controller.current?.readFailed();return ()=>{if(retryRender.current===reset)retryRender.current=null;};},[]);
 
  useEffect(()=>{
@@ -66,7 +103,7 @@ export function AutoRefreshProvider({children}:{children:ReactNode}) {
   });
   controller.current=instance;nativeSubmit.current=false;transitionBusy.current=false;transitionSeen.current=false;
   instance.start(receipt.current?.url===url?receipt.current:null);
-  if(instance.snapshot().status!=='pending'){settleNative();instance.guardsChanged();}
+  if(instance.snapshot().status!=='pending'){if(instance.snapshot().status==='live')setReadId(receipt.current?.id??null);settleNative();instance.guardsChanged();}
   const visibility=()=>instance.visibilityChanged(),focus=()=>instance.focus(),connectivity=()=>instance.onlineChanged();
   const edit=(event:Event)=>{const target=event.target;if(!(target instanceof Element))return;const form=target.closest('form');if(form)checkDirty(form);else guardsChanged();};
   const focusChanged=()=>queueMicrotask(guardsChanged);
@@ -97,23 +134,25 @@ export function AutoRefreshProvider({children}:{children:ReactNode}) {
   document.addEventListener('touchstart',start,{passive:true});document.addEventListener('touchmove',move,{passive:false});document.addEventListener('touchend',end,{passive:true});document.addEventListener('touchcancel',cancel,{passive:true});
   return ()=>{document.removeEventListener('touchstart',start);document.removeEventListener('touchmove',move);document.removeEventListener('touchend',end);document.removeEventListener('touchcancel',cancel);};
  },[]);
- const value=useMemo(()=>({state,ageNow,url,receive,request,block,capture,submitted,settled,readError}),[state,ageNow,url,receive,request,block,capture,submitted,settled,readError]);
+ const value=useMemo(()=>({state,ageNow,url,readId,receive,request,block,capture,submitted,settled,committed,readError}),[state,ageNow,url,readId,receive,request,block,capture,submitted,settled,committed,readError]);
  return <RefreshContext.Provider value={value}>{children}</RefreshContext.Provider>;
 }
 
 export function RefreshReceipt({value}:{value:ReadReceipt}) {const receive=useContext(RefreshContext)?.receive;useLayoutEffect(()=>{receive?.(value);},[receive,value]);return null;}
 export function useRefreshReadError(error:Error,reset:()=>void) {const readError=useContext(RefreshContext)?.readError;useLayoutEffect(()=>readError?.(reset),[readError,error,reset]);}
 export function useRefreshBlocker(pending:boolean) {const block=useContext(RefreshContext)?.block,id=useId();useLayoutEffect(()=>{block?.(id,pending);return ()=>block?.(id,false);},[block,id,pending]);}
-function FormLifecycle({form}:{form:RefObject<HTMLFormElement|null>}) {
+export function useRefreshControl() {const context=useContext(RefreshContext);return {request:context?.request??(()=>false),refreshing:context?.state.refreshing??false,readId:context?.readId??null};}
+function FormLifecycle({form,defaults}:{form:RefObject<HTMLFormElement|null>;defaults:RenderedDefaults}) {
  const status=useFormStatus(),context=useContext(RefreshContext),seen=useRef(false);
- const capture=context?.capture,settled=context?.settled;
+ const capture=context?.capture,settled=context?.settled,committed=context?.committed;
  useLayoutEffect(()=>{if(form.current)return capture?.(form.current);},[capture,form]);
+ useLayoutEffect(()=>{if(form.current)committed?.(form.current,formSnapshot(form.current,true,defaults));},[committed,form,defaults]);
  useLayoutEffect(()=>{if(status.pending)seen.current=true;else if(seen.current){seen.current=false;if(form.current)settled?.(form.current);}},[status.pending,settled,form]);
  useRefreshBlocker(status.pending);return null;
 }
 export function RefreshForm({children,...props}:ComponentPropsWithoutRef<'form'>) {
- const form=useRef<HTMLFormElement>(null),context=useContext(RefreshContext);
- return <form {...props} ref={form} onSubmitCapture={event=>{props.onSubmitCapture?.(event);if(!event.defaultPrevented&&form.current)context?.submitted(form.current,typeof props.action!=='function');}}>{children}<FormLifecycle form={form}/></form>;
+ const form=useRef<HTMLFormElement>(null),context=useContext(RefreshContext),defaults=useMemo(()=>renderedDefaults(children),[children]);
+ return <form {...props} ref={form} onSubmitCapture={event=>{props.onSubmitCapture?.(event);if(!event.defaultPrevented&&form.current)context?.submitted(form.current,typeof props.action!=='function');}}>{children}<FormLifecycle form={form} defaults={defaults}/></form>;
 }
 export function RefreshToolbar({variant}:{variant:'mobile'|'page'|'wall'}) {
  const context=useContext(RefreshContext);
