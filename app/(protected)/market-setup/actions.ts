@@ -52,3 +52,14 @@ export async function recoverInitialIndices():Promise<void>{
  try{const{recoverSavedIndices}=await import('@/lib/market-strip/recovery');success=await recoverSavedIndices(user.id);}catch{success=false;}
  redirect(`/market-setup?recovery=${success?'success':'unavailable'}`);
 }
+
+export async function startNbsVerification():Promise<void>{
+ const deadline=Date.now()+55000,user=await requireOwner();let outcome='unavailable';
+ try{const{verifyNbsOnce}=await import('@/lib/market-strip/nbs-verification');outcome=await verifyNbsOnce(user.id,deadline);}catch{outcome='unavailable';}
+ redirect(`/market-setup?nbsVerification=${outcome}`);
+}
+export async function finalizeNbsVerification():Promise<void>{
+ const user=await requireOwner();let finished=false;
+ try{const{finalizeExpiredNbsVerification}=await import('@/lib/market-strip/nbs-verification');finished=await finalizeExpiredNbsVerification(user.id);}catch{finished=false;}
+ redirect(`/market-setup?nbsVerification=${finished?'failed':'unavailable'}`);
+}
