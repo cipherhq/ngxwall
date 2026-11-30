@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import type { PublicPrice } from '@/lib/market/queries';
+import {sectorHeatmap,type WallHeatmapState,type HeatmapGroup,type HeatmapRow}from'@/lib/market/heatmap.mjs';
 
 /** Missing metadata is a display group, never an inferred sector. */
 export function MarketHeatmap({ prices, previewLimit }: { prices: PublicPrice[]; previewLimit?: number }) {
@@ -21,27 +22,25 @@ export function MarketHeatmap({ prices, previewLimit }: { prices: PublicPrice[];
       </Link>)}</div></section>)}</>;
 }
 
-/** Wall-only sector geometry. Missing caps/classification never imply a weighted return. */
-export function SectorTreemap({prices}:{prices:PublicPrice[]}) {
- const groups=new Map<string,PublicPrice[]>();
- for(const p of prices){const key=p.sector?.trim()||'Unclassified';groups.set(key,[...(groups.get(key)??[]),p]);}
- const entries=[...groups].map(([sector,rows])=>{
-  const weighted=sector!=='Unclassified'&&rows.every(p=>!p.stale&&p.marketCap!==null&&p.marketCap>0&&p.changePct!==null);
-  const cap=weighted?rows.reduce((n,p)=>n+p.marketCap!,0):null;
-  const change=cap?rows.reduce((n,p)=>n+p.marketCap!*p.changePct!,0)/cap:null;
-  return {sector,rows,cap,change};
- }).sort((a,b)=>(b.cap??0)-(a.cap??0)||a.sector.localeCompare(b.sector));
- const complete=entries.length>0&&entries.every(e=>e.cap!==null);
- const boxes=new Map<string,{left:string;top:string;width:string;height:string}>();
- // Recursively bisect the longest axis; each rectangle retains its exact cap share.
- const partition=(rows:typeof entries,x:number,y:number,w:number,h:number):void=>{
-  if(rows.length===1){boxes.set(rows[0].sector,{left:`${x}%`,top:`${y}%`,width:`${w}%`,height:`${h}%`});return;}
-  const sum=rows.reduce((n,e)=>n+e.cap!,0);let split=1,first=rows[0].cap!;
-  while(split<rows.length-1&&Math.abs(first+rows[split].cap!-sum/2)<Math.abs(first-sum/2)){first+=rows[split].cap!;split++;}
-  const ratio=first/sum;
-  if(w*2>=h){partition(rows.slice(0,split),x,y,w*ratio,h);partition(rows.slice(split),x+w*ratio,y,w*(1-ratio),h);}
-  else{partition(rows.slice(0,split),x,y,w,h*ratio);partition(rows.slice(split),x,y+h*ratio,w,h*(1-ratio));}
- };
- if(complete)partition(entries,0,0,100,100);
- return <><p className="source-note">Source: NGX, end of day · {complete?'Size by recorded market cap · color by weighted change':'Market-cap weights unavailable; neutral groups shown'}</p>{prices.some(p=>p.stale)&&<p className="source-note"><span className="stale-badge">Stale</span> · As of {[...new Set(prices.filter(p=>p.stale).map(p=>p.asOfLabel))].join('; ')}</p>}<div className={'sector-treemap'+(complete?' sector-weighted':'')}>{entries.length?entries.map(e=><Link key={e.sector} href={'/screener?sector='+encodeURIComponent(e.sector==='Unclassified'?'':e.sector)} aria-label={`${e.sector}: ${e.change===null?'Change unavailable':e.change.toFixed(2)+'%'}. ${e.rows.map(p=>p.symbol+' · '+p.asOfLabel+(p.stale?' · Stale':'')).join('; ')}`} className={'sector-tile '+(complete&&(parseFloat(boxes.get(e.sector)!.height)<45||parseFloat(boxes.get(e.sector)!.width)<20)?'sector-small ':'')+(!complete||e.change===null?'':e.change>0?'move-up':e.change<0?'move-down':'')} style={complete?boxes.get(e.sector):undefined}><strong>{e.sector}</strong><span>{e.change===null?'Change unavailable':`${e.change>0?'+':''}${e.change.toFixed(2)}%`}</span><small>{e.rows.length} stocks · {e.rows.every(p=>!p.stale)?'Verified close':'Includes stale prices'}</small><small>{[...new Set(e.rows.map(p=>p.asOfLabel))].join(' · ')}</small></Link>):<div className="sector-tile"><strong>Sectors unavailable</strong><span>Price unavailable. Last known date unavailable.</span></div>}</div><details className="sector-coverage"><summary>Prices, dates and sector coverage</summary>{entries.map(e=><p className="source-note" key={e.sector}>{e.sector}: {e.rows.map(p=>`${p.symbol} · ₦${p.price.toLocaleString('en-US')} · ${p.asOfLabel}${p.stale?' · Stale':''}`).join('; ')}</p>)}</details></>;
+/** Wall-only geometry consumes one proved session, never the general registry reader. */
+const sectorLink=(sector:string)=>'/screener?sector='+encodeURIComponent(sector==='Unclassified'?'':sector);
+function rowText(p:HeatmapRow){return p.symbol+' · '+(p.price===null?'Price unavailable':'₦'+p.price.toLocaleString('en-US'))+' · '+p.asOfLabel+(p.stale?' · Stale':'');}
+function groupText(e:HeatmapGroup){return e.sector+': '+(e.change===null?'Change unavailable':e.change.toFixed(2)+'%')+'. '+e.rows.map(rowText).join('; ');}
+export function SectorTreemap({state}:{state:WallHeatmapState}){
+ const model=sectorHeatmap(state),groups=[...model.weighted,...model.unweighted];
+ return <><p className="source-note">Source: NGX, end of day · {model.weighted.length?'Size by verified market cap · color by weighted change':'Current market-cap weights unavailable'}</p>
+  {state.backendError&&<p className="filter-hint">Heatmap data is temporarily unavailable.</p>}
+  {!state.verified&&<p className="filter-hint">Current weights unavailable. A complete verified session is required.</p>}
+  {state.session&&<p className="source-note">As of {state.current[0]?.asOfLabel??state.session.date} · Weighted coverage: {model.weightedCount} of {model.currentCount} current stocks.{model.partial?' Partial verified-cap coverage: areas compare only the weighted subset, not the whole market.':''}</p>}
+  <div className={'sector-treemap'+(model.weighted.length?' sector-weighted':'')} aria-label="Verified current-session sector market caps">
+   {model.weighted.length?model.weighted.map(e=>{const small=parseFloat(e.box!.height)<45||parseFloat(e.box!.width)<20,tiny=parseFloat(e.box!.height)<9||parseFloat(e.box!.width)<9;
+    return <Link key={e.sector} href={sectorLink(e.sector)} aria-label={groupText(e)} className={'sector-tile '+(e.change===null?'':e.change>0?'move-up':e.change<0?'move-down':'')+(small?' sector-small':'')+(tiny?' sector-tiny':'')} style={e.box}>
+     <strong>{e.sector}</strong><span>{e.change===null?'Change unavailable':`${e.change>0?'+':''}${e.change.toFixed(2)}%`}</span><small>{e.rows.length} stocks · Verified close</small><small>{e.rows[0].asOfLabel}</small>
+    </Link>;}):<div className="sector-tile"><strong>Sectors unavailable</strong><span>No supported fresh market-cap denominator is available.</span></div>}
+  </div>
+  {model.unweighted.length>0&&<section className="sector-unweighted" aria-label="Unweighted current coverage"><h3>Unweighted current coverage</h3><p className="source-note">These groups have no area in the weighted chart.</p><ul>{model.unweighted.map(e=><li key={e.sector}><Link href={sectorLink(e.sector)}>{e.sector}</Link> · {e.rows.length} stocks · {e.reason??'Market-cap coverage unavailable'} · Change unavailable</li>)}</ul></section>}
+  <details className="sector-coverage"><summary>Prices, dates and sector coverage{model.excluded.length>0?` · ${model.excluded.length} outside current weights`:''}</summary>
+   {groups.map(e=><section key={e.sector}><h3>{e.sector}{e.cap===null?' · Unweighted':''}</h3><ul>{e.rows.map(p=><li key={p.symbol}><Link href={'/stock?symbol='+encodeURIComponent(p.symbol)}>{p.symbol}</Link> · {p.price===null?'Price unavailable':'₦'+p.price.toLocaleString('en-US')} · {p.asOfLabel}{p.stale&&<> · <span className="stale-badge">Stale</span></>}</li>)}</ul></section>)}
+   {model.excluded.length>0&&<section><h3>Outside current weights</h3><p className="source-note">Recorded observations are retained. Their absence from this session does not establish listing status.</p><ul>{model.excluded.map(p=><li key={p.symbol}><Link href={'/stock?symbol='+encodeURIComponent(p.symbol)}>{p.symbol}</Link> · {p.price===null?'Price unavailable':'₦'+p.price.toLocaleString('en-US')} · {p.asOfLabel}{p.stale&&<> · <span className="stale-badge">Stale</span></>}</li>)}</ul></section>}
+  </details></>;
 }
