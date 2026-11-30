@@ -254,3 +254,32 @@ test('cache binding recheck serializes actual concurrent replacement before or d
   assert.equal(sql("select status||'|'||coalesce(reason,step)from public.market_recovery_dates where trade_date='2026-11-05'",f.env),replacementFirst?'missing|cached_document_invalid':'pending|shares');assert.equal(sql('select count(*)from public.market_recovery_attempts',f.env),'3');
  }finally{for(const session of sessions)await session.stop();f.close();}}
 });
+
+function finalCacheToImport(f){
+ const{sha}=finalCachedAttempt(f,{releaseLost:true}),c=claim(f);assert.equal(c.cache_only,true);advance(f,c,q(sha));
+ sql("update public.market_recovery_dates set due_at=clock_timestamp()where trade_date='2026-11-05'",f.env);const shares=claim(f),h=cache(f,shares.trade_date,'shares','%PDF-synthetic-shares');advance(f,shares,`${q(h)},${q(JSON.stringify(identities))}::jsonb,null`);
+ sql("update public.market_recovery_dates set due_at=clock_timestamp()where trade_date='2026-11-05'",f.env);return claim(f);
+}
+test('final import locks both current cached bodies: committed replacement first rejects; replacement during blocked publication waits',{skip:!enabled},async()=>{
+ for(const kind of['summary','shares'])for(const replacementFirst of[true,false]){const f=fixture(),sessions=[];try{
+  const c=finalCacheToImport(f),original=oldSnapshot(f),attempts=attemptsSnapshot(f),body=Buffer.from(`%PDF-synthetic-valid-replacement-${kind}`),sha=createHash('sha256').update(body).digest('hex');
+  const replace=`update public.market_document_cache set body_base64='${body.toString('base64')}',body_sha256='${sha}'where source_url=${q(url(c.trade_date,kind))};`;
+  let importer,editor;
+  if(replacementFirst){
+   editor=sqlSession(f,`recovery_import_cache_editor_first_${process.pid}`);sessions.push(editor);editor.write(`begin;${replace}select 'REPLACEMENT_HELD';`);await waitDatabaseEvidence(f,editor,()=>editor.output.includes('REPLACEMENT_HELD'),'Actual replacement body and hash must be held uncommitted');
+   importer=sqlSession(f,`recovery_import_cache_waits_${process.pid}`);sessions.push(importer);importer.end('set role service_role;'+commit(c));await waitDatabaseEvidence(f,importer,()=>observedLock(f,importer),'Import must wait for exact cached evidence replacement');editor.end('commit;');assert.equal((await editor.done).code,0);const imported=await importer.done;assert.notEqual(imported.code,0);assert.match(imported.errors,kind==='summary'?/Source evidence missing/:/Shares evidence changed/);
+   assert.equal(sql("select count(*)from public.market_eod_prices where trade_date='2026-11-05'",f.env),'0');assert.equal(sql("select count(*)from public.market_verified_sessions where trade_date='2026-11-05'",f.env),'0');assert.equal(sql("select count(*)from public.market_recovery_results where trade_date='2026-11-05'",f.env),'0');
+  }else{
+   const blocker=sqlSession(f,`recovery_import_cache_unique_${process.pid}`);sessions.push(blocker);blocker.write("begin;insert into public.market_instruments(market,symbol,currency,name)values('NGX','ALPHA','NGN','SYNTHETIC ALPHA PLC');select 'UNIQUE_HELD';");await waitDatabaseEvidence(f,blocker,()=>blocker.output.includes('UNIQUE_HELD'),'Unique insertion must block price publication after source locks');
+   importer=sqlSession(f,`recovery_import_cache_holds_${process.pid}`);sessions.push(importer);importer.end('set role service_role;'+commit(c));await waitDatabaseEvidence(f,importer,()=>observedLock(f,importer),'Import must reach real instrument uniqueness wait while holding both source rows');
+   editor=sqlSession(f,`recovery_import_cache_editor_waits_${process.pid}`);sessions.push(editor);editor.end(replace);await waitDatabaseEvidence(f,editor,()=>observedLock(f,editor),'Real body and hash replacement must wait behind import source-row share lock');
+   assert.equal(sql(`select exists(select 1 from pg_stat_activity a where application_name=${q(importer.name)}and a.pid=any(pg_blocking_pids((select pid from pg_stat_activity where application_name=${q(editor.name)}))))`,f.env),'t','Importer itself must block cache replacement');
+   assert.equal(sql("select count(*)from public.market_verified_sessions where trade_date='2026-11-05'",f.env),'0');blocker.end('commit;');assert.equal((await blocker.done).code,0);const imported=await importer.done;assert.equal(imported.code,0,imported.errors);assert.equal(imported.output.trim(),'2');assert.equal((await editor.done).code,0);
+   assert.equal(sql("select row_count from public.market_verified_sessions where trade_date='2026-11-05'",f.env),'2');assert.equal(sql("select status from public.market_recovery_dates where trade_date='2026-11-05'",f.env),'verified');
+  }
+  assert.equal(sql(`select body_sha256='${sha}'and pg_catalog.encode(pg_catalog.sha256(pg_catalog.decode(body_base64,'base64')),'hex')='${sha}'from public.market_document_cache where source_url=${q(url(c.trade_date,kind))}`,f.env),'t','Both replacement bytes and matching hash actually committed');assert.equal(attemptsSnapshot(f),attempts);assert.equal(oldSnapshot(f),original);assert.equal(sql("select count(*)from public.market_ngx_request_history where kind='recovery'",f.env),'3');
+ }finally{for(const session of sessions)await session.stop();f.close();}}
+});
+test('final import requires both exact cache rows to be locked before any publication',{skip:!enabled},()=>{
+ for(const kind of['summary','shares']){const f=fixture();try{const c=readyImport(f);sql(`delete from public.market_document_cache where source_url=${q(url(c.trade_date,kind))}`,f.env);rejects('set role service_role;'+commit(c),f.env,/Source evidence missing/);assert.equal(sql("select count(*)from public.market_eod_prices where trade_date='2026-11-05'",f.env),'0');assert.equal(sql('select count(*)from public.market_verified_sessions',f.env),'0');}finally{f.close();}}
+});

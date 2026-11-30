@@ -280,7 +280,7 @@ grant execute on function public.market_recovery_checkpoint(date,uuid,text,jsonb
 
 create function public.market_recovery_import(p_date date,p_token uuid,p_records jsonb) returns integer
 language plpgsql security definer set search_path='' as $$
-declare t public.market_recovery_dates; ids jsonb; item jsonb; n integer; preexisting integer; url text; calendar_row public.market_calendar;
+declare t public.market_recovery_dates; ids jsonb; item jsonb; n integer; preexisting integer; url text; calendar_row public.market_calendar; evidence_rows integer;
 begin
  t:=public.market_recovery_live(p_date,p_token);
  if t.step<>'import'then raise exception'Invalid recovery step';end if;
@@ -293,12 +293,20 @@ begin
  if not calendar_row.is_trading_day or not exists(
   select 1 from public.market_recovery_run where calendar_snapshot @>jsonb_build_array(to_jsonb(calendar_row))
  ) then raise exception 'Calendar conflict'; end if;
+ -- Lock both exact source rows in URL order before rechecking either body.
+ -- Hold the locks through publication: a replacement commits before validation
+ -- or waits until the accepted price/session/proof transaction has committed.
+ url:='https://doclib.ngxgroup.com/DownloadsContent/DAILY%20SUMMARY%20FOR%20'||to_char(p_date,'DD-MM-YYYY')||'.pdf';
+ perform 1 from public.market_document_cache where source_url in(
+  url,'https://doclib.ngxgroup.com/DownloadsContent/SHARES%20OUTSTANDING%20FOR%20'||to_char(p_date,'DD-MM-YYYY')||'.pdf'
+ )order by source_url for share;
+ get diagnostics evidence_rows=row_count;
+ if evidence_rows<>2 then raise exception'Source evidence missing';end if;
  ids:=t.identities;
  if not exists(select 1 from public.market_document_cache where source_url='https://doclib.ngxgroup.com/DownloadsContent/SHARES%20OUTSTANDING%20FOR%20'||to_char(p_date,'DD-MM-YYYY')||'.pdf'and body_sha256=t.shares_sha256 and pg_catalog.encode(pg_catalog.sha256(pg_catalog.decode(body_base64,'base64')),'hex')=t.shares_sha256)then raise exception'Shares evidence changed';end if;
  if ids is null or jsonb_typeof(p_records)<>'array' then raise exception 'Identity evidence missing'; end if;
  n:=jsonb_array_length(p_records);
  if n not between 1 and 2000 or n<>jsonb_array_length(ids) or n<>(select count(distinct x->>'symbol') from jsonb_array_elements(p_records) x) then raise exception 'Incomplete universe'; end if;
- url:='https://doclib.ngxgroup.com/DownloadsContent/DAILY%20SUMMARY%20FOR%20'||to_char(p_date,'DD-MM-YYYY')||'.pdf';
  if not exists(select 1 from public.market_document_cache where source_url=url and body_sha256=t.summary_sha256 and pg_catalog.encode(pg_catalog.sha256(pg_catalog.decode(body_base64,'base64')),'hex')=t.summary_sha256) then raise exception 'Source evidence missing'; end if;
  if exists(select 1 from public.market_eod_prices p where p.market='NGX' and p.trade_date=p_date and not exists(select 1 from jsonb_array_elements(p_records) x where x->>'symbol'=p.symbol)) then raise exception 'Conflicting historical universe'; end if;
  select count(*) into preexisting from public.market_eod_prices where market='NGX' and trade_date=p_date;
