@@ -6,3 +6,6 @@ f97e9577351c96e805c164597adce62437c98652:.env.example:generic-api-key:16
 
 # Historical false positive: public authenticated-UI acceptance prose, not a credential.
 8d4518f22cd2264069a1fcd7e7be5371b2383c8f:specs/data-readiness.md:generic-api-key:110
+
+# Squash-merge false positive: the same public authenticated-UI acceptance prose.
+e3cb4fc1b9c23fcd982e540a9dbbee4e6437bc50:specs/data-readiness.md:generic-api-key:110
