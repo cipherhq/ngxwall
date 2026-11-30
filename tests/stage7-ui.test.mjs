@@ -33,7 +33,7 @@ export function harness(f=fixture()){
  '@/lib/outcomes/queries':{getVetoState:async()=>({unavailable:true}),getOutcomeScorecard:async()=>({unavailable:false,similar:null,asOf:null,policyVersion:'fixture',mature:0,counts:{target:0,stop:0,horizon:0,pending:0,unfilled:0,incomplete:0},items:[],targetHitRate:null,averageGrossReturnPct:null})},
  '@/lib/signals/policy.mjs':{MACRO_IMPACT_MAP:[]},
  };
- function load(path){if(cache.has(path))return cache.get(path);const source=ts.transpileModule(readFileSync(new URL('../'+path,import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022,esModuleInterop:true}}).outputText;const exports={};cache.set(path,exports);const resolve=name=>{if(name==='@/lib/refresh/read-state')return {refreshReadFailed(){}};if(name==='@/lib/refresh/server')return {withRefreshReceipt:page=>page};if(name==='@/components/auto-refresh')return {RefreshForm:'form',RefreshToolbar:()=>null};
+ function load(path){if(cache.has(path))return cache.get(path);const source=ts.transpileModule(readFileSync(new URL('../'+path,import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022,esModuleInterop:true}}).outputText;const exports={};cache.set(path,exports);const resolve=name=>{
  if(name in deps)return deps[name];
  if(name==='./navigation.mjs')return {personalNavigation,navigationCurrent};
  if(name==='./empty-copy.mjs')return {emptyCopy:(what,source)=>`${what}. Data appears once ${source} connected.`};

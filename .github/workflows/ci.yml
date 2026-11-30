@@ -46,12 +46,6 @@ jobs:
       - name: Require RLS in migrations
         if: steps.changes.outputs.docs_only != 'true'
         run: python3 scripts/check_migration_rls.py
-      - name: Install isolated browser-test runtime
-        if: steps.changes.outputs.docs_only != 'true'
-        run: npx --no-install playwright install --with-deps chromium
-      - name: Verify production-mode refresh browser lifecycle
-        if: steps.changes.outputs.docs_only != 'true'
-        run: xvfb-run -a npm run test:browser
   secrets:
     name: secrets
     runs-on: ubuntu-latest

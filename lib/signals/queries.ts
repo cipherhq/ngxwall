@@ -1,5 +1,4 @@
 import 'server-only';
-import {refreshReadFailed} from '@/lib/refresh/read-state';
 import {cache} from 'react';
 import {unstable_noStore as noStore} from 'next/cache';
 import {requireUser} from '@/lib/auth/session';
@@ -63,7 +62,7 @@ export async function readSignalsForJob(now=new Date(),base?:PublicMarket):Promi
   }
   const common={calendar:calendar as CalendarRow[],sources:(sources.data??[]) as SignalSource[],houseRules:house.data?.[0]?validateRules(house.data[0].rules):{...DEFAULT_RULES},houseRevision:house.data?.[0]?.revision??0,now};
   return {houseRevision:house.data?.[0]?.revision??0,signals:market.prices.map(stock=>computeSignal({...stock,stale:stock.stale||!histories.get(stock.symbol)?.some(row=>row.trade_date===stock.tradeDate&&Number(row.close)===stock.price&&Number(row.volume)===stock.volume)},{...common,history:histories.get(stock.symbol)??[],fundamentals:fundamentalRows.get(stock.symbol)??[],tags:tickerTags.get(stock.symbol)??[],articles:tickerArticles.get(stock.symbol)??[]})),unavailable:false,market};
- }catch{refreshReadFailed(true);console.error('Stored signals unavailable');return failure;}
+ }catch{console.error('Stored signals unavailable');return failure;}
 }
 export async function getSignal(symbol:string):Promise<StockSignal|null>{
  await requireUser();if(!/^[A-Z0-9][A-Z0-9.-]{0,19}$/.test(symbol))return null;
@@ -106,5 +105,5 @@ export async function getChartEvidence(symbol:string,fromDate:string,toDate:stri
   // This projection retains old, low-confidence and uncorroborated stories;
   // their separate eligibility/reason fields still explain scoring exclusions.
   return {evidence:newsContribution(symbol,displayed,[...latest.values()],sources as SignalSource[],now).evidence,unavailable:false};
- }catch{refreshReadFailed(true);console.error('Stored chart evidence unavailable');return failure;}
+ }catch{console.error('Stored chart evidence unavailable');return failure;}
 }

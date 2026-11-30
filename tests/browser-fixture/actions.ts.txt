@@ -1,4 +1,0 @@
- 'use server';
-import {revalidatePath} from 'next/cache';
-import {state} from '@/fixture/state';
-export async function saveFixture(form:FormData){const s=state();s.saving=true;try{await new Promise(resolve=>setTimeout(resolve,1200));s.value=String(form.get('note')??'');s.saves++;}finally{s.saving=false;}revalidatePath('/alerts');}
