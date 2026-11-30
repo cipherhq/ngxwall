@@ -1,6 +1,7 @@
 import 'server-only';
 import {adminClient} from '@/lib/auth/supabase';
 import {importOfficialEod,NgxDeferredError} from './official';
+import {emitAlert} from '@/lib/alerts';
 import {officialSummaryUrl} from './official-parser.mjs';
 
 /** Trusted dispatch may resume due daily work without consuming another slot.
@@ -20,7 +21,8 @@ export async function resumeDailyNgx():Promise<boolean> {
  } catch(error) {
   if(error instanceof NgxDeferredError) return true;
   const done=await db.rpc('market_finish_scheduler_slot',{p_trade_date:row.trade_date,p_slot:row.slot,p_token:row.token,p_status:'failed',p_source_url:officialSummaryUrl(row.trade_date)});
-  if(done.error) throw new Error('Daily completion unavailable');
+  if(done.error || done.data!==true) throw new Error('Daily completion unavailable');
+  await emitAlert({kind:'price_import_failed',detail:'The latest NGX price import failed.'});
  }
  return true;
 }

@@ -73,10 +73,10 @@ test('trusted GET requires strong secret, rejects caller controls and cannot cre
 
 class Deferred extends Error {code='ngx_deferred';}
 function continuationFixture() {
- const state={claim:[{trade_date:'2026-11-27',slot:'16:30',token:'fenced-token'}],outcome:146,error:null,rpcs:[],imports:[]};
- const db={rpc:async(name,args)=>{state.rpcs.push([name,args]);return name==='market_claim_daily_continuation'?{data:state.claim,error:null}:{data:true,error:null};}};
+ const state={claim:[{trade_date:'2026-11-27',slot:'16:30',token:'fenced-token'}],outcome:146,error:null,rpcs:[],imports:[],alerts:[],finish:true};
+ const db={rpc:async(name,args)=>{state.rpcs.push([name,args]);return name==='market_claim_daily_continuation'?{data:state.claim,error:null}:{data:state.finish,error:null};}};
  const loaded=load('lib/market/daily-continuation.ts',{
-  'server-only':{},'@/lib/auth/supabase':{adminClient:()=>db},'./official':{NgxDeferredError:Deferred,importOfficialEod:async(...args)=>{state.imports.push(args);if(state.error)throw state.error;return state.outcome;}},'./official-parser.mjs':{officialSummaryUrl},
+  'server-only':{},'@/lib/alerts':{emitAlert:async event=>{state.alerts.push(event);return true;}},'@/lib/auth/supabase':{adminClient:()=>db},'./official':{NgxDeferredError:Deferred,importOfficialEod:async(...args)=>{state.imports.push(args);if(state.error)throw state.error;return state.outcome;}},'./official-parser.mjs':{officialSummaryUrl},
  });
  return {state,resume:loaded.resumeDailyNgx};
 }
@@ -159,3 +159,6 @@ test('legacy summary cache alone, partial dates and wrong-date source proof neve
  state.missing=false;state.rows=[];assert.equal(await helper(date),null);
  state.text=state.text.replace('as of 20/11/2026','as of 19/11/2026');assert.equal(await helper(date),null);
 });
+
+
+test('daily real failure emits one bounded price alert only after successful fenced completion',async()=>{const{state,resume}=continuationFixture();state.error=Error('RAW_PRIVATE_NETWORK_DIAGNOSTIC');assert.equal(await resume(),true);assert.equal(state.alerts.length,1);assert.equal(state.alerts[0].kind,'price_import_failed');assert.equal(state.alerts[0].detail,'The latest NGX price import failed.');assert.doesNotMatch(JSON.stringify(state.alerts),/RAW_PRIVATE/);state.alerts=[];state.finish=false;await assert.rejects(resume(),/Daily completion unavailable/);assert.deepEqual(state.alerts,[]);});
