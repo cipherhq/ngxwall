@@ -19,6 +19,25 @@ export async function startHistoryBackfill(ownerId:string):Promise<string> {
  return result.data;
 }
 
+/** Explicit owner recovery reads only the already admitted dated documents.
+ * The database independently checks the exact reviewed name/date evidence,
+ * preserved attempts and immutable audit before requeueing the import step. */
+export async function recoverHistoryIdentity(ownerId:string,date:string):Promise<boolean> {
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('Invalid recovery date');
+ const [summary,shares]=await Promise.all([
+  documentCacheReader.get(officialSummaryUrl(date)),documentCacheReader.get(officialSharesUrl(date)),
+ ]);
+ if(!summary || !shares) throw new Error('Cached recovery evidence unavailable');
+ const universe=parseOfficialShares(await extractOfficialPages(shares.body),date);
+ const identities=[...universe.names.entries()].map(([name,matches])=>({name,symbol:matches[0].symbol}));
+ const {records}=parseHistoricalSummary(officialSummaryText(await extractOfficialPages(summary.body)),date,{reportDate:date,sourceUrl:officialSharesUrl(date),bodySha256:digest(shares.body),identities});
+ const recovered=await adminClient().rpc('market_history_recover_identity',{
+  p_owner:ownerId,p_date:date,p_records:records,p_summary_sha:digest(summary.body),p_shares_sha:digest(shares.body),
+ });
+ if(recovered.error || typeof recovered.data!=='boolean') throw new Error('History recovery unavailable');
+ return recovered.data;
+}
+
 /** Legacy loaded sessions can avoid an outbound request only when two exact
  * dated, hash-checked source documents fully parse and the complete stored
  * price set equals every raw source field. Cache presence alone proves nothing. */
