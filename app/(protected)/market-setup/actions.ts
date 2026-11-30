@@ -46,3 +46,9 @@ export async function loadInitialIndices():Promise<void>{
  try{const{bootstrapNgxIndices}=await import('@/lib/market-strip/bootstrap');status=(await bootstrapNgxIndices(user.id)).status;}catch{status='unavailable';}
  redirect(`/market-setup?bootstrap=${status}`);
 }
+
+export async function recoverInitialIndices():Promise<void>{
+ const user=await requireOwner();let success=false;
+ try{const{recoverSavedIndices}=await import('@/lib/market-strip/recovery');success=await recoverSavedIndices(user.id);}catch{success=false;}
+ redirect(`/market-setup?recovery=${success?'success':'unavailable'}`);
+}

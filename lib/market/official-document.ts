@@ -6,9 +6,9 @@ import type { SharesItem } from './official-shares-parser.mjs';
 export async function extractOfficialPages(bytes:Uint8Array):Promise<SharesItem[][]> {
   if (!(bytes instanceof Uint8Array) || bytes.length<5 || bytes.length>15_000_000) throw new Error('Invalid NGX document');
   const {getDocument}=await import('pdfjs-dist/legacy/build/pdf.mjs');
-  const task=getDocument({data:bytes.slice(),disableFontFace:true,useSystemFonts:false,stopAtErrors:true,standardFontDataUrl:join(process.cwd(),'node_modules/pdfjs-dist/standard_fonts/')});
-  const pdf=await task.promise;
+  const task=getDocument({data:new Uint8Array(bytes),disableFontFace:true,useSystemFonts:false,stopAtErrors:true,standardFontDataUrl:join(process.cwd(),'node_modules/pdfjs-dist/standard_fonts/')});
   try {
+    const pdf=await task.promise;
     if(pdf.numPages<1 || pdf.numPages>60) throw new Error('Invalid NGX page count');
     const pages:SharesItem[][]=[];
     for(let n=1;n<=pdf.numPages;n++) {
