@@ -1,0 +1,4 @@
+import {control,snapshot} from '@/fixture/state';
+export const dynamic='force-dynamic';
+export async function GET(){return Response.json(snapshot(),{headers:{'cache-control':'no-store'}});}
+export async function POST(request:Request){return Response.json(control(await request.json()),{headers:{'cache-control':'no-store'}});}
