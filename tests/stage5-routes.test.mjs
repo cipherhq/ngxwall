@@ -10,6 +10,7 @@ function fixture(){const state={owner:false,authorized:false,paperFail:false,dai
  '@/lib/auth/supabase':{appOrigin:()=> 'https://ngxwall.vercel.app'},
  '@/lib/market/scheduler-auth.mjs':{isSchedulerAuthorized:()=>state.authorized},
  '@/lib/market/daily-continuation':{resumeDailyNgx:async()=>{state.calls.push('daily');state.now+=30000;if(state.dailyFail)throw Error('private daily diagnostic');return true;}},
+ '@/lib/market-strip/runner':{runDailyStrip:async deadline=>{state.stripDeadline=deadline;return [];}},
  '@/lib/paper/engine':{runPaperJobs:async()=>{state.calls.push('paper');if(state.paperFail)throw Error('private diagnostic');return{status:'processed'}}},
  '@/lib/performance/jobs':{runPerformanceJobs:async()=>{state.calls.push('performance');return{status:'processed'};}},
  '@/lib/reports/runner':{runForecastJob:async(trigger,deadline)=>{state.forecastDeadline=deadline;state.calls.push(`forecast:${trigger}`);return{status:'reported'}}},
@@ -41,7 +42,7 @@ test('included dispatch resumes daily first, preserves original Forecast deadlin
  const route=load('app/api/internal/stage5/route.ts',deps,{Date:Clock});
  assert.equal(route.maxDuration,60);const result=await route.GET(request());assert.equal(result.status,undefined);
  assert.deepEqual(state.calls,['daily','paper','forecast:scheduled','performance']);
- assert.equal(state.forecastDeadline,56000);assert.equal(state.now,31000);
+ assert.equal(state.forecastDeadline,56000);assert.equal(state.stripDeadline,46000);assert.equal(state.now,31000);
  assert.equal(state.calls.some(call=>typeof call==='string'&&call.includes('history')),false);
  // The loader rejects any undeclared dependency: history start/resume imports
  // cannot silently enter the standing scheduled dispatch.

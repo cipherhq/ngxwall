@@ -28,3 +28,21 @@ export async function setCollectionEnabled(form:FormData):Promise<void> {
  } catch { redirect('/market-setup?collection=error'); }
  redirect(outcome==='draining'?'/market-setup?collection=draining':'/market-setup?collection=saved');
 }
+
+export async function setStripSource(form:FormData):Promise<void>{
+ const deadlineAt=Date.now()+45000,user=await requireOwner();
+ const source=form.get('source'),enabled=form.get('enabled');
+ try{
+  if(typeof source!=='string'||!['ngx','nfem','ntb','nbs','eia'].includes(source)||!['true','false'].includes(String(enabled)))throw Error('Invalid source');
+  const saved=await adminClient().rpc('strip_set_source',{p_actor:user.id,p_source:source,p_enabled:enabled==='true'});
+  if(saved.error||saved.data!==true)throw Error('Source setting unavailable');
+  if(enabled==='true'&&source!=='ngx'){const {runDailyStrip}=await import('@/lib/market-strip/runner');await runDailyStrip(deadlineAt,user.id);}
+ }catch{redirect('/market-setup?strip=error');}
+ redirect('/market-setup?strip=saved');
+}
+
+export async function loadInitialIndices():Promise<void>{
+ const user=await requireOwner();let status='unavailable';
+ try{const{bootstrapNgxIndices}=await import('@/lib/market-strip/bootstrap');status=(await bootstrapNgxIndices(user.id)).status;}catch{status='unavailable';}
+ redirect(`/market-setup?bootstrap=${status}`);
+}

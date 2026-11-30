@@ -1,6 +1,7 @@
 import 'server-only';
 import {adminClient} from '@/lib/auth/supabase';
-import {importOfficialEod,NgxDeferredError} from './official';
+import {NgxDeferredError} from './official';
+import {importDailyBundle} from '@/lib/market-strip/ngx-bundle';
 import {emitAlert} from '@/lib/alerts';
 import {officialSummaryUrl} from './official-parser.mjs';
 
@@ -13,7 +14,7 @@ export async function resumeDailyNgx():Promise<boolean> {
  const row=Array.isArray(claim.data)?claim.data[0]:null;
  if(!row) return false;
  try {
-  const result=await importOfficialEod(row.trade_date,row.slot,row.token);
+  const result=await importDailyBundle(row.trade_date,row.slot,row.token);
   if(result==='no_session') {
    const done=await db.rpc('market_finish_scheduler_slot',{p_trade_date:row.trade_date,p_slot:row.slot,p_token:row.token,p_status:'no_session',p_source_url:officialSummaryUrl(row.trade_date)});
    if(done.error || done.data!==true) throw new Error('Daily completion rejected');

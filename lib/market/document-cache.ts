@@ -1,4 +1,5 @@
 import 'server-only';
+import {authorizeNgxUrl} from './ngx-policy';
 import { adminClient } from '@/lib/auth/supabase';
 import { createHash } from 'node:crypto';
 import type { NgxDocument, NgxDocumentCache } from './download.mjs';
@@ -19,6 +20,7 @@ export const documentCacheReader = {
 
 export function documentCacheForPermit(token:string):NgxDocumentCache {
   return { ...documentCacheReader, async admit(url:string) {
+    if(!await authorizeNgxUrl(token,url))return false;
     const {data,error} = await adminClient().rpc('market_admit_ngx_document',{p_token:token,p_url:url});
     return !error && data===token;
   }, async put(url:string,entry:NgxDocument) {
