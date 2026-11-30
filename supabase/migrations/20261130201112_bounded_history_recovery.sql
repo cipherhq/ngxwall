@@ -249,12 +249,19 @@ grant execute on function public.market_recovery_checkpoint(date,uuid,text,jsonb
 
 create function public.market_recovery_import(p_date date,p_token uuid,p_records jsonb) returns integer
 language plpgsql security definer set search_path='' as $$
-declare t public.market_recovery_dates; ids jsonb; item jsonb; n integer; preexisting integer; url text;
+declare t public.market_recovery_dates; ids jsonb; item jsonb; n integer; preexisting integer; url text; calendar_row public.market_calendar;
 begin
  t:=public.market_recovery_live(p_date,p_token);
  if t.step<>'import'then raise exception'Invalid recovery step';end if;
  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('ngx-price:'||p_date::text,0));
- if not exists(select 1 from public.market_calendar where market='NGX' and calendar_date=p_date and is_trading_day) then raise exception 'Calendar conflict'; end if;
+ -- Hold the exact calendar row through all price/proof writes. A concurrent
+ -- owner holiday edit must serialize before validation or after publication.
+ select * into calendar_row from public.market_calendar
+ where market='NGX' and calendar_date=p_date for share;
+ if not found then raise exception 'Calendar conflict'; end if;
+ if not calendar_row.is_trading_day or not exists(
+  select 1 from public.market_recovery_run where calendar_snapshot @>jsonb_build_array(to_jsonb(calendar_row))
+ ) then raise exception 'Calendar conflict'; end if;
  ids:=t.identities;
  if not exists(select 1 from public.market_document_cache where source_url='https://doclib.ngxgroup.com/DownloadsContent/SHARES%20OUTSTANDING%20FOR%20'||to_char(p_date,'DD-MM-YYYY')||'.pdf'and body_sha256=t.shares_sha256 and pg_catalog.encode(pg_catalog.sha256(pg_catalog.decode(body_base64,'base64')),'hex')=t.shares_sha256)then raise exception'Shares evidence changed';end if;
  if ids is null or jsonb_typeof(p_records)<>'array' then raise exception 'Identity evidence missing'; end if;

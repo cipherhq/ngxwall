@@ -89,3 +89,50 @@ test('five fixed document budgets admit exactly15 lifetime starts at most; no re
  assert.equal(sql("select count(*)from public.market_ngx_request_history where kind='recovery'",f.env),'15');assert.equal(sql('select count(*)from public.market_recovery_results',f.env),'3');
  }finally{f.close();}});
 test('allthree actual dates repair only supported20/50 windows; annual and issuer-specific missinginputs remain unavailable',{skip:!enabled},()=>{const f=fixture();try{sql(readFileSync(new URL('../supabase/tests/history_recovery_metrics.sql',import.meta.url),'utf8'),f.env);}finally{f.close();}});
+
+// Real concurrent PostgreSQL sessions. The test waits for observed row/unique-key
+// lock contention, never assumes that an arbitrary sleep means a lock was held.
+function sqlSession(f,name){
+ const child=spawn('psql',['-X','-qAt','-v','ON_ERROR_STOP=1'],{env:{...f.env,PGAPPNAME:name}});let output='',errors='',exited=false;
+ child.stdout.on('data',v=>{output+=v;});child.stderr.on('data',v=>{errors+=v;});
+ const done=new Promise((resolve,reject)=>{child.on('error',reject);child.on('close',code=>{exited=true;resolve({code,output,errors});});});
+ return{child,name,done,write:s=>child.stdin.write(s+'\n'),end:s=>child.stdin.end(s+'\n'),get output(){return output;},get exited(){return exited;},stop:async()=>{if(!exited)child.kill('SIGTERM');await done;}};
+}
+async function waitDatabaseEvidence(f,session,predicate,message){
+ const deadline=Date.now()+5000;
+ while(Date.now()<deadline){
+  if(predicate())return;
+  if(session.exited)assert.fail(`${message}: session exited before database evidence: ${JSON.stringify(await session.done)}`);
+  await new Promise(resolve=>setTimeout(resolve,10));
+ }
+ assert.fail(message+' (no qualifying database evidence within five seconds)');
+}
+const observedLock=(f,s)=>sql(`select exists(select 1 from pg_stat_activity where datname=current_database()and application_name=${q(s.name)}and wait_event_type='Lock');`,f.env)==='t';
+test('calendar edit before import lock commits first and recovery rejects frozen-calendar drift with zero publication',{skip:!enabled},async()=>{
+ const f=fixture(),sessions=[];try{
+  const c=readyImport(f),before=oldSnapshot(f),editor=sqlSession(f,`recovery_calendar_first_${process.pid}`);sessions.push(editor);
+  editor.write("begin;set role service_role;select public.market_set_holiday('2026-11-05',true,'Synthetic edit before recovery calendar lock');select 'EDIT_HELD';");
+  await waitDatabaseEvidence(f,editor,()=>editor.output.includes('EDIT_HELD'),'Owner holiday edit must hold its uncommitted calendar row');
+  const importer=sqlSession(f,`recovery_import_waits_calendar_${process.pid}`);sessions.push(importer);importer.end('set role service_role;'+commit(c));
+  await waitDatabaseEvidence(f,importer,()=>observedLock(f,importer),'Recovery import must wait on the uncommitted owner calendar row');
+  editor.end('commit;');assert.equal((await editor.done).code,0);
+  const imported=await importer.done;assert.notEqual(imported.code,0);assert.match(imported.errors,/Calendar conflict/);
+  assert.equal(sql("select is_trading_day from public.market_calendar where market='NGX'and calendar_date='2026-11-05'",f.env),'f');
+  assert.equal(sql("select count(*)from public.market_eod_prices where trade_date='2026-11-05'",f.env),'0');assert.equal(sql("select count(*)from public.market_verified_sessions where trade_date='2026-11-05'",f.env),'0');assert.equal(sql("select count(*)from public.market_recovery_results where trade_date='2026-11-05'",f.env),'0');assert.equal(oldSnapshot(f),before);
+ }finally{for(const session of sessions)await session.stop();f.close();}
+});
+test('calendar edit during blocked import waits for publication transaction, then linearizes after it',{skip:!enabled},async()=>{
+ const f=fixture(),sessions=[];try{
+  const c=readyImport(f),before=oldSnapshot(f),blocker=sqlSession(f,`recovery_unique_blocker_${process.pid}`);sessions.push(blocker);
+  blocker.write("begin;insert into public.market_instruments(market,symbol,currency,name)values('NGX','ALPHA','NGN','SYNTHETIC ALPHA PLC');select 'UNIQUE_HELD';");
+  await waitDatabaseEvidence(f,blocker,()=>blocker.output.includes('UNIQUE_HELD'),'Synthetic instrument insertion must remain uncommitted');
+  const importer=sqlSession(f,`recovery_import_holds_calendar_${process.pid}`);sessions.push(importer);importer.end('set role service_role;'+commit(c));
+  await waitDatabaseEvidence(f,importer,()=>observedLock(f,importer),'Recovery import must reach the controlled instrument uniqueness wait');
+  const editor=sqlSession(f,`recovery_calendar_waits_import_${process.pid}`);sessions.push(editor);editor.end("set role service_role;select public.market_set_holiday('2026-11-05',true,'Synthetic edit during blocked recovery publication');");
+  await waitDatabaseEvidence(f,editor,()=>observedLock(f,editor),'Concurrent owner holiday edit must wait on recovery calendar FOR SHARE');
+  assert.equal(observedLock(f,importer),true);assert.equal(sql("select is_trading_day from public.market_calendar where market='NGX'and calendar_date='2026-11-05'",f.env),'t');assert.equal(sql("select count(*)from public.market_verified_sessions where trade_date='2026-11-05'",f.env),'0');
+  blocker.end('commit;');assert.equal((await blocker.done).code,0);
+  const imported=await importer.done;assert.equal(imported.code,0,imported.errors);assert.equal(imported.output.trim(),'2');const edited=await editor.done;assert.equal(edited.code,0,edited.errors);
+  assert.equal(sql("select row_count from public.market_verified_sessions where trade_date='2026-11-05'",f.env),'2');assert.equal(sql("select status from public.market_recovery_dates where trade_date='2026-11-05'",f.env),'verified');assert.equal(sql("select is_trading_day from public.market_calendar where market='NGX'and calendar_date='2026-11-05'",f.env),'f');assert.equal(oldSnapshot(f),before);
+ }finally{for(const session of sessions)await session.stop();f.close();}
+});
