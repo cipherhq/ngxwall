@@ -61,11 +61,11 @@ begin
  where b.singleton and b.status='failed'and b.requests_used=1
  and d.source_url='https://doclib.ngxgroup.com/DownloadsContent/COVERPAGE%20FOR%20'||to_char(b.trade_date,'DD-MM-YYYY')||'.pdf'
  and octet_length(pg_catalog.decode(c.body_base64,'base64'))between 5 and 15000000
- and substring(pg_catalog.decode(c.body_base64,'base64')from 1 for 5)=pg_catalog.decode('JVBERi0=','base64')
+ and substring(pg_catalog.decode(c.body_base64,'base64') from 1 for 5)=pg_catalog.decode('JVBERi0=','base64')
  and pg_catalog.encode(pg_catalog.sha256(pg_catalog.decode(c.body_base64,'base64')),'hex')=d.body_sha256;
 end $$;
-revoke all on function public.strip_ngx_recovery_snapshot(uuid)from public,anon,authenticated;
-grant execute on function public.strip_ngx_recovery_snapshot(uuid)to service_role;
+revoke all on function public.strip_ngx_recovery_snapshot(uuid) from public,anon,authenticated;
+grant execute on function public.strip_ngx_recovery_snapshot(uuid) to service_role;
 
 -- Atomic, offline publication under current owner/global/source/proof fences.
 create function public.strip_recover_ngx_bootstrap(p_actor uuid,p_revision bigint,p_request uuid,p_sha text,p_records jsonb)returns boolean
@@ -85,10 +85,10 @@ begin
  if not found then return false;end if;
  perform 1 from public.market_ngx_request_history where id=p_request and kind='bootstrap'and document='coverpage'and slot='bootstrap'and trade_date=b.trade_date for share;
  if not found then return false;end if;
- perform 1 from public.market_document_cache where source_url=url and body_sha256=p_sha and octet_length(pg_catalog.decode(body_base64,'base64'))between 5 and 15000000 and substring(pg_catalog.decode(body_base64,'base64')from 1 for 5)=pg_catalog.decode('JVBERi0=','base64') and pg_catalog.encode(pg_catalog.sha256(pg_catalog.decode(body_base64,'base64')),'hex')=p_sha for share;
+ perform 1 from public.market_document_cache where source_url=url and body_sha256=p_sha and octet_length(pg_catalog.decode(body_base64,'base64'))between 5 and 15000000 and substring(pg_catalog.decode(body_base64,'base64') from 1 for 5)=pg_catalog.decode('JVBERi0=','base64') and pg_catalog.encode(pg_catalog.sha256(pg_catalog.decode(body_base64,'base64')),'hex')=p_sha for share;
  if not found then return false;end if;
  if p_records is null or jsonb_typeof(p_records)<>'array'or jsonb_array_length(p_records)<>2 then raise exception'Invalid recovered index pair';end if;
- if (select count(distinct x->>'series')from jsonb_array_elements(p_records)x where x->>'series'in('ngx_asi_price','ngx_30_price'))<>2
+ if (select count(distinct x->>'series') from jsonb_array_elements(p_records)x where x->>'series'in('ngx_asi_price','ngx_30_price'))<>2
  or exists(select 1 from jsonb_array_elements(p_records)x where jsonb_typeof(x)<>'object'or not(x?&array['series','value','observedOn','sourceUrl'])or exists(select 1 from jsonb_object_keys(x)k where k not in('series','value','observedOn','sourceUrl'))or x->>'observedOn'<>b.trade_date::text or x->>'sourceUrl'<>url)then raise exception'Invalid recovered index proof';end if;
  select *into existing from public.strip_ngx_recovery_audits where trade_date=b.trade_date;
  if found then
@@ -110,8 +110,8 @@ begin
  update public.app_operational_alerts set resolved_at=clock_timestamp()where strip_source_id='ngx'and resolved_at is null and detail='The one-time official NGX index check failed. No bootstrap retry is authorized.';
  return true;
 end $$;
-revoke all on function public.strip_recover_ngx_bootstrap(uuid,bigint,uuid,text,jsonb)from public,anon,authenticated;
-grant execute on function public.strip_recover_ngx_bootstrap(uuid,bigint,uuid,text,jsonb)to service_role;
+revoke all on function public.strip_recover_ngx_bootstrap(uuid,bigint,uuid,text,jsonb) from public,anon,authenticated;
+grant execute on function public.strip_recover_ngx_bootstrap(uuid,bigint,uuid,text,jsonb) to service_role;
 
 -- Resume never regenerates initial credit or the already-spent day's job.
 create or replace function public.strip_set_source(p_actor uuid,p_source text,p_enabled boolean)returns boolean
