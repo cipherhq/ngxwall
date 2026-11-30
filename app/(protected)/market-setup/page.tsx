@@ -1,18 +1,25 @@
 import {Card,PageHeading} from '@/components/market-ui';
 import {requireOwner} from '@/lib/auth/session';
-import {uploadSetup,setCollectionEnabled,setStripSource,loadInitialIndices} from './actions';
+import {uploadSetup,setCollectionEnabled,setStripSource,loadInitialIndices,recoverInitialIndices} from './actions';
 import Link from 'next/link';
 import {adminClient} from '@/lib/auth/supabase';
+import {watDate} from '@/lib/market/validation.mjs';
 export const dynamic='force-dynamic';
 export const maxDuration=60;
-export default async function MarketSetup({searchParams}:{searchParams:Promise<{status?:string;collection?:string;strip?:string;bootstrap?:string}>}) {
- await requireOwner();const {status,collection,strip,bootstrap}=await searchParams;
+export default async function MarketSetup({searchParams}:{searchParams:Promise<{status?:string;collection?:string;strip?:string;bootstrap?:string;recovery?:string}>}) {
+ const user=await requireOwner();const {status,collection,strip,bootstrap,recovery}=await searchParams;
  const initial=await adminClient().from('strip_ngx_bootstrap').select('trade_date,status,requests_used').maybeSingle();
+ const savedRecovery=await adminClient().from('strip_ngx_recovery_audits').select('trade_date').maybeSingle();
+ const recoveryProof=await adminClient().rpc('strip_ngx_recovery_snapshot',{p_actor:user.id});
+ const failedNbs=await adminClient().from('strip_jobs').select('status').eq('source_id','nbs').eq('job_date',watDate()).maybeSingle();
  const stripSources=await adminClient().from('strip_sources').select('id,enabled,stopped,error_category,last_success_at,initial_claim_available').order('id');
  const flag=await adminClient().rpc('market_ngx_collection_state');
  const valid=!flag.error && ['enabled','draining','stopped'].includes(flag.data);
  const collectionEnabled=valid && flag.data==='enabled';
  const indexSource=stripSources.data?.find(source=>source.id==='ngx');
+ const initialFailed=initial.data?.status==='failed'&&initial.data.requests_used===1;
+ const recovered=!savedRecovery.error&&Boolean(savedRecovery.data);
+ const canRecover=!recoveryProof.error&&Array.isArray(recoveryProof.data)&&recoveryProof.data.length===1&&!recovered;
  const canLoadIndices=collectionEnabled&&indexSource?.enabled===true&&!indexSource.stopped;
  return <><PageHeading eyebrow="MARKET DATA" title="Verified market setup" description="Provide verified NGX instrument mappings for automatic imports."/>
  <Card title="Automated NGX collection" kicker="Owner only">
@@ -24,7 +31,10 @@ export default async function MarketSetup({searchParams}:{searchParams:Promise<{
  </Card><Card title="Official market strip" kicker="Owner only · Private official observations">
  <p>Non-NGX sources check daily at 6:15 p.m. WAT. Enable and check admits each source’s first current-day check immediately, once. NGX indices share the existing daily price attempt and its two retry slots. Auction discount rates remain separate from portfolio return benchmarks.</p>
  {strip==='error'&&<p role="alert">The source setting or initial check could not be completed.</p>}{strip==='saved'&&<p role="status">Source setting saved. Check each source status and alerts for import results.</p>}
- {stripSources.error?<p role="alert">Source settings are unavailable.</p>:stripSources.data.map(source=><div key={source.id}><h3>{{ngx:'NGX indices',nfem:'CBN NFEM',ntb:'CBN 364-day T-bill',nbs:'NBS inflation',eia:'EIA Brent'}[source.id as 'ngx'|'nfem'|'ntb'|'nbs'|'eia']}</h3><p>{source.stopped?'Stopped':source.enabled?'Enabled':'Not activated'} · Last successful check: {source.last_success_at??'Not yet checked'}{source.error_category?' · Update failed':''}</p><form action={setStripSource}><input type="hidden" name="source" value={source.id}/><input type="hidden" name="enabled" value={source.enabled&&!source.stopped?'false':'true'}/><button type="submit">{source.enabled&&!source.stopped?'Stop collection':source.id==='ngx'?'Enable scheduled indices':source.initial_claim_available?'Enable and check':'Resume collection'}</button></form></div>)}
+ {stripSources.error?<p role="alert">Source settings are unavailable.</p>:stripSources.data.map(source=><div key={source.id}><h3>{{ngx:'NGX indices',nfem:'CBN NFEM',ntb:'CBN 364-day T-bill',nbs:'NBS inflation',eia:'EIA Brent'}[source.id as 'ngx'|'nfem'|'ntb'|'nbs'|'eia']}</h3><p>{source.stopped?'Stopped':source.enabled?'Enabled':'Not activated'} · Last successful check: {source.last_success_at??'Not yet checked'}{source.error_category?' · Update failed':''}</p>{source.id==='nbs'&&failedNbs.data?.status==='failed'&&source.stopped&&<p>The failed daily check cannot retry today. Resume on a later WAT day.</p>}{source.id==='ngx'&&initialFailed&&!recovered&&<p>Verify the saved initial indices before resuming scheduled collection.</p>}<form action={setStripSource}><input type="hidden" name="source" value={source.id}/><input type="hidden" name="enabled" value={source.enabled&&!source.stopped?'false':'true'}/><button type="submit" disabled={!(source.enabled&&!source.stopped)&&((source.id==='ngx'&&initialFailed&&!recovered)||(source.id==='nbs'&&failedNbs.data?.status==='failed'))}>{source.enabled&&!source.stopped?'Stop collection':source.id==='ngx'?'Enable scheduled indices':source.initial_claim_available?'Enable and check':'Resume collection'}</button></form></div>)}
+ {recovery==='success'&&<p role="status">Saved official indices verified. Collection remains stopped until explicitly resumed.</p>}{recovery==='unavailable'&&<p role="status">Saved index recovery is unavailable. No new source request was made.</p>}
+ {savedRecovery.data&&<p>Saved initial session verified: {savedRecovery.data.trade_date}. The original failed source attempt remains in history.</p>}
+ {canRecover&&<form action={recoverInitialIndices}><p>Process the exact saved initial document without another source request. Collection stays stopped.</p><button type="submit">Recover saved initial indices</button></form>}
  <h3>Initial NGX indices</h3><p>Load the latest completed session once. The request shares NGX collection controls and cannot retry a failed source request.</p>
  {bootstrap==='success'&&<p role="status">Initial official indices verified.</p>}{bootstrap==='failed'&&<p role="alert">The initial source check failed. No bootstrap retry is authorized. Check owner alerts.</p>}{(bootstrap==='deferred'||bootstrap==='unavailable')&&<p role="status">The initial check is waiting or temporarily unavailable. Check again shortly.</p>}
  {initial.error?<p role="alert">Initial index status is unavailable.</p>:initial.data?.status==='success'?<p>Initial session verified: {initial.data.trade_date}.</p>:initial.data?.status==='failed'?<p>The one-time initial request has ended. No retry is authorized.</p>:<form action={loadInitialIndices}>{!canLoadIndices&&<p>Enable NGX collection and the indices source before loading the initial session.</p>}<button type="submit" disabled={!canLoadIndices}>{initial.data?'Continue initial check':'Load initial indices once'}</button></form>}

@@ -1,0 +1,13 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync,writeFileSync,mkdtempSync,symlinkSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {pathToFileURL} from 'node:url';
+import ts from 'typescript';
+import {syntheticPdf,syntheticNbsZip,syntheticNbsCatalog} from '../scripts/pdf-fixtures.mjs';
+import {readNbsZipDocuments,parseNbsWorkbook,discoverNbsRelease} from '../lib/market-strip/parsers.mjs';
+async function adapter(){const dir=mkdtempSync(join(tmpdir(),'ngxwall-real-pdf-'));try{symlinkSync(join(process.cwd(),'node_modules'),join(dir,'node_modules'),'dir');const source=readFileSync(new URL('../lib/market/official-document.ts',import.meta.url),'utf8').replace("import 'server-only';",'');const compiled=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.ES2022,target:ts.ScriptTarget.ES2022}}).outputText;const file=join(dir,'adapter.mjs');writeFileSync(file,compiled);return{...(await import(pathToFileURL(file).href)),close:()=>rmSync(dir,{recursive:true,force:true})};}catch(e){rmSync(dir,{recursive:true,force:true});throw e;}}
+test('real compiled PDF adapter accepts Buffer views and plain Uint8Array without detaching caller storage',async()=>{const a=await adapter();try{const pdf=syntheticPdf(),wrapped=Buffer.concat([Buffer.from('padding'),pdf,Buffer.from('tail')]),view=wrapped.subarray(7,7+pdf.length),plain=new Uint8Array(pdf);for(const bytes of[view,plain]){const before=Buffer.from(bytes);const text=a.officialSummaryText(await a.extractOfficialPages(bytes));assert.match(text,/October 2026/);assert.match(text,/12\.34%/);assert.deepEqual(Buffer.from(bytes),before);}}finally{a.close();}});
+test('actual ZIP-produced Buffer traverses real shared PDF.js adapter before workbook/PDF validation',async()=>{const a=await adapter();try{const documents=readNbsZipDocuments(syntheticNbsZip());assert.equal(Buffer.isBuffer(documents.pdf),true);const text=a.officialSummaryText(await a.extractOfficialPages(documents.pdf));const rows=parseNbsWorkbook(documents.xlsx,discoverNbsRelease(syntheticNbsCatalog,'2026-11-27'),text,'2026-11-27');assert.equal(rows[0].value,'12.34');}finally{a.close();}});
+test('shared PDF adapter keeps existing minimum, maximum and malformed-document bounds',async()=>{const a=await adapter();try{await assert.rejects(a.extractOfficialPages(new Uint8Array(4)),/Invalid NGX document/);await assert.rejects(a.extractOfficialPages(new Uint8Array(15_000_001)),/Invalid NGX document/);await assert.rejects(a.extractOfficialPages(Buffer.from('%PDF-broken')));}finally{a.close();}});
