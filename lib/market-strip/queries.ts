@@ -1,5 +1,4 @@
 import 'server-only';
-import {refreshReadFailed} from '@/lib/refresh/read-state';
 import {unstable_noStore as noStore} from 'next/cache';
 import {requireUser} from '@/lib/auth/session';
 import {adminClient} from '@/lib/auth/supabase';
@@ -15,5 +14,5 @@ export async function getMarketStrip(){
   const ngxEnabled=collection.data.enabled;
   const states=(sources.data as StripSource[]).map(source=>source.id==='ngx'&&!ngxEnabled?{...source,stopped:true}:source);
   return buildStrip(values.data as StripObservation[],states,calendar.data,now);
- }catch{refreshReadFailed(true);console.error('Official strip read unavailable');return buildStrip([],[],[],new Date(),true);}
+ }catch{console.error('Official strip read unavailable');return buildStrip([],[],[],new Date(),true);}
 }

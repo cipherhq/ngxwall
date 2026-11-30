@@ -1,5 +1,4 @@
 import 'server-only';
-import {refreshReadFailed} from '@/lib/refresh/read-state';
 import { adminClient } from '@/lib/auth/supabase';
 import { unstable_noStore as noStore } from 'next/cache';
 import { requireUser } from '@/lib/auth/session';
@@ -98,7 +97,7 @@ export async function getBaseMarket():Promise<PublicMarket> {
   try {
     noStore();
     return await readMarketForJob(watDate());
-  } catch { refreshReadFailed(true);return disabled(); }
+  } catch { return disabled(); }
 }
 
 /** Enhance the authenticated base projection with stored deterministic signals.
@@ -136,5 +135,5 @@ export async function getPublicStockHistory(symbol:string):Promise<Array<{tradeD
   try {
     noStore();
     return await readStockHistory(symbol,watDate());
-  } catch { refreshReadFailed(true);return []; }
+  } catch { return []; }
 }

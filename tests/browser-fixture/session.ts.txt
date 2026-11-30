@@ -1,2 +1,0 @@
-export type AppUser={id:string;email:string;role:'owner'|'member'};
-export async function requireUser():Promise<AppUser>{return {id:'isolated-fixture-only',email:'fixture-owner@example.invalid',role:'owner'};}
