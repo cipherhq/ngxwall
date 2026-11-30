@@ -81,3 +81,14 @@ test('another failed page read stays offline without pinning an already committe
  f.receive(false);assert.equal(f.context.state.status,'offline');assert.equal(f.options.isBlocked(),false,'committed saved defaults are not an unsaved draft');
  f.advance(30_000);assert.equal(f.refreshes,1,'bounded read retry remains possible without discarding edits');
 });
+
+ test('initial host-ref attachment precedes parent capture and protects blurred drafts across renders',()=>{
+ const f=fixture({realCoordinator:true}),input=new f.HTMLInputElement('10'),form=new f.HTMLFormElement([input]);
+ f.renderForm(form,field('10'));
+ input.value='12';f.document.activeElement=input;f.emit('input',input);f.document.activeElement=null;f.emit('focusout',input);
+ assert.equal(f.options.isBlocked(),true,'initial descendant effects run with a null host ref; the parent must still capture the mounted baseline');
+ f.renderProvider();f.renderForm(form,field('10'));
+ assert.equal(f.options.isBlocked(),true,'rerendering must not recapture the unsaved DOM as applied');
+ f.context.request();f.advance(300_000);assert.equal(f.refreshes,0,'manual and automatic refresh both preserve the blurred draft');
+ input.value='10';f.emit('input',input);assert.equal(f.refreshes,1,'restoring the applied value releases the deferred read');
+ });

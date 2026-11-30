@@ -142,17 +142,19 @@ export function RefreshReceipt({value}:{value:ReadReceipt}) {const receive=useCo
 export function useRefreshReadError(error:Error,reset:()=>void) {const readError=useContext(RefreshContext)?.readError;useLayoutEffect(()=>readError?.(reset),[readError,error,reset]);}
 export function useRefreshBlocker(pending:boolean) {const block=useContext(RefreshContext)?.block,id=useId();useLayoutEffect(()=>{block?.(id,pending);return ()=>block?.(id,false);},[block,id,pending]);}
 export function useRefreshControl() {const context=useContext(RefreshContext);return {request:context?.request??(()=>false),refreshing:context?.state.refreshing??false,readId:context?.readId??null};}
-function FormLifecycle({form,defaults}:{form:RefObject<HTMLFormElement|null>;defaults:RenderedDefaults}) {
+function FormLifecycle({form}:{form:RefObject<HTMLFormElement|null>}) {
  const status=useFormStatus(),context=useContext(RefreshContext),seen=useRef(false);
- const capture=context?.capture,settled=context?.settled,committed=context?.committed;
- useLayoutEffect(()=>{if(form.current)return capture?.(form.current);},[capture,form]);
- useLayoutEffect(()=>{if(form.current)committed?.(form.current,formSnapshot(form.current,true,defaults));},[committed,form,defaults]);
+ const settled=context?.settled;
  useLayoutEffect(()=>{if(status.pending)seen.current=true;else if(seen.current){seen.current=false;if(form.current)settled?.(form.current);}},[status.pending,settled,form]);
  useRefreshBlocker(status.pending);return null;
 }
 export function RefreshForm({children,...props}:ComponentPropsWithoutRef<'form'>) {
  const form=useRef<HTMLFormElement>(null),context=useContext(RefreshContext),defaults=useMemo(()=>renderedDefaults(children),[children]);
- return <form {...props} ref={form} onSubmitCapture={event=>{props.onSubmitCapture?.(event);if(!event.defaultPrevented&&form.current)context?.submitted(form.current,typeof props.action!=='function');}}>{children}<FormLifecycle form={form} defaults={defaults}/></form>;
+ const capture=context?.capture,committed=context?.committed;
+ // Parent layout runs after the host form ref attaches; descendant effects do not.
+ useLayoutEffect(()=>{if(form.current)return capture?.(form.current);},[capture]);
+ useLayoutEffect(()=>{if(form.current)committed?.(form.current,formSnapshot(form.current,true,defaults));},[committed,defaults]);
+ return <form {...props} ref={form} onSubmitCapture={event=>{props.onSubmitCapture?.(event);if(!event.defaultPrevented&&form.current)context?.submitted(form.current,typeof props.action!=='function');}}>{children}<FormLifecycle form={form}/></form>;
 }
 export function RefreshToolbar({variant}:{variant:'mobile'|'page'|'wall'}) {
  const context=useContext(RefreshContext);

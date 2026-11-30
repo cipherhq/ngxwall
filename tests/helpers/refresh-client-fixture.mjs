@@ -27,7 +27,7 @@ export function refreshClientFixture({realCoordinator=false,path='/screener',que
  const deps={react:hooks,'react-dom':{useFormStatus:()=>({pending:formPending})},'react/jsx-runtime':require('react/jsx-runtime'),'next/navigation':{useRouter:()=>router,usePathname:()=>path,useSearchParams:()=>new URLSearchParams(query)},'@/lib/refresh/coordinator.mjs':{refreshUrl:value=>value,readAge:()=> 'just now',createRefreshCoordinator(value){options=value;if(realCoordinator){instance=realRefreshCoordinator({...value,now:()=>now,elapsedNow:()=>now,schedule:(callback,delay)=>{const id=++timerId;timers.set(id,{at:now+delay,callback});return id;},cancel:id=>timers.delete(id)});}else instance={start(){},snapshot(){return {status:'pending'};},guardsChanged(){},request(kind){if(!options.isBlocked()){calls.push(kind);return true;}return false;},receive(){return true;},dispose(){},focus(){},visibilityChanged(){},onlineChanged(){},readFailed(){},transitionSettled(){}};return instance;}}};
  function load(sourcePath,extra={}){const code=ts.transpileModule(readFileSync(new URL('../../'+sourcePath,import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText,exports={};runInNewContext(`(function(exports,require){${code}\n})`,{Element,HTMLElement,HTMLInputElement,HTMLTextAreaElement,HTMLSelectElement,HTMLFormElement,document,window,location:{pathname:path},navigator:{onLine:true},URLSearchParams,Date,Map,Set,WeakMap,queueMicrotask:fn=>fn(),setInterval:()=>1,clearInterval(){}})(exports,name=>{const modules={...deps,...extra};assert.ok(name in modules,name);return modules[name];});return exports;}
  const exports=load('components/auto-refresh.tsx');
- function render(name,component,props){scope=name;cursor=0;if(!slots.has(scope))slots.set(scope,new Map());const tree=component(props);while(effects.length)effects.shift()();return tree;}
+ function render(name,component,props,flush=true){scope=name;cursor=0;if(!slots.has(scope))slots.set(scope,new Map());const tree=component(props);if(flush)while(effects.length)effects.shift()();return tree;}
  const children={type:'StableExistingTree',key:null};let tree;
  function renderProvider(){tree=render('provider',exports.AutoRefreshProvider,{children});context=tree.props.value;return tree;}
  renderProvider();
@@ -35,6 +35,13 @@ export function refreshClientFixture({realCoordinator=false,path='/screener',que
  function receive(ok=true){context.receive(receipt(ok));renderProvider();}
  if(realCoordinator)receive();
  function finishRefresh(){const at=transitions.get('provider');if(at!==undefined)slots.get('provider').set(at,false);renderProvider();}
- function renderForm(form,fields,pending=false){formPending=pending;const view=render('form',exports.RefreshForm,{children:fields,action:async()=>{}});view.props.ref.current=form;const lifecycle=view.props.children[1];render('form-lifecycle',lifecycle.type,lifecycle.props);return view;}
+ function renderForm(form,fields,pending=false){
+  formPending=pending;
+  const view=render('form',exports.RefreshForm,{children:fields,action:async()=>{}},false),parentLayout=effects.splice(0);
+  // React commits descendant layout effects before attaching their enclosing
+  // host form ref, then runs the parent function component's layout effects.
+  const lifecycle=view.props.children[1];render('form-lifecycle',lifecycle.type,lifecycle.props);
+  view.props.ref.current=form;for(const effect of parentLayout)effect();return view;
+ }
  return {exports,render,renderProvider,renderForm,load,hooks,get context(){return context;},document,window,Element,HTMLInputElement,HTMLSelectElement,HTMLFormElement,calls,get options(){return options;},get instance(){return instance;},get refreshes(){return refreshes;},emit(name,target){events.get('document'+name)?.({target});},touch(name,event){events.get('document'+name)?.(event);},get tree(){return tree;},children,setFormPending(v){formPending=v;},receive,finishRefresh,advance(ms){const end=now+ms;let steps=0;while(true){const next=[...timers].filter(([,t])=>t.at<=end).sort((a,b)=>a[1].at-b[1].at)[0];if(!next)break;assert.ok(++steps<100,'finite timers');now=next[1].at;timers.delete(next[0]);next[1].callback();}now=end;renderProvider();}};
 }
