@@ -42,13 +42,14 @@ globalThis.fetch=async(input,init)=>{
  if(url.hostname!=='supabase.runtime.invalid')throw Error('External network denied by PDF runtime test');
  const rpc=url.pathname.split('/rpc/')[1];
  if(rpc==='app_check_rate_limit')return json([{allowed:true,retry_after:0}]);
- if(['market_claim_scheduler_slot','market_begin_ngx_request','market_admit_ngx_request'].includes(rpc))return json('10000000-0000-4000-8000-000000000001');
- if(['market_end_ngx_request','market_finish_scheduler_slot'].includes(rpc))return json(true);
+ if(['market_claim_scheduler_slot','market_begin_ngx_request','market_admit_ngx_request','market_admit_ngx_document'].includes(rpc))return json('10000000-0000-4000-8000-000000000001');
+ if(['market_end_ngx_request','market_finish_scheduler_slot','market_checkpoint_daily'].includes(rpc))return json(true);
  if(rpc==='market_put_ngx_document')return json(null);
  if(url.pathname.endsWith('/market_feature_flags'))return json([{enabled:true}]);
  if(url.pathname.endsWith('/market_calendar'))return json([{is_trading_day:true}]);
  if(url.pathname.endsWith('/market_instruments'))return json([] ,200,{'content-range':'*/0'});
  if(url.pathname.endsWith('/market_document_cache'))return json([]);
+ if(url.pathname.endsWith('/market_daily_continuations'))return json([]);
  if(url.pathname.endsWith('/app_operational_alerts'))return new Response(null,{status:201});
  throw Error('Unexpected offline database request '+url.pathname);
 };
@@ -78,7 +79,7 @@ try {
  server.kill('SIGTERM');
  await new Promise(resolve=>{if(server.exitCode!==null)return resolve();server.once('exit',resolve);setTimeout(()=>{server.kill('SIGKILL');resolve();},3000).unref();});
 }
-for (const route of ['ngx-eod','ngx-eod/manual']) {
+for (const route of ['ngx-eod','ngx-eod/manual','ngx-history','ngx-history/owner','stage5']) {
   const trace=path.join(root,'.next/server/app/api/internal',route,'route.js.nft.json');
   const paths=JSON.parse(readFileSync(trace,'utf8')).files.map(file=>path.resolve(path.dirname(trace),file));
   for (const suffix of ['pdfjs-dist/legacy/build/pdf.mjs','pdfjs-dist/legacy/build/pdf.worker.mjs','pdfjs-dist/package.json','pdfjs-dist/standard_fonts/LiberationSans-Regular.ttf','@napi-rs/canvas/index.js']) {

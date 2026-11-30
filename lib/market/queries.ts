@@ -20,6 +20,17 @@ export type PublicPrice = {
   marketCap: number | null;
   avgVolume20: number | null;
   momentum20Pct: number | null;
+  changePctSource?: 'official' | 'derived' | null;
+  movingAverage50?: number | null;
+  volumeRatio20?: number | null;
+  observedCloseMin?: number | null;
+  observedCloseMax?: number | null;
+  historyFirst?: string | null;
+  historyLast?: string | null;
+  historyObserved?: number;
+  historyExpected?: number | null;
+  historyCalendarKnown?: boolean;
+  historyComplete?: boolean;
   pe: number | null;
   dividendYield: number | null;
   high52: number | null;
@@ -58,7 +69,7 @@ export async function readMarketForJob(today:string):Promise<PublicMarket> {
   if (!instruments || !prices || !calendar || importRun.error) throw new Error('Market data unavailable');
   const metadata = new Map(instruments.map(x=>[x.symbol,x]));
   const seen = new Set<string>(); const projected: PublicPrice[] = [];
-  type SummaryRow = {symbol:string; currency:string; trade_date:string; close:unknown; change_pct:unknown; volume:unknown; market_cap:unknown; avg_volume20:unknown; momentum20_pct:unknown; high52:unknown; low52:unknown};
+  type SummaryRow = {symbol:string; currency:string; trade_date:string; close:unknown; change_pct:unknown; volume:unknown; market_cap:unknown; avg_volume20:unknown; momentum20_pct:unknown; high52:unknown; low52:unknown;change_pct_source?:unknown;moving_average50?:unknown;volume_ratio20?:unknown;observed_close_min?:unknown;observed_close_max?:unknown;history_first?:unknown;history_last?:unknown;history_observed?:unknown;history_expected?:unknown;history_calendar_known?:unknown;history_complete?:unknown};
   for (const row of prices as SummaryRow[]) {
     if (seen.has(row.symbol)) continue;
     const item = metadata.get(row.symbol); const price = decimal(row.close);
@@ -68,6 +79,13 @@ export async function readMarketForJob(today:string):Promise<PublicMarket> {
     changePct: decimal(row.change_pct), volume: decimal(row.volume), marketCap: decimal(row.market_cap),
     avgVolume20: decimal(row.avg_volume20),
     momentum20Pct: decimal(row.momentum20_pct),
+    changePctSource: row.change_pct_source==='official'||row.change_pct_source==='derived' ? row.change_pct_source : null,
+    movingAverage50: decimal(row.moving_average50), volumeRatio20: decimal(row.volume_ratio20),
+    observedCloseMin: decimal(row.observed_close_min), observedCloseMax: decimal(row.observed_close_max),
+    historyFirst: typeof row.history_first==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(row.history_first) ? row.history_first : null,
+    historyLast: typeof row.history_last==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(row.history_last) ? row.history_last : null,
+    historyObserved: decimal(row.history_observed)??0, historyExpected: decimal(row.history_expected),
+    historyCalendarKnown: row.history_calendar_known===true, historyComplete: row.history_complete===true,
     pe: null, dividendYield: null, high52: decimal(row.high52), low52: decimal(row.low52), score: null, sentiment: null, liquid: null, tradeDate: row.trade_date,
     sourceLabel: 'Source: NGX, end of day', stale: isStale(row.trade_date,today,calendar), asOfLabel: formatClose(row.trade_date) });
   }
@@ -102,9 +120,9 @@ export async function getPublicStock(symbol: string): Promise<PublicPrice | null
 
 async function readStockHistory(symbol:string,today:string):Promise<Array<{tradeDate:string;price:number}>> {
   const db=adminClient();
-  const result=await fetchCompletePages((start,end)=>db.from('market_eod_prices').select('trade_date,close',{count:'exact'}).eq('market','NGX').eq('currency','NGN').eq('symbol',symbol).lte('trade_date',today).order('trade_date',{ascending:false}).range(start,end),{maxRows:260,allowPrefix:true});
+  const result=await fetchCompletePages((start,end)=>db.rpc('market_verified_stock_history',{p_symbol:symbol,p_today:today},{count:'exact'}).order('trade_date',{ascending:false}).range(start,end),{maxRows:260,allowPrefix:true});
   if (!result) throw new Error('Market history unavailable');
-  return result.flatMap(row=>{
+  return (result as Array<{trade_date:string;close:unknown}>).flatMap(row=>{
     const price=decimal(row.close);
     return price && price>0 && /^\d{4}-\d{2}-\d{2}$/.test(row.trade_date) ? [{tradeDate:row.trade_date,price}] : [];
   }).reverse();
