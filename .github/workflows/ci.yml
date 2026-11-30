@@ -51,7 +51,7 @@ jobs:
         run: npx --no-install playwright install --with-deps chromium
       - name: Verify production-mode refresh browser lifecycle
         if: steps.changes.outputs.docs_only != 'true'
-        run: npm run test:browser
+        run: xvfb-run -a npm run test:browser
   secrets:
     name: secrets
     runs-on: ubuntu-latest

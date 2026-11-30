@@ -27,14 +27,20 @@ async function main(){
   const next=path.join(root,'node_modules/next/dist/bin/next');await command([next,'build','--webpack'],fixture);
   const p=await port(),base=`http://127.0.0.1:${p}`;
   server=spawn(process.execPath,[next,'start','--hostname','127.0.0.1','--port',String(p)],{cwd:fixture,env:environment(),stdio:'inherit'});
-  await waitForServer(base,server);browser=await chromium.launch({headless:true});
+  await waitForServer(base,server);browser=await chromium.launch({headless:false});
   async function check(name,test){
-   const context=await browser.newContext({viewport:{width:1440,height:1000},serviceWorkers:'block'}),outside=[],errors=[];
+   const context=await browser.newContext({viewport:{width:1440,height:1000},serviceWorkers:'block'}),outside=[],errors=[],debug=[];
+   const recordDebug=entry=>{if(debug.length<12)debug.push(entry);};
+   context.on('page',observed=>{
+    observed.on('pageerror',e=>{errors.push(e.message.slice(0,500));});
+    observed.on('console',message=>{if(message.type()==='error')recordDebug({type:'consoleerror',message:message.text().slice(0,500)});});
+    observed.on('requestfailed',request=>{const u=new URL(request.url());recordDebug({type:'requestfailed',path:u.origin===base?u.pathname:'external-blocked',error:request.failure()?.errorText?.slice(0,200)});});
+   });
    await context.route('**/*',async route=>{const u=new URL(route.request().url());if(u.origin!==base){outside.push(u.origin);await route.abort('blockedbyclient');}else await route.continue();});
-   const page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));
+   const page=await context.newPage();
    const control=async data=>{const response=await context.request.post(base+'/api/fixture-control',{data});assert.equal(response.status(),200);return response.json();};
    const state=async()=>{const response=await context.request.get(base+'/api/fixture-control');assert.equal(response.status(),200);return response.json();};
-   const started=Date.now();try{await control({reset:true});await test({page,control,state,base});assert.deepEqual(outside,[],'Fixture attempted external network');assert.deepEqual(errors,[],'Unhandled application error');results.push({name,status:'PASS',durationMs:Date.now()-started});console.log(JSON.stringify(results.at(-1)));}catch(error){console.error(JSON.stringify({name,status:'FAIL',url:page.url(),body:(await page.locator('body').innerText().catch(()=>'' )).slice(-1800)}));throw error;}finally{await context.close();}
+   const started=Date.now();try{await control({reset:true});await test({page,control,state,base});assert.deepEqual(outside,[],'Fixture attempted external network');assert.deepEqual(errors,[],'Unhandled application error');results.push({name,status:'PASS',durationMs:Date.now()-started});console.log(JSON.stringify(results.at(-1)));}catch(error){const result={name,status:'FAIL',durationMs:Date.now()-started,error:String(error).slice(0,1800),url:page.url(),body:(await page.locator('body').innerText({timeout:2000}).catch(()=>'' )).slice(-1800),errors:errors.slice(0,12),outside:outside.slice(0,12),debug};results.push(result);console.error(JSON.stringify(result));}finally{await context.close();}
   }
   await check('applied GET filters retain disclosure and admit another completed read',async({page,base})=>{
    await page.goto(base+'/screener');const initial=await completed(page);assert.ok(await page.locator('main [role="status"] time').getAttribute('datetime'));
@@ -44,10 +50,28 @@ async function main(){
    assert.notEqual(refreshed.readId,applied.readId);assert.equal(page.url(),url);assert.equal(await page.locator('details.advanced-filters').evaluate(e=>e.open),false);assert.equal(await page.getByRole('textbox',{name:'Search stocks',exact:true}).inputValue(),'ZENITH');assert.equal(await page.locator('select[name="sector"]').inputValue(),'Banking');assert.ok(await page.getByRole('region',{name:'Screener results',exact:true}).getByRole('link',{name:'ZENITHBANK',exact:true}).count());
   });
   await check('blurred dirty form defers manual and real priority timer, then recovers',async({page,state,base})=>{
-   await page.goto(base+'/alerts');const before=await completed(page);await page.waitForLoadState('networkidle');const reads=(await state()).reads['/alerts'];
+   await page.goto(base+'/alerts');const before=await completed(page);await page.getByRole('textbox',{name:'Fixture note',exact:true}).waitFor({state:'visible'});const reads=(await state()).reads['/alerts'];
    await page.getByRole('textbox',{name:'Fixture note',exact:true}).fill('unsaved');await page.getByRole('heading',{name:'Fixture form lifecycle',exact:true}).click();await page.getByRole('button',{name:'Refresh now',exact:true}).click();
    await sleep(32_000);assert.equal((await diag(page)).readId,before.readId);assert.equal((await state()).reads['/alerts'],reads);assert.equal(await page.getByRole('textbox',{name:'Fixture note',exact:true}).inputValue(),'unsaved');
    await page.getByRole('textbox',{name:'Fixture note',exact:true}).fill('initial');await page.getByRole('heading',{name:'Fixture form lifecycle',exact:true}).click();await completed(page,before.readId);assert.equal((await state()).reads['/alerts'],reads+1,'Deferred requests must coalesce');
+  });
+  await check('real hidden tab suspends proven priority polling and stale focus refreshes once',async({page,state,base})=>{
+   await page.goto(base+'/alerts?q=ZENITH&sector=Banking');const initial=await completed(page);await page.getByRole('textbox',{name:'Fixture note',exact:true}).waitFor({state:'visible'});
+   await page.bringToFront();await page.waitForFunction(()=>document.visibilityState==='visible');
+   const baseline=(await state()).reads['/alerts'];await completed(page,initial.readId,40_000);assert.equal((await state()).reads['/alerts'],baseline+1,'Real visible priority timer must prove a read is due before the hidden wait');
+   const before=await diag(page),url=page.url(),reads=(await state()).reads['/alerts'];
+   const foreground=await page.context().newPage();
+   try{
+    await foreground.goto('about:blank');await foreground.bringToFront();
+    await page.waitForFunction(()=>document.visibilityState==='hidden',null,{timeout:5000,polling:100});
+    await sleep(65_000);
+    assert.equal(await page.evaluate(()=>document.visibilityState),'hidden','A real background tab must remain hidden throughout the wait');
+    assert.equal((await state()).reads['/alerts'],reads,'Hidden tabs must suppress the proven 30-second priority cadence');assert.equal((await diag(page)).readId,before.readId);
+    await page.bringToFront();await page.waitForFunction(()=>document.visibilityState==='visible');
+    await completed(page,before.readId,12_000);await sleep(1500);
+    assert.equal((await state()).reads['/alerts'],reads+1,'Visibility and focus must coalesce into one genuinely new read');
+    assert.equal(page.url(),url);assert.equal(await page.getByRole('textbox',{name:'Fixture note',exact:true}).inputValue(),'initial');
+   }finally{await foreground.close();}
   });
   await check('navigation during a delayed read cannot permanently latch admission',async({page,control,base})=>{
    await control({delayMs:1200});await page.goto(base+'/screener');await completed(page);
@@ -66,7 +90,9 @@ async function main(){
    await page.goto(base+'/screener');const initial=await completed(page);await control({failReads:true});await page.getByRole('button',{name:'Refresh now',exact:true}).click();await page.getByRole('status').filter({hasText:'Offline · retrying'}).waitFor();assert.equal((await diag(page)).readId,initial.readId);
    const reads=(await state()).reads['/screener'];await sleep(2000);assert.equal((await state()).reads['/screener'],reads,'Failed reads must not retry in a storm');await control({failReads:false});await completed(page,initial.readId,45_000);assert.ok(await page.locator('main [role="status"] time').getAttribute('datetime'));
   });
-  console.log(JSON.stringify({browserAcceptance:'PASS',cases:results.length,results}));
+  const failures=results.filter(result=>result.status!=='PASS');
+  console.log(JSON.stringify({browserAcceptance:failures.length?'FAIL':'PASS',cases:results.length,results}));
+  assert.equal(results.length,6,'Every independent browser case must run');assert.deepEqual(failures.map(result=>result.name),[],'Every browser acceptance case must pass');
  }finally{await browser?.close();await stop(server);await rm(fixture,{recursive:true,force:true});}
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});
