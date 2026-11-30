@@ -27,17 +27,19 @@ export async function bootstrapNgxIndices(actor:string):Promise<{status:Bootstra
   const result=await db.rpc('strip_finish_ngx_bootstrap',{p_date:date,p_token:token,p_records:null,p_sha:null,p_error:error});
   return !result.error&&result.data===true;
  };
- let policy:{ready:boolean;refreshed:boolean};
- try{policy=await ensureNgxPolicy();}catch{return {status:'unavailable'};}
- if(!policy.ready){await finish('deferred');return {status:'unavailable'};}
- // Policy refresh owns this bounded invocation; it grants no data request.
- if(policy.refreshed)return {status:await finish('deferred')?'deferred':'unavailable'};
  let parsed=false,category:'fetch_failed'|'invalid_document'='invalid_document';
  try{
   const cached=await loadDailyDocument(date,'coverpage');
   let body:Uint8Array;
   if(cached){body=cached.body;}
   else{
+   // Policy preflight belongs only to a new source request. Exact cached
+   // recovery must remain offline, including after the WAT policy day rolls.
+ let policy:{ready:boolean;refreshed:boolean};
+ try{policy=await ensureNgxPolicy();}catch{return {status:'unavailable'};}
+ if(!policy.ready){await finish('deferred');return {status:'unavailable'};}
+ // Policy refresh owns this bounded invocation; it grants no data request.
+ if(policy.refreshed)return {status:await finish('deferred')?'deferred':'unavailable'};
    category='fetch_failed';
    const begun=await db.rpc('strip_begin_ngx_bootstrap',{p_date:date,p_token:token});
    if(begun.error)return {status:'unavailable'};

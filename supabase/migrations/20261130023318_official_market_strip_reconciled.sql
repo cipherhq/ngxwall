@@ -73,7 +73,6 @@ create table public.strip_observations (
  parser_version text not null check(parser_version='official-strip-v1'),
  validated_at timestamptz not null default clock_timestamp(),
  supersedes bigint references public.strip_observations(id),
- unique(series,observed_on,body_sha256),
  check(public.strip_url_valid(source_id,source_url) and source_url not like '%/robots.txt' and (source_id<>'nbs' or source_url ~ '^https://microdata[.]nigerianstat[.]gov[.]ng/index[.]php/catalog/154/download/[0-9]{1,8}$')),
  check((source_id='ngx' and series in('ngx_asi_price','ngx_30_price')) or (source_id='nfem' and series='cbn_nfem_weighted_ngn_per_usd') or (source_id='ntb' and series='cbn_ntb_364_issue_pct') or (source_id='nbs' and series='nbs_headline_yoy_base2024') or (source_id='eia' and series='eia_brent_spot_fob_usd_bbl')),
  check((source_id='nbs' and value>=-100) or (source_id in('ntb','eia') and value>=0) or (source_id in('ngx','nfem') and value>0))
@@ -81,9 +80,12 @@ create table public.strip_observations (
 alter table public.strip_observations enable row level security;
 revoke all on public.strip_observations from public,anon,authenticated,service_role;
 grant select on public.strip_observations to service_role;
+-- Revisions form a linear chain. A publisher may restore previously seen
+-- bytes after a correction; only a duplicate of the current state is skipped.
+create unique index strip_observations_first_revision_idx on public.strip_observations(series,observed_on)where supersedes is null;
+create unique index strip_observations_successor_once_idx on public.strip_observations(supersedes);
 create index strip_observations_latest_idx on public.strip_observations(series,observed_on desc,id desc);
 create index strip_observations_source_idx on public.strip_observations(source_id);
-create index strip_observations_supersedes_idx on public.strip_observations(supersedes);
 create function public.strip_append_only() returns trigger language plpgsql set search_path='' as $$ begin raise exception 'Strip observations are append only'; end $$;
 revoke all on function public.strip_append_only() from public,anon,authenticated,service_role;
 create trigger strip_observations_immutable before update or delete on public.strip_observations for each row execute function public.strip_append_only();
@@ -172,7 +174,7 @@ begin
   -- Identical later checks do not manufacture a new revision.
   if old_id is null or current_value<>(r->>'value')::numeric or exists(select 1 from public.strip_observations where id=old_id and (released_on is distinct from (r->>'releasedOn')::date or maturity_on is distinct from (r->>'maturityOn')::date or next_release_on is distinct from (r->>'nextReleaseOn')::date)) then
    insert into public.strip_observations(source_id,series,value,observed_on,reference_month,released_on,maturity_on,next_release_on,source_url,body_sha256,parser_version,supersedes)
-   values(p_source,r->>'series',(r->>'value')::numeric,(r->>'observedOn')::date,r->>'referenceMonth',(r->>'releasedOn')::date,(r->>'maturityOn')::date,(r->>'nextReleaseOn')::date,r->>'sourceUrl',p_sha,'official-strip-v1',old_id) on conflict(series,observed_on,body_sha256) do nothing;
+   values(p_source,r->>'series',(r->>'value')::numeric,(r->>'observedOn')::date,r->>'referenceMonth',(r->>'releasedOn')::date,(r->>'maturityOn')::date,(r->>'nextReleaseOn')::date,r->>'sourceUrl',p_sha,'official-strip-v1',old_id);
   end if;
  end loop;
 end $$;

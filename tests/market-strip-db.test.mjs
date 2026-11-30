@@ -134,6 +134,12 @@ test('verified corrections append superseding provenance; duplicate check stays 
     svc(finish('nfem', token, [observation('nfem', f.date, '101')], [changed], changed.sha), f.env);
     assert.equal(sql("select count(*)||'|'||count(supersedes)from public.strip_observations", f.env), '2|1');
     assert.equal(svc("select value from public.strip_latest()where series='cbn_nfem_weighted_ngn_per_usd'", f.env), '101');
+    for(const expectedCount of[3,3]){
+     sql("delete from public.strip_jobs where source_id='nfem'and job_date<(clock_timestamp()at time zone'Africa/Lagos')::date",f.env);token=nextClaim();admit('nfem',token,urls.nfem,f.env);svc(finish('nfem',token,[observation('nfem',f.date)]),f.env);
+     assert.equal(sql('select count(*)from public.strip_observations',f.env),String(expectedCount));
+     assert.equal(svc("select value from public.strip_latest()where series='cbn_nfem_weighted_ngn_per_usd'",f.env),'100');
+    }
+    assert.equal(sql("select count(*)||'|'||count(supersedes)||'|'||count(distinct body_sha256)from public.strip_observations",f.env),'3|2|2');
 }
 finally {
     f.close();
