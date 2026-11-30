@@ -35,7 +35,13 @@ export async function importDailyBundle(date:string,slot:string,token:string):Pr
  if(claim.data?.status==='success')return count;
  if(!enabled||!collection.data.enabled){const done=await db.rpc('market_finish_price_only_bundle',{p_date:date,p_slot:slot,p_token:token});if(done.error||done.data!==true)throw Error('Price bundle completion unavailable');return count;}
  if(bundle.data?.indices_complete){const done=await db.rpc('strip_finish_ngx',{p_date:date,p_slot:slot,p_token:token,p_records:null,p_sha:null});if(done.error||done.data!==true)throw Error('Bundle completion unavailable');return count;}
- if(date!==watDate())throw Error('Only current scheduled indices are authorized');
+ if(date!==watDate()){
+  // A resumed bundle may outlive its collection date. Retire only the index
+  // work under the current claim fence; committed price evidence stays intact.
+  const expired=await db.rpc('strip_finish_ngx',{p_date:date,p_slot:slot,p_token:token,p_records:[],p_sha:null,p_error:'fetch_failed'});
+  if(expired.error||expired.data!==true)throw Error('Expired index completion rejected');
+  return count;
+ }
  const checkpoint=await db.rpc('market_checkpoint_daily',{p_date:date,p_slot:slot,p_token:token,p_sha:null});
  if(checkpoint.error||checkpoint.data!==true)throw Error('Index continuation rejected');
  let category='fetch_failed',parsed=false;

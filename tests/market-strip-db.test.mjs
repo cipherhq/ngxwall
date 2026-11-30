@@ -329,3 +329,46 @@ test('successful download checkpoints survive crashes across slots, coverpage st
   assert.equal(sql("select count(*)from public.market_ngx_request_history where document='coverpage'",f.env),'1');
  }finally{f.close();}
 });
+
+test('expired-date index continuation retires under its live fence and releases the oldest queue without changing successful prices',{skip:!enabled},()=>{
+ const f=fixture();try{
+  activate('ngx',f.env);
+  const old=sql("select((clock_timestamp()at time zone'Africa/Lagos')::date-2)",f.env),newer=sql("select((clock_timestamp()at time zone'Africa/Lagos')::date-1)",f.env);
+  const seedToken='33000000-0000-4000-8000-000000000099';
+  sql("insert into public.market_instruments(market,symbol,currency,name)values('NGX','STRIPTEST','NGN','STRIP TEST PLC')",f.env);
+  for(const d of[old,newer])sql(`insert into public.market_scheduler_claims(market,trade_date,slot,status,lease_token,lease_expires_at,started_at)values('NGX','${d}','18:00','running','${seedToken}',clock_timestamp()-interval'1 second',clock_timestamp()-interval'100 seconds');insert into public.market_daily_continuations(trade_date,slot,due_at)values('${d}','18:00',clock_timestamp()-interval'1 second');insert into public.market_strip_bundles(trade_date,prices_complete)values('${d}',true);insert into public.market_import_runs(market,status,source_url)values('NGX','success',${q(summary(d))});insert into public.market_eod_prices(market,symbol,trade_date,currency,close,source_url)values('NGX','STRIPTEST','${d}','NGN',100,${q(summary(d))})`,f.env);
+  const before=sql('select jsonb_agg(to_jsonb(r)order by source_url)from public.market_import_runs r',f.env);
+  const pricesBefore=sql('select jsonb_agg(to_jsonb(p)order by trade_date)from public.market_eod_prices p',f.env);
+  const first=JSON.parse(svc('select row_to_json(c)from public.market_claim_daily_continuation()c',f.env));assert.equal(first.trade_date,old);assert.notEqual(first.token,seedToken);
+  assert.equal(svc(`select public.strip_finish_ngx('${old}','18:00','${seedToken}','[]',null,'fetch_failed')`,f.env),'f','Stale token cannot retire the live claim');
+  sql(`update public.market_scheduler_claims set lease_expires_at=clock_timestamp()-interval'1 second'where trade_date='${old}'`,f.env);
+  assert.equal(svc(`select public.strip_finish_ngx('${old}','18:00','${first.token}','[]',null,'fetch_failed')`,f.env),'f','Expired lease cannot retire work');
+  sql(`update public.market_scheduler_claims set lease_expires_at=clock_timestamp()+interval'90 seconds'where trade_date='${old}'`,f.env);
+  assert.equal(svc(`select public.strip_finish_ngx('${old}','18:00','${first.token}','[]',null,'fetch_failed')`,f.env),'t');
+  assert.equal(sql(`select status from public.market_scheduler_claims where trade_date='${old}'and slot='18:00'`,f.env),'failed');
+  assert.equal(sql(`select prices_complete||'|'||indices_complete||'|'||index_error from public.market_strip_bundles where trade_date='${old}'`,f.env),'true|false|fetch_failed');
+  assert.equal(sql('select jsonb_agg(to_jsonb(r)order by source_url)from public.market_import_runs r',f.env),before,'Successful price records remain byte-for-byte unchanged');
+  assert.equal(sql('select jsonb_agg(to_jsonb(p)order by trade_date)from public.market_eod_prices p',f.env),pricesBefore,'Committed price values and provenance remain unchanged');
+  const next=JSON.parse(svc('select row_to_json(c)from public.market_claim_daily_continuation()c',f.env));assert.equal(next.trade_date,newer,'Old retired work no longer blocks newer daily continuations');
+  assert.equal(sql('select count(*)from public.market_ngx_request_history',f.env),'0');assert.equal(sql('select count(*)from public.strip_observations',f.env),'0');
+  assert.equal(sql("select count(*)from public.app_operational_alerts where kind='price_import_failed'",f.env),'0');
+ }finally{f.close();}
+});
+
+test('cached prior-session recovery permits only the existing later-slot summary reconfirmation, never another same-slot attempt',{skip:!enabled},()=>{
+ const f=fixture();try{
+  activate('ngx',f.env);const first=daily(f.date,f.env),download=ngxRequest(f.date,'16:30',first,summary(f.date),f.env);
+  assert.equal(download.grant,download.permit);
+  svc(`select public.market_put_ngx_document('${download.permit}',${q(summary(f.date))},'JVBERi0=',${q(pdfSha)},null,null);select public.market_end_ngx_request('${download.permit}')`,f.env);
+  assert.equal(sql(`select status from public.market_daily_documents where trade_date='${f.date}'and document='summary'`,f.env),'downloaded');
+  sql(`update public.market_scheduler_claims set lease_expires_at=clock_timestamp()-interval'1 second',started_at=clock_timestamp()-interval'100 seconds'where trade_date='${f.date}'and slot='16:30'`,f.env);
+  const next=daily(f.date,f.env,'17:00'),blocked=ngxRequest(f.date,'17:00',next,summary(f.date),f.env);
+  assert.equal(blocked.grant,'','Unvalidated downloaded bytes cannot silently acquire another request');svc(`select public.market_end_ngx_request('${blocked.permit}')`,f.env);
+  assert.equal(svc(`select public.market_mark_daily_document('${f.date}','17:00','${next}','summary','awaiting_session')`,f.env),'t');
+  const reconfirm=ngxRequest(f.date,'17:00',next,summary(f.date),f.env);assert.equal(reconfirm.grant,reconfirm.permit);
+  svc(`select public.market_put_ngx_document('${reconfirm.permit}',${q(summary(f.date))},'JVBERi0=',${q(pdfSha)},null,null);select public.market_end_ngx_request('${reconfirm.permit}');select public.market_mark_daily_document('${f.date}','17:00','${next}','summary','awaiting_session')`,f.env);
+  const duplicate=ngxRequest(f.date,'17:00',next,summary(f.date),f.env);assert.equal(duplicate.grant,'','Marking prior-session evidence never resets the same-slot budget');svc(`select public.market_end_ngx_request('${duplicate.permit}')`,f.env);
+  assert.equal(sql("select count(*)from public.market_ngx_request_history where document='summary'",f.env),'2');
+  assert.equal(sql(`select attempt_count from public.market_scheduler_claims where trade_date='${f.date}'and slot='17:00'`,f.env),'1');
+ }finally{f.close();}
+});

@@ -70,19 +70,26 @@ export async function importOfficialEod(date:string,slot:string,token:string,inc
     if(summaryState.error)throw new Error('Daily summary state unavailable');
     const continuation=await db.from('market_daily_continuations').select('summary_sha256').eq('trade_date',date).eq('slot',slot).maybeSingle();
     if(continuation.error) throw new Error('Daily continuation unavailable');
-    let summaryBytes:Uint8Array;
+    const downloadSummary=async()=>{
+      stage='summary_download';
+      const due=await db.rpc('market_checkpoint_daily',{p_date:date,p_slot:slot,p_token:token,p_sha:null});
+      if(due.error || due.data!==true) throw new Error('Daily checkpoint rejected');
+      return withNgxRequestPermit(date,slot,token,permit=>downloadNgxPdf(url,undefined,undefined,documentCacheForPermit(permit)));
+    };
+    let summaryBytes:Uint8Array,reusedSummary=false;
     if(downloadedSummary){
       summaryBytes=downloadedSummary.body;
+      reusedSummary=true;
     } else if(continuation.data?.summary_sha256&&!['failed','awaiting_session'].includes(summaryState.data?.status??'')) {
       const cachedSummary=await db.from('market_document_cache').select('body_base64,body_sha256').eq('source_url',url).maybeSingle();
       if(cachedSummary.error || !cachedSummary.data || cachedSummary.data.body_sha256!==continuation.data.summary_sha256) throw new Error('Daily source evidence unavailable');
       summaryBytes=new Uint8Array(Buffer.from(cachedSummary.data.body_base64,'base64'));
       if(createHash('sha256').update(summaryBytes).digest('hex')!==continuation.data.summary_sha256) throw new Error('Daily source evidence invalid');
+      reusedSummary=true;
     } else {
-      const due=await db.rpc('market_checkpoint_daily',{p_date:date,p_slot:slot,p_token:token,p_sha:null});
-      if(due.error || due.data!==true) throw new Error('Daily checkpoint rejected');
-      summaryBytes=await withNgxRequestPermit(date,slot,token,permit=>downloadNgxPdf(url,undefined,undefined,documentCacheForPermit(permit)));
+      summaryBytes=await downloadSummary();
     }
+    const processSummary=async(summaryBytes:Uint8Array,reconfirmCached:boolean):Promise<number|OfficialImportResult|'no_session'>=>{
     const reusedCheckpoint=await db.rpc('market_checkpoint_daily',{p_date:date,p_slot:slot,p_token:token,p_sha:createHash('sha256').update(summaryBytes).digest('hex')});
     if(reusedCheckpoint.error||reusedCheckpoint.data!==true)throw new Error('Daily checkpoint rejected');
     stage='summary_pdf';
@@ -151,6 +158,11 @@ export async function importOfficialEod(date:string,slot:string,token:string,inc
       const age=(Date.parse(`${date}T00:00:00Z`)-Date.parse(`${asOf}T00:00:00Z`))/86400000;
       if (prior.error || prior.data?.trade_date!==asOf || age<1 || age>7) throw new Error('Prior trade date unavailable or stale');
       await markDailyDocument(date,slot,token,'summary','awaiting_session');
+      // A crashed worker may have downloaded an old-session response before
+      // recording awaiting_session. Cached bytes cannot confirm that no new
+      // close exists now. Reconfirm once through this slot's unchanged budget;
+      // the freshly fetched body is processed with reconfirmation disabled.
+      if(reconfirmCached)return processSummary(await downloadSummary(),false);
       return 'no_session';
     }
     await markDailyDocument(date,slot,token,'summary','validated');
@@ -158,6 +170,8 @@ export async function importOfficialEod(date:string,slot:string,token:string,inc
     const result=await db.rpc(bundle?'market_import_daily_bundle':'market_import_scheduled',{p_trade_date:date,p_slot:slot,p_token:token,p_records:records,p_source_url:url});
     if(result.error || typeof result.data!=='number') throw new Error('NGX import rejected');
     return includeMetadata ? {count:result.data,tradeDate:asOf,mutualFundsSkipped} : result.data;
+    };
+    return await processSummary(summaryBytes,reusedSummary);
   } catch (error) {
     // Stages are fixed internal labels. Never log document contents, headers,
     // credentials or the raw error, which may contain response data.
