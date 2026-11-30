@@ -1,3 +1,6 @@
+import {refreshReadFailed} from '@/lib/refresh/read-state';
+import {RefreshToolbar,RefreshForm} from '@/components/auto-refresh';
+import {withRefreshReceipt} from '@/lib/refresh/server';
 import {RaceDashboard} from '@/components/performance';
 import {getRaceState} from '@/lib/race/queries';
 import { Card, Empty, SectionLink } from '@/components/market-ui';
@@ -17,11 +20,12 @@ import {getGoalState} from '@/lib/portfolio/queries';
 import {getForecastState} from '@/lib/reports/queries';
 import {getPaperState} from '@/lib/paper/queries';
 import {watTime} from '@/components/forecast-report';
-export default async function Wall() {
+async function Wall() {
   const user = await requireUser();
   const [market, alert, news, research, forecast, paper, race, goal, mine, strip, heatmap] = await Promise.all([getPublicMarket(), getWallOperationalAlert(), getNews({limit:5}), getSignals(), getForecastState(), getPaperState('shared'), getRaceState('shared'),getGoalState(),getPaperState('mine'),getMarketStrip(),getWallHeatmap()]);
-  return <><h1 className="sr-only">The Wall</h1><div className="wall-topbar"><MarketStrip cells={strip}/><form action="/screener" method="get" className="stock-search"><label className="sr-only" htmlFor="wall-stock-search">Search stocks</label><input id="wall-stock-search" name="q" maxLength={100} placeholder="Search ticker or company"/><button aria-label="Search stocks">⌕</button></form></div>
-    {(alert.active !== false || market.latestImportFailed || !market.enabled) && <div className="status-banner" role="status">{user.role === 'owner' ? <>{!market.enabled ? 'Market data is temporarily unavailable.' : market.latestImportFailed ? 'The latest price import failed. Showing the last available data.' : alert.active === null ? 'Operational status is temporarily unavailable.' : alert.detail ?? 'An operational event needs attention.'} <SectionLink href="/alerts">View alerts</SectionLink></> : 'An operational event needs attention.'}</div>}
+  refreshReadFailed(!market.enabled || market.signalsUnavailable===true || alert.active===null || news.unavailable || research.unavailable || forecast.unavailable || paper.unavailable || race.unavailable || goal.unavailable || mine.unavailable || heatmap.backendError);
+  return <><h1 className="sr-only">The Wall</h1><div className="wall-topbar"><MarketStrip cells={strip}/><RefreshForm action="/screener" method="get" className="stock-search"><label className="sr-only" htmlFor="wall-stock-search">Search stocks</label><input id="wall-stock-search" name="q" maxLength={100} placeholder="Search ticker or company"/><button aria-label="Search stocks">⌕</button></RefreshForm></div>
+    <div className={`wall-status-row${alert.active !== false || market.latestImportFailed || !market.enabled?" has-alert":""}`}>{(alert.active !== false || market.latestImportFailed || !market.enabled) && <div className="status-banner" role="status">{user.role === 'owner' ? <>{!market.enabled ? 'Market data is temporarily unavailable.' : market.latestImportFailed ? 'The latest price import failed. Showing the last available data.' : alert.active === null ? 'Operational status is temporarily unavailable.' : alert.detail ?? 'An operational event needs attention.'} <SectionLink href="/alerts">View alerts</SectionLink></> : 'An operational event needs attention.'}</div>}<RefreshToolbar variant="wall"/></div>
 
     {!market.prices.length && <p className="price-unavailable">Price unavailable. Last known date unavailable.</p>}
     <div className="wall-dashboard"><div className="wall-goal"><GoalSummary state={goal} compact/></div><div className="wall-brief"><Card title="The brief" kicker="Stored research, linked to evidence">{forecast.latest?<><p className="brief-headline">{forecast.latest.content.headline.text}</p><p className="source-note">Stored report · {watTime(forecast.latest.createdAt)} · {forecast.latest.sourceCount} cited items</p></>:<p className="filter-hint">{forecast.unavailable?'Forecast reports are temporarily unavailable.':'No stored forecast yet. Material cited evidence is required.'}</p>}<SectionLink href="/forecast">View forecast</SectionLink></Card></div>
@@ -30,3 +34,5 @@ export default async function Wall() {
     <div className="wall-ai"><Card title="AI paper account" kicker="Simulation, dummy money"><p className="filter-hint">{paper.unavailable?'Shared paper account is temporarily unavailable.':paper.account?'Shared autonomous account active. View its verified balances, positions and immutable activity.':'The shared account has not been started. No simulated performance is available.'}</p><SectionLink href="/paper">View AI account</SectionLink></Card><RaceDashboard state={race} compact/></div></div>
   </>;
 }
+
+export default withRefreshReceipt(Wall,'/');
