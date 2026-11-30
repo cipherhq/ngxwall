@@ -16,11 +16,8 @@ Read them as layout and style references; ignore support.js and the DCLogic scri
 | Why.dc.html | Why this call: score, evidence, sizing math | 4, 5 |
 | Forecast.dc.html | Forecast report | 5 |
 | Paper.dc.html | Two paper accounts and the race | 5, 6 |
-| SignIn.dc.html | Sign in, invite only (Google) | 1 |
 
-Not mocked (follow the same style): Portfolio, Rules, owner Users screen, alerts list.
-
-v2 (2026-11-30): Main and Desktop add a "Live · updated X ago" indicator, a Refresh button and an in-app alert banner. New SignIn screen. The app is private: every page requires login.
+Not mocked (follow the same style): sign-in, Portfolio, Rules, owner Users screen.
 
 Style tokens: background #0B0F14, surface #151B23, raised #1F2733, border #222A35,
 text #E6EDF3, secondary #C9D1D9, muted #8B949E, accent #58A6FF (buttons #1F6FEB),

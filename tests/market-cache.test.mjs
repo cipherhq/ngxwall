@@ -10,7 +10,7 @@ import {isStale,averagePriorVolume20,momentumPrior20} from '../lib/market/valida
 function load(path,deps) {
  const src=readFileSync(new URL(`../${path}`,import.meta.url),'utf8');
  const compiled=ts.transpileModule(src,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,esModuleInterop:true}}).outputText;
- const exports={};const require=name=>{if(name==='@/lib/refresh/read-state')return {refreshReadFailed(){}};if(name==='@/lib/refresh/server')return {withRefreshReceipt:page=>page};if(name==='@/components/auto-refresh')return {RefreshForm:'form',RefreshToolbar:()=>null};if(!(name in deps)) throw Error(`Unexpected dependency ${name}`);return deps[name]};
+ const exports={};const require=name=>{if(!(name in deps)) throw Error(`Unexpected dependency ${name}`);return deps[name]};
  runInNewContext(`(function(exports,require){${compiled}\n})`,{Date,URL,Intl,Map,Set,Number,Error,console})(exports,require);return exports;
 }
 function fixture() {
