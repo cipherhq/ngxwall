@@ -51,7 +51,12 @@ export async function resumeHistoryBackfill() {
    return await downloadNgxPdf(url,undefined,undefined,documentCacheForPermit(begun.data));
   } catch(error) {
    await recordNgxSourceResponse(error,begun.data);
+   if((error as {code?:string})?.code==='ngx_source_denied') {
+    const notice=await db.rpc('market_history_alert',{p_date:t.trade_date,p_token:t.lease_token});
+    if(notice.error || notice.data!==true) throw new Error('Source denial notice unavailable');
+   }
    if(error instanceof Error && error.message==='NGX request not admitted') throw new Error('deferred');
+   if(error instanceof Error && /^(?:Invalid cached document|Document cache unavailable|Invalid NGX PDF|NGX 304 without valid cached document)$/.test(error.message)) throw new Error('invalid_document');
    throw new Error('request_failed');
   } finally {
    const ended=await db.rpc('market_end_ngx_request',{p_token:begun.data});

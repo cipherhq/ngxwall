@@ -101,7 +101,7 @@ test('daily scheduler also preserves deferred work without failed completion',as
 });
 
 function adapterFixture() {
- const state={rpcs:[],http:[],denied:false,release:true,claim:{trade_date:'2026-11-20',step:'summary',lease_token:'lease',summary_sha256:null}};
+ const state={rpcs:[],http:[],denied:false,failure:null,release:true,claim:{trade_date:'2026-11-20',step:'summary',lease_token:'lease',summary_sha256:null}};
  const db={rpc:async(name,args)=>{
   state.rpcs.push([name,args]);
   if(name==='market_history_claim')return {data:[state.claim],error:null};
@@ -112,7 +112,7 @@ function adapterFixture() {
  const loaded=load('lib/market/history-backfill.ts',{
   'server-only':{},'node:crypto':{createHash:()=>({update(){return this;},digest(){return 'a'.repeat(64);}})},
   '@/lib/auth/supabase':{adminClient:()=>db},'./document-cache':{documentCacheReader:{get:async()=>null},documentCacheForPermit:token=>({token})},
-  './download.mjs':{downloadNgxPdf:async(url,_fetcher,_delay,cache)=>{assert.equal(cache.token,'permit');if(state.denied)throw Error('NGX request not admitted');state.http.push(url);return new Uint8Array([37,80,68,70,45]);}},
+  './download.mjs':{downloadNgxPdf:async(url,_fetcher,_delay,cache)=>{assert.equal(cache.token,'permit');if(state.failure)throw state.failure;if(state.denied)throw Error('NGX request not admitted');state.http.push(url);return new Uint8Array([37,80,68,70,45]);}},
   './official-parser.mjs':{officialSummaryUrl,officialSharesUrl,summaryReportDate},'./official-shares-parser.mjs':{},
   './official-document':{extractOfficialPages:async()=>[],officialSummaryText:()=> 'Prices for Securities Traded as of 20/11/2026\nPrinted 20/11/2026 16:08:00.000'},
   './history-parser.mjs':{},'./history-runner.mjs':{runHistoryStep},'./history-reconcile.mjs':{reconcileLegacyPrices:()=>false},'./pagination.mjs':{},'./request-permit':{recordNgxSourceResponse:async()=>{}},
@@ -162,3 +162,6 @@ test('legacy summary cache alone, partial dates and wrong-date source proof neve
 
 
 test('daily real failure emits one bounded price alert only after successful fenced completion',async()=>{const{state,resume}=continuationFixture();state.error=Error('RAW_PRIVATE_NETWORK_DIAGNOSTIC');assert.equal(await resume(),true);assert.equal(state.alerts.length,1);assert.equal(state.alerts[0].kind,'price_import_failed');assert.equal(state.alerts[0].detail,'The latest NGX price import failed.');assert.doesNotMatch(JSON.stringify(state.alerts),/RAW_PRIVATE/);state.alerts=[];state.finish=false;await assert.rejects(resume(),/Daily completion unavailable/);assert.deepEqual(state.alerts,[]);});
+
+
+test('cache corruption is terminal and cannot loop forever without an outbound attempt',async()=>{for(const message of ['Invalid cached document','Document cache unavailable','NGX 304 without valid cached document']){const{state,resume}=adapterFixture();state.failure=Error(message);assert.equal((await resume()).reason,'invalid_document');assert.deepEqual(state.http,[]);assert.equal(state.rpcs.at(-1)[1].p_error,'invalid_document');}});

@@ -13,6 +13,9 @@ revoke all on public.market_history_run from public,anon,authenticated,service_r
 grant select on public.market_history_run to service_role;
 create index market_history_run_owner_idx on public.market_history_run(authorized_by);
 
+alter table public.app_operational_alerts add column market_history_run_id uuid references public.market_history_run(id);
+create unique index app_operational_alerts_history_once_idx on public.app_operational_alerts(market_history_run_id);
+
 create table public.market_history_targets (
  trade_date date primary key,
  run_id uuid not null references public.market_history_run(id),
@@ -125,7 +128,7 @@ begin
  if not found then return; end if;
  if (t.status='running' and t.expires_at>now_at) or t.due_at>now_at then return; end if;
  if not exists(select 1 from public.market_calendar where market='NGX' and calendar_date=t.trade_date and is_trading_day) then
-  update public.market_history_targets set status='missing',reason='calendar_conflict',lease_token=null where trade_date=t.trade_date; return;
+  update public.market_history_targets set status='missing',reason='calendar_conflict',lease_token=null where trade_date=t.trade_date; insert into public.app_operational_alerts(kind,detail,market_history_run_id) values('job_failed','Historical NGX imports need owner review. Check history operations and the missing-date CSV fallback.',t.run_id) on conflict(market_history_run_id) do nothing; return;
  end if;
  -- Complete proof was created atomically with exact price set; never count rows
  -- or rely on a prior success banner/cache entry to infer completeness.
@@ -133,7 +136,7 @@ begin
   update public.market_history_targets set status='skipped',row_count=(select row_count from public.market_verified_sessions where trade_date=t.trade_date),lease_token=null where trade_date=t.trade_date; return;
  end if;
  if (t.step='summary' and t.summary_attempts>=3) or (t.step='shares' and t.shares_attempts>=3) then
-  update public.market_history_targets set status='missing',reason='attempts_exhausted',lease_token=null where trade_date=t.trade_date; return;
+  update public.market_history_targets set status='missing',reason='attempts_exhausted',lease_token=null where trade_date=t.trade_date; insert into public.app_operational_alerts(kind,detail,market_history_run_id) values('job_failed','Historical NGX imports need owner review. Check history operations and the missing-date CSV fallback.',t.run_id) on conflict(market_history_run_id) do nothing; return;
  end if;
  update public.market_history_targets set status='running',lease_token=gen_random_uuid(),started_at=now_at,expires_at=now_at+interval '90 seconds',reason=null where trade_date=t.trade_date returning * into t;
  return next t;
@@ -225,6 +228,7 @@ begin
    reason=case when p_error='deferred' then null else p_error end,
    due_at=case when p_error='request_failed' then greatest(next_due,clock_timestamp()+make_interval(secs=>power(2,attempts)::integer*10)) else next_due end,
    lease_token=null where trade_date=p_date;
+  if exists(select 1 from public.market_history_targets where trade_date=p_date and status='missing') then insert into public.app_operational_alerts(kind,detail,market_history_run_id) values('job_failed','Historical NGX imports need owner review. Check history operations and the missing-date CSV fallback.',t.run_id) on conflict(market_history_run_id) do nothing; end if;
   if t.expires_at<=clock_timestamp() then raise exception 'History lease expired'; end if;
   return true;
  end if;
@@ -425,3 +429,20 @@ begin
 end $$;
 revoke all on function public.market_ngx_throttle(uuid,integer) from public,anon,authenticated;
 grant execute on function public.market_ngx_throttle(uuid,integer) to service_role;
+
+
+-- Stop may close the source gate before the admitted worker records an alert.
+-- This grants only a bounded notice insert under the still-live claim fence;
+-- no cache, price or run-progress write is admitted while collection is off.
+create function public.market_history_alert(p_date date,p_token uuid) returns boolean
+language plpgsql security definer set search_path='' as $$
+declare t public.market_history_targets;
+begin
+ select * into t from public.market_history_targets where trade_date=p_date and lease_token=p_token and status='running' and expires_at>clock_timestamp() for share;
+ if not found then return false; end if;
+ insert into public.app_operational_alerts(kind,detail,market_history_run_id) values('job_failed','Historical NGX imports need owner review. Check history operations and the missing-date CSV fallback.',t.run_id) on conflict(market_history_run_id) do nothing;
+ if t.expires_at<=clock_timestamp() then raise exception 'History lease expired'; end if;
+ return true;
+end $$;
+revoke all on function public.market_history_alert(date,uuid) from public,anon,authenticated;
+grant execute on function public.market_history_alert(date,uuid) to service_role;
