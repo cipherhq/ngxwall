@@ -10,6 +10,9 @@ import { documentCacheForPermit, getRecentSharesReport } from '@/lib/market/docu
 import { withNgxRequestPermit } from '@/lib/market/request-permit';
 import { resolveOfficialRecordsDetailed } from './official-universe.mjs';
 import { join } from 'node:path';
+import { createHash } from 'node:crypto';
+
+export class NgxDeferredError extends Error { readonly code='ngx_deferred'; }
 
 async function extractPages(bytes:Uint8Array):Promise<SharesItem[][]> {
   const {getDocument}=await import('pdfjs-dist/legacy/build/pdf.mjs');
@@ -60,7 +63,21 @@ export async function importOfficialEod(date:string,slot:string,token:string,inc
     };
     await assertEnabled();
     stage='summary_download';
-    const summaryBytes=await withNgxRequestPermit(date,slot,token,permit=>downloadNgxPdf(url,undefined,undefined,documentCacheForPermit(permit)));
+    const continuation=await db.from('market_daily_continuations').select('summary_sha256').eq('trade_date',date).eq('slot',slot).maybeSingle();
+    if(continuation.error) throw new Error('Daily continuation unavailable');
+    let summaryBytes:Uint8Array;
+    if(continuation.data?.summary_sha256) {
+      const cachedSummary=await db.from('market_document_cache').select('body_base64,body_sha256').eq('source_url',url).maybeSingle();
+      if(cachedSummary.error || !cachedSummary.data || cachedSummary.data.body_sha256!==continuation.data.summary_sha256) throw new Error('Daily source evidence unavailable');
+      summaryBytes=new Uint8Array(Buffer.from(cachedSummary.data.body_base64,'base64'));
+      if(createHash('sha256').update(summaryBytes).digest('hex')!==continuation.data.summary_sha256) throw new Error('Daily source evidence invalid');
+    } else {
+      const due=await db.rpc('market_checkpoint_daily',{p_date:date,p_slot:slot,p_token:token,p_sha:null});
+      if(due.error || due.data!==true) throw new Error('Daily checkpoint rejected');
+      summaryBytes=await withNgxRequestPermit(date,slot,token,permit=>downloadNgxPdf(url,undefined,undefined,documentCacheForPermit(permit)));
+      const checkpoint=await db.rpc('market_checkpoint_daily',{p_date:date,p_slot:slot,p_token:token,p_sha:createHash('sha256').update(summaryBytes).digest('hex')});
+      if(checkpoint.error || checkpoint.data!==true) throw new Error('Daily checkpoint rejected');
+    }
     stage='summary_pdf';
     const summaryPages=await extractPages(summaryBytes);
     stage='summary_date';
@@ -99,6 +116,7 @@ export async function importOfficialEod(date:string,slot:string,token:string,inc
   } catch (error) {
     // Stages are fixed internal labels. Never log document contents, headers,
     // credentials or the raw error, which may contain response data.
+    if(error instanceof Error && error.message==='NGX request not admitted') throw new NgxDeferredError('NGX request deferred');
     console.error('NGX adapter failed at stage',stage);
     throw error;
   }
