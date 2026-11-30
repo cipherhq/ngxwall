@@ -25,7 +25,7 @@ class ResponseStub {
  static redirect(url,status){return new ResponseStub(null,{status,headers:{Location:String(url)}});}
 }
 function routeFixture(owner=false) {
- const state={role:'owner',calls:[],daily:false,historyError:false};
+ const state={role:'owner',calls:[],daily:false,historyError:false,recovery:true,recoveryError:false,progressError:false,progress:{runId:'44000000-0000-4000-8000-000000000001',total:60,done:0,missing:0,pending:60,collectionEnabled:true,nextDueAt:'2026-11-30T12:00:00Z'}};
  const deps={
   'next/server':{NextResponse:ResponseStub},
   '@/lib/auth/session':{requireOwner:async()=>{state.calls.push('authorize');if(state.role!=='owner') throw new Error('access_denied');return {id:'owner-id',role:'owner'};}},
@@ -35,12 +35,14 @@ function routeFixture(owner=false) {
   '@/lib/market/history-backfill':{
    startHistoryBackfill:async id=>{state.calls.push(['start',id]);return 'run';},
    resumeHistoryBackfill:async()=>{state.calls.push('history');if(state.historyError)throw Error('private detail');return {status:'advanced'};},
+   recoverHistoryIdentity:async(id,date)=>{state.calls.push(['recover',id,date]);if(state.recoveryError)throw Error('private detail');return state.recovery;},
   },
+  '@/lib/market/history-progress':{historyOwnerProgress:async()=>{state.calls.push('progress');if(state.progressError)throw Error('private detail');return state.progress;}},
  };
  return {state,route:load(`app/api/internal/ngx-history/${owner?'owner/':''}route.ts`,deps)};
 }
-function request({body='action=resume',search='',origin='https://ngxwall.test',authorization=`Bearer ${'s'.repeat(32)}`}={}) {
- return {url:'https://ngxwall.test/api/internal/ngx-history/owner',nextUrl:{search},headers:new Headers({origin,authorization}),text:async()=>body};
+function request({body='action=resume',search='',origin='https://ngxwall.test',authorization=`Bearer ${'s'.repeat(32)}`,accept='',contentLength=''}={}) {
+ return {url:'https://ngxwall.test/api/internal/ngx-history/owner',nextUrl:{search},headers:new Headers({origin,authorization,accept,'content-length':contentLength}),text:async()=>body};
 }
 test('owner Start authorizes and freezes only; it cannot start imports or set target dates',async()=>{
  const {state,route}=routeFixture(true);
@@ -62,6 +64,37 @@ test('owner Resume prioritizes daily continuation; no inner history dispatch whe
  assert.equal((await route.POST(request())).status,303);assert.deepEqual(state.calls,['authorize','daily']);
  state.calls=[];state.daily=false;assert.equal((await route.POST(request())).status,303);assert.deepEqual(state.calls,['authorize','daily','history']);
 });
+test('negotiated JSON resume confirms progress before and after one bounded step, preserving daily priority',async()=>{
+ const {state,route}=routeFixture(true);let response=await route.POST(request({accept:'application/json'}));
+ assert.equal(response.status,200);assert.equal(response.headers['Cache-Control'],'no-store');assert.deepEqual(response.body,state.progress);assert.deepEqual(state.calls,['authorize','progress','daily','history','progress']);
+ state.calls=[];state.daily=true;response=await route.POST(request({accept:'application/json'}));assert.equal(response.status,200);assert.deepEqual(state.calls,['authorize','progress','daily','progress']);
+ state.calls=[];response=await route.POST(request());assert.equal(response.status,303);assert.deepEqual(state.calls,['authorize','daily']);
+});
+test('negotiated resume refuses stopped or unavailable collection and never performs a completed run',async()=>{
+ const {state,route}=routeFixture(true);state.progress.collectionEnabled=false;
+ assert.equal((await route.POST(request({accept:'application/json'}))).status,409);assert.deepEqual(state.calls,['authorize','progress']);
+ state.calls=[];state.progress.collectionEnabled=true;state.progress.pending=0;state.progress.done=60;state.progress.nextDueAt=null;
+ assert.equal((await route.POST(request({accept:'application/json'}))).status,200);assert.deepEqual(state.calls,['authorize','progress']);
+ state.calls=[];state.progressError=true;const failed=await route.POST(request({accept:'application/json'}));assert.equal(failed.status,503);assert.equal(failed.body.error,'history_unavailable');assert.deepEqual(state.calls,['authorize','progress']);assert.doesNotMatch(JSON.stringify(failed.body),/private detail/);
+});
+test('JSON cannot authorize Start or recovery and normal resume never silently recovers a failed date',async()=>{
+ const {state,route}=routeFixture(true);
+ for(const body of ['action=start','action=recover&date=2026-09-04']){state.calls=[];assert.equal((await route.POST(request({accept:'application/json',body}))).status,400);assert.deepEqual(state.calls,['authorize']);}
+ state.calls=[];state.historyError=true;const response=await route.POST(request({accept:'application/json'}));assert.equal(response.status,503);assert.deepEqual(state.calls,['authorize','progress','daily','history']);assert.doesNotMatch(JSON.stringify(response.body),/private detail/);
+});
+test('owner recovery accepts only a bounded exact date form and dispatches cached recovery once',async()=>{
+ const {state,route}=routeFixture(true);let response=await route.POST(request({body:'action=recover&date=2026-09-04'}));
+ assert.equal(response.status,303);assert.match(response.headers.Location,/status=recovered$/);assert.deepEqual(state.calls,['authorize',['recover','owner-id','2026-09-04']]);
+ state.calls=[];state.recovery=false;response=await route.POST(request({body:'action=recover&date=2026-09-04'}));assert.match(response.headers.Location,/status=not_recovered$/);assert.deepEqual(state.calls,['authorize',['recover','owner-id','2026-09-04']]);
+ for(const body of ['action=recover','action=recover&date=2026-9-4','action=recover&date=2026-09-04&reset=1','date=2026-09-04&action=recover','action=recover&date=2026-09-04&url=https://evil.test']){state.calls=[];assert.equal((await route.POST(request({body}))).status,400);assert.deepEqual(state.calls,['authorize']);}
+ state.calls=[];assert.equal((await route.POST(request({body:'action=recover&date=2026-09-04',contentLength:'129'}))).status,400);assert.deepEqual(state.calls,['authorize']);
+});
+test('recovery retains owner and Origin boundaries and handles failure without emitting private diagnostics',async()=>{
+ const {state,route}=routeFixture(true);
+ for(const role of ['anonymous','member']){state.role=role;state.calls=[];await assert.rejects(()=>route.POST(request({body:'action=recover&date=2026-09-04'})),/access_denied/);assert.deepEqual(state.calls,['authorize']);}
+ state.role='owner';state.calls=[];assert.equal((await route.POST(request({body:'action=recover&date=2026-09-04',origin:'https://evil.test'}))).status,403);assert.deepEqual(state.calls,['authorize']);
+ state.recoveryError=true;state.calls=[];const failed=await route.POST(request({body:'action=recover&date=2026-09-04'}));assert.match(failed.headers.Location,/status=unavailable$/);assert.doesNotMatch(JSON.stringify(failed),/private detail/);
+});
 test('trusted GET requires strong secret, rejects caller controls and cannot create a run',async()=>{
  const {state,route}=routeFixture();assert.equal(route.maxDuration,60);
  for(const authorization of ['','Bearer wrong','Basic credentials']) {assert.equal((await route.GET(request({authorization}))).status,401);assert.deepEqual(state.calls,[]);}
@@ -76,7 +109,7 @@ function continuationFixture() {
  const state={claim:[{trade_date:'2026-11-27',slot:'16:30',token:'fenced-token'}],outcome:146,error:null,rpcs:[],imports:[],alerts:[],finish:true};
  const db={rpc:async(name,args)=>{state.rpcs.push([name,args]);return name==='market_claim_daily_continuation'?{data:state.claim,error:null}:{data:state.finish,error:null};}};
  const loaded=load('lib/market/daily-continuation.ts',{
-  'server-only':{},'./ngx-policy':{ensureNgxPolicy:async()=>({ready:true,refreshed:false})},'@/lib/alerts':{emitAlert:async event=>{state.alerts.push(event);return true;}},'@/lib/auth/supabase':{adminClient:()=>db},'./official':{NgxDeferredError:Deferred},'@/lib/market-strip/ngx-bundle':{importDailyBundle:async(...args)=>{state.imports.push(args);if(state.error)throw state.error;return state.outcome;}},'./official-parser.mjs':{officialSummaryUrl},
+  'server-only':{},'@/lib/alerts':{emitAlert:async event=>{state.alerts.push(event);return true;}},'@/lib/auth/supabase':{adminClient:()=>db},'./official':{NgxDeferredError:Deferred,importOfficialEod:async(...args)=>{state.imports.push(args);if(state.error)throw state.error;return state.outcome;}},'./official-parser.mjs':{officialSummaryUrl},
  });
  return {state,resume:loaded.resumeDailyNgx};
 }
@@ -110,7 +143,7 @@ function adapterFixture() {
   return {data:true,error:null};
  }};
  const loaded=load('lib/market/history-backfill.ts',{
-  'server-only':{},'./ngx-policy':{ensureNgxPolicy:async()=>({ready:true,refreshed:false})},'node:crypto':{createHash:()=>({update(){return this;},digest(){return 'a'.repeat(64);}})},
+  'server-only':{},'node:crypto':{createHash:()=>({update(){return this;},digest(){return 'a'.repeat(64);}})},
   '@/lib/auth/supabase':{adminClient:()=>db},'./document-cache':{documentCacheReader:{get:async()=>null},documentCacheForPermit:token=>({token})},
   './download.mjs':{downloadNgxPdf:async(url,_fetcher,_delay,cache)=>{assert.equal(cache.token,'permit');if(state.failure)throw state.failure;if(state.denied)throw Error('NGX request not admitted');state.http.push(url);return new Uint8Array([37,80,68,70,45]);}},
   './official-parser.mjs':{officialSummaryUrl,officialSharesUrl,summaryReportDate},'./official-shares-parser.mjs':{},
@@ -134,7 +167,7 @@ function legacyFixture() {
  const state={missing:false,badIdentity:false,reads:0,text:'Prices for Securities Traded as of 20/11/2026\nPrinted 20/11/2026 16:08:00.000\nPrice List (Equities)\nS/N BANKING MARKET CAP(Nm) PRICE %CHANGE TRADES VOLUME\n1 ALPHA PLC 100.00 38.25 - 1 20\nPRICES FOR MUTUAL FUND SECURITIES\nS/N MARKET CAP(Nm) PRICE %CHANGE TRADES VOLUME\nEQUITIES TOTALS 1 20',rows:[{market:'NGX',symbol:'ALPHA',currency:'NGN',trade_date:date,close:'38.25',open:null,high:null,low:null,volume:'20',change_pct:null,market_cap:'100000000',source_url:source}]};
  const db={from(table){assert.equal(table,'market_eod_prices');state.reads++;const query={select(){return query;},eq(){return query;},order(){return query;},range:async(start,end)=>({data:state.rows.slice(start,end+1),error:null,count:state.rows.length})};return query;}};
  const deps={
-  'server-only':{},'./ngx-policy':{ensureNgxPolicy:async()=>({ready:true,refreshed:false})},'node:crypto':{createHash},'@/lib/auth/supabase':{adminClient:()=>db},
+  'server-only':{},'node:crypto':{createHash},'@/lib/auth/supabase':{adminClient:()=>db},
   './document-cache':{documentCacheReader:{get:async url=>state.missing&&url===officialSharesUrl(date)?null:{body:new Uint8Array([url===source?1:2])}}},
   './request-permit':{},'./download.mjs':{},'./official-parser.mjs':{officialSummaryUrl,officialSharesUrl,summaryReportDate},
   './official-shares-parser.mjs':{parseOfficialShares:(_pages,reportDate)=>{assert.equal(reportDate,date);return {names:new Map([[state.badIdentity?'MODERN ALPHA PLC':'ALPHA PLC',[{symbol:'ALPHA'}]]]),symbols:new Set(['ALPHA'])};}},
@@ -165,3 +198,33 @@ test('daily real failure emits one bounded price alert only after successful fen
 
 
 test('cache corruption is terminal and cannot loop forever without an outbound attempt',async()=>{for(const message of ['Invalid cached document','Document cache unavailable','NGX 304 without valid cached document']){const{state,resume}=adapterFixture();state.failure=Error(message);assert.equal((await resume()).reason,'invalid_document');assert.deepEqual(state.http,[]);assert.equal(state.rpcs.at(-1)[1].p_error,'invalid_document');}});
+
+function recoveryFixture() {
+ const date='2026-09-04',summaryUrl=officialSummaryUrl(date),sharesUrl=officialSharesUrl(date);
+ const state={reads:[],rpcs:[],missing:false,wrongDate:false,result:true,error:null};
+ const summary=new Uint8Array([1,2,3]),shares=new Uint8Array([4,5,6]);
+ const db={rpc:async(name,args)=>{state.rpcs.push([name,args]);return {data:state.result,error:state.error};}};
+ const deps={
+  'server-only':{},'node:crypto':{createHash},'@/lib/auth/supabase':{adminClient:()=>db},
+  './document-cache':{documentCacheReader:{get:async url=>{state.reads.push(url);if(state.missing&&url===sharesUrl)return null;return {body:url===summaryUrl?summary:shares};}}},
+  './request-permit':{},'./download.mjs':{},'./official-parser.mjs':{officialSummaryUrl,officialSharesUrl,summaryReportDate},
+  './official-shares-parser.mjs':{parseOfficialShares:(_pages,reportDate)=>{assert.equal(reportDate,date);return {names:new Map([['ALPHA PLC',[{symbol:'ALPHA'}]]]),symbols:new Set(['ALPHA'])};}},
+  './official-document':{extractOfficialPages:async body=>{assert.ok(body===summary||body===shares);return [];},officialSummaryText:()=>`Prices for Securities Traded as of ${state.wrongDate?'03':'04'}/09/2026\nPrinted 04/09/2026 16:08:00.000\nPrice List (Equities)\nS/N BANKING MARKET CAP(Nm) PRICE %CHANGE TRADES VOLUME\n1 ALPHA PLC 100.00 38.25 - 1 20\nPRICES FOR MUTUAL FUND SECURITIES\nS/N MARKET CAP(Nm) PRICE %CHANGE TRADES VOLUME\nEQUITIES TOTALS 1 20`},
+  './history-parser.mjs':{historicalUniverse,parseHistoricalSummary},'./history-reconcile.mjs':{},'./pagination.mjs':{},'./history-runner.mjs':{},
+ };
+ return {state,date,summary,shares,summaryUrl,sharesUrl,recover:load('lib/market/history-backfill.ts',deps).recoverHistoryIdentity};
+}
+test('real recovery adapter parses only cached dated documents and passes actual hashes and parsed records to owner RPC',async()=>{
+ const f=recoveryFixture();assert.equal(await f.recover('verified-owner',f.date),true);assert.deepEqual(f.state.reads,[f.summaryUrl,f.sharesUrl]);assert.equal(f.state.rpcs.length,1);
+ const [name,args]=f.state.rpcs[0];assert.equal(name,'market_history_recover_identity');assert.equal(args.p_owner,'verified-owner');assert.equal(args.p_date,f.date);assert.equal(args.p_summary_sha,createHash('sha256').update(f.summary).digest('hex'));assert.equal(args.p_shares_sha,createHash('sha256').update(f.shares).digest('hex'));assert.equal(args.p_records.length,1);assert.equal(args.p_records[0].symbol,'ALPHA');assert.equal(args.p_records[0].tradeDate,f.date);
+});
+test('cached recovery refuses absent or wrong-date proof without downloads, claims, or database recovery',async()=>{
+ const f=recoveryFixture();await assert.rejects(()=>f.recover('verified-owner','invalid'),/Invalid recovery date/);assert.deepEqual(f.state.reads,[]);
+ f.state.missing=true;await assert.rejects(()=>f.recover('verified-owner',f.date),/Cached recovery evidence unavailable/);assert.deepEqual(f.state.rpcs,[]);
+ f.state.missing=false;f.state.wrongDate=true;await assert.rejects(()=>f.recover('verified-owner',f.date));assert.deepEqual(f.state.rpcs,[]);
+});
+test('cached recovery preserves false or failed SQL decisions and never invents a successful recovery',async()=>{
+ const f=recoveryFixture();f.state.result=false;assert.equal(await f.recover('verified-owner',f.date),false);
+ f.state.result=null;await assert.rejects(()=>f.recover('verified-owner',f.date),/History recovery unavailable/);
+ f.state.result=true;f.state.error={message:'private database detail'};await assert.rejects(()=>f.recover('verified-owner',f.date),/History recovery unavailable/);
+});

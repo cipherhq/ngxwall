@@ -1,5 +1,4 @@
 import 'server-only';
-import {ensureNgxPolicy} from './ngx-policy';
 import { createHash } from 'node:crypto';
 import { adminClient } from '@/lib/auth/supabase';
 import { documentCacheReader,documentCacheForPermit } from './document-cache';
@@ -18,6 +17,25 @@ export async function startHistoryBackfill(ownerId:string):Promise<string> {
  const result=await adminClient().rpc('market_history_start',{p_owner:ownerId});
  if(result.error || typeof result.data!=='string') throw new Error('History authorization unavailable');
  return result.data;
+}
+
+/** Explicit owner recovery reads only the already admitted dated documents.
+ * The database independently checks the exact reviewed name/date evidence,
+ * preserved attempts and immutable audit before requeueing the import step. */
+export async function recoverHistoryIdentity(ownerId:string,date:string):Promise<boolean> {
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('Invalid recovery date');
+ const [summary,shares]=await Promise.all([
+  documentCacheReader.get(officialSummaryUrl(date)),documentCacheReader.get(officialSharesUrl(date)),
+ ]);
+ if(!summary || !shares) throw new Error('Cached recovery evidence unavailable');
+ const universe=parseOfficialShares(await extractOfficialPages(shares.body),date);
+ const identities=[...universe.names.entries()].map(([name,matches])=>({name,symbol:matches[0].symbol}));
+ const {records}=parseHistoricalSummary(officialSummaryText(await extractOfficialPages(summary.body)),date,{reportDate:date,sourceUrl:officialSharesUrl(date),bodySha256:digest(shares.body),identities});
+ const recovered=await adminClient().rpc('market_history_recover_identity',{
+  p_owner:ownerId,p_date:date,p_records:records,p_summary_sha:digest(summary.body),p_shares_sha:digest(shares.body),
+ });
+ if(recovered.error || typeof recovered.data!=='boolean') throw new Error('History recovery unavailable');
+ return recovered.data;
 }
 
 /** Legacy loaded sessions can avoid an outbound request only when two exact
@@ -46,9 +64,6 @@ export async function resumeHistoryBackfill() {
   if(result.error || result.data!==true) throw new Error('History progress fence rejected');
  };
  const download=async(t:HistoryTarget,url:string)=>{
-  const policy=await ensureNgxPolicy();
-  if(!policy.ready)throw new Error('request_failed');
-  if(policy.refreshed)throw new Error('deferred');
   const begun=await db.rpc('market_history_begin_request',{p_date:t.trade_date,p_token:t.lease_token});
   if(begun.error || typeof begun.data!=='string') throw new Error('deferred');
   try {
