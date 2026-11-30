@@ -1,0 +1,9 @@
+import {withRefreshReceipt} from '@/lib/refresh/server';
+import {RefreshForm} from '@/components/auto-refresh';
+import {MarketStrip} from '@/components/market-strip';
+import {FixtureDiagnostics} from '@/components/fixture-diagnostics';
+import type {StripCell} from '@/lib/market-strip/display.mjs';
+export const dynamic='force-dynamic';export const fetchCache='force-no-store';
+const strip:StripCell[]=['NGX ASI','NGX 30','USD / NGN','T-BILL','INFLATION','BRENT'].map((name,i)=>({id:String(i),source:'fixture',name,publisher:'Fixture',sourceUrl:'http://127.0.0.1',unit:'fixture',convention:'Local dummy observation only',digits:0,kind:'fixture',observation:null,value:'Unavailable',states:[],reason:null,lastChecked:null}));
+async function Wall(){return <><h1 className="sr-only">The Wall</h1><div className="wall-topbar"><MarketStrip cells={strip}/><RefreshForm action="/screener" method="get" className="stock-search"><label className="sr-only" htmlFor="wall-stock-search">Search stocks</label><input id="wall-stock-search" name="q" maxLength={100} placeholder="Search ticker or company"/><button aria-label="Search stocks">⌕</button></RefreshForm></div><section className="card"><h2>Fixture Wall</h2><p>Local read-only route content.</p></section><FixtureDiagnostics/></>;}
+export default withRefreshReceipt(Wall,'/');

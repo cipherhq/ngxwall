@@ -1,0 +1,10 @@
+import {RefreshForm} from '@/components/auto-refresh';
+import {withRefreshReceipt} from '@/lib/refresh/server';
+import {refreshReadFailed} from '@/lib/refresh/read-state';
+import {state,delay,recordRead} from '@/fixture/state';
+import {saveFixture} from '@/fixture/actions';
+import {FixtureDiagnostics} from '@/components/fixture-diagnostics';
+export const dynamic='force-dynamic';
+export const fetchCache='force-no-store';
+async function Alerts(){await delay();const s=state();refreshReadFailed(s.failReads);const observed=recordRead('/alerts');return <><h1>Fixture form lifecycle</h1><p>Local dummy data only.</p><RefreshForm action={saveFixture}><label>Fixture note<input name="note" defaultValue={s.value}/></label><button type="submit">Save fixture note</button></RefreshForm><p id="saved-value">{s.value}</p><FixtureDiagnostics/><pre id="server-diagnostics">{JSON.stringify({reads:observed.reads,saves:s.saves})}</pre></>;}
+export default withRefreshReceipt(Alerts,'/alerts');
