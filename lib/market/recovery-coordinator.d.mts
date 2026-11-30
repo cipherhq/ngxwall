@@ -1,0 +1,5 @@
+export type RecoveryProgress={activated:boolean;requests:number;dates:Array<{date:string;status:string;step:string;reason:string|null}>;documents:Array<{date:string;kind:string;attempts:number}>;runId:string;total:3;done:number;missing:number;pending:number;collectionEnabled:boolean;nextDueAt:string|null};
+export type RecoveryCoordinatorState={running:boolean;inFlight:boolean;progress:RecoveryProgress|null;message:string};
+export function validateRecoveryProgress(value:unknown):RecoveryProgress;
+export function submitRecoveryStep(fetcher?:typeof fetch):Promise<RecoveryProgress>;
+export function createRecoveryCoordinator(options:{submit:()=>Promise<RecoveryProgress>;onUpdate:(state:RecoveryCoordinatorState)=>void;isVisible:()=>boolean;isCurrentPage:()=>boolean;now?:()=>number;elapsedNow?:()=>number;schedule?:(callback:()=>void,delay:number)=>ReturnType<typeof setTimeout>;cancel?:(timer:ReturnType<typeof setTimeout>)=>void}):{start:(progress:RecoveryProgress)=>boolean;stop:(message?:string)=>void;visibilityChanged:()=>void;dispose:()=>void};

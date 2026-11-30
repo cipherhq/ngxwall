@@ -7,6 +7,8 @@ import { requireOwner } from '@/lib/auth/session';
 import { adminClient } from '@/lib/auth/supabase';
 import { Card,PageHeading } from '@/components/market-ui';
 import { HistoryCoordinator } from '@/components/history-coordinator';
+import { RecoveryCoordinator } from '@/components/recovery-coordinator';
+import { recoveryOwnerProgress } from '@/lib/market/history-recovery';
 import { historyOwnerProgress } from '@/lib/market/history-progress';
 export const dynamic='force-dynamic';
 async function HistoryImport({searchParams}:{searchParams:Promise<{status?:string}>}) {
@@ -22,8 +24,9 @@ async function HistoryImport({searchParams}:{searchParams:Promise<{status?:strin
  const done=rows.filter(x=>['loaded','skipped'].includes(x.status)).length;
  const missing=rows.filter(x=>x.status==='missing');
  const pending=rows.filter(x=>['pending','running'].includes(x.status));
+ const recovery=await recoveryOwnerProgress().catch(()=>null);
  const progress=!unavailable && run.data ? await historyOwnerProgress().catch(()=>null) : null;
- refreshReadFailed(unavailable || (Boolean(run.data) && !progress));
+ refreshReadFailed(!recovery || unavailable || (Boolean(run.data) && !progress));
  return <><PageHeading eyebrow="MARKET DATA" title="Historical closing prices" description="One-time official NGX backfill for the latest 60 completed trading sessions."/>
   <Card title="Owner-authorized backfill" kicker="Owner only">
    <p>Source: NGX, end of day. Requests share a global 10-second minimum interval with daily collection. Historical imports do not activate trading or reports.</p>
@@ -39,6 +42,13 @@ async function HistoryImport({searchParams}:{searchParams:Promise<{status?:strin
     {missing.filter(x=>x.reason==='historical_conflict' && x.step==='import').map(row=><RefreshForm key={row.trade_date} action="/api/internal/ngx-history/owner" method="post"><input type="hidden" name="action" value="recover"/><input type="hidden" name="date" value={row.trade_date}/><button type="submit">Recover documented name conflict for {row.trade_date}</button><p>Uses existing cached files only. Other conflicts remain missing.</p></RefreshForm>)}
    </>}
    <p><Link href="/market-import">Upload an official price CSV</Link> · <Link href="/market-setup/holidays">Review trading holidays</Link></p>
+  </Card><Card title="Recover three missing dates" kicker="Separate bounded authorization · Owner only">
+   <p>October 30, November 5 and November 9, 2026. Five exact official documents, at most three actual attempts each and fifteen total. October 30 summary is cached-only. This does not reset the original failed backfill or authorize more dates.</p>
+   {!recovery?<p role="alert">Recovery status is unavailable. No completion is assumed.</p>:<>
+    {!recovery.activated?<RefreshForm action="/api/internal/ngx-history/recovery" method="post"><input type="hidden" name="action" value="start"/><button type="submit" disabled={!recovery.collectionEnabled}>Recover three missing dates</button></RefreshForm>:<RecoveryCoordinator initialProgress={recovery}/>}
+    {recovery.missing>0&&<><p>Recovery CSV fallback: obtain complete official summary and exact-date shares evidence for these terminal dates. Original outcomes remain retained.</p><pre>{'trade_date,reason\n'+recovery.dates.filter(d=>d.status==='missing'||d.status==='conflict').map(d=>`${d.date},${d.reason||'unavailable'}`).join('\n')}</pre></>}
+   </>}
+   <p>Global NGX Stop remains authoritative. Pausing the visible run only stops this tab; it never resumes stopped collection. No model, report or paper trade is started here.</p>
   </Card></>;
 }
 
