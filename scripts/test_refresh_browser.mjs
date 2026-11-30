@@ -18,6 +18,18 @@ async function stop(c){if(!c||c.exitCode!==null||c.signalCode)return;c.kill('SIG
 async function waitForServer(base,c){for(let i=0;i<120;i++){if(c.exitCode!==null||c.signalCode)throw Error('Fixture server exited');try{const r=await fetch(base+'/api/fixture-control',{signal:AbortSignal.timeout(1000)});if(r.ok)return;}catch{}await sleep(250);}throw Error('Fixture server did not become ready');}
 async function diag(page){return JSON.parse(await page.locator('#client-diagnostics').innerText());}
 async function completed(page,previous=null,timeout=12_000){await page.waitForFunction(before=>{const e=document.getElementById('client-diagnostics');if(!e)return false;const d=JSON.parse(e.textContent);return Boolean(d.readId)&&!d.refreshing&&d.readId!==before;},previous,{timeout});return diag(page);}
+async function nativeVisibilityContext(){
+ const debugPort=await port(),env=environment();for(const key of ['DISPLAY','XAUTHORITY'])if(process.env[key])env[key]=process.env[key];
+ // Official CD-034 uses the DEFAULT context: new contexts still install focus overrides.
+ // https://github.com/microsoft/playwright/blob/v1.65.1/tests/library/chromium/connect-over-cdp.spec.ts
+ const owner=await chromium.launch({headless:false,env,args:[`--remote-debugging-address=127.0.0.1`,`--remote-debugging-port=${debugPort}`]});
+ let connection;
+ try{
+  connection=await chromium.connectOverCDP({endpointURL:`http://127.0.0.1:${debugPort}/`,noDefaults:true});
+  const context=connection.contexts()[0];assert.ok(context,'Owned Chromium must expose its default context');
+  return {context,async close(){try{await connection.close();}finally{await owner.close();}}};
+ }catch(error){try{await connection?.close();}finally{await owner.close();}throw error;}
+}
 async function main(){
  assert.equal(process.env.CI,'true','Production-mode browser fixture is CI-only; do not run a local Next build.');
  const fixture=await mkdtemp(path.join(os.tmpdir(),'ngxwall-refresh-ci-'));
@@ -28,8 +40,9 @@ async function main(){
   const p=await port(),base=`http://127.0.0.1:${p}`;
   server=spawn(process.execPath,[next,'start','--hostname','127.0.0.1','--port',String(p)],{cwd:fixture,env:environment(),stdio:'inherit'});
   await waitForServer(base,server);browser=await chromium.launch({headless:false});
-  async function check(name,test){
-   const context=await browser.newContext({viewport:{width:1440,height:1000},serviceWorkers:'block'}),outside=[],errors=[],debug=[];
+  async function check(name,test,{nativeVisibility=false}={}){
+   const native=nativeVisibility?await nativeVisibilityContext():null;
+   const context=native?native.context:await browser.newContext({viewport:{width:1440,height:1000},serviceWorkers:'block'}),outside=[],errors=[],debug=[];
    const recordDebug=entry=>{if(debug.length<12)debug.push(entry);};
    context.on('page',observed=>{
     observed.on('pageerror',e=>{errors.push(e.message.slice(0,500));});
@@ -40,7 +53,7 @@ async function main(){
    const page=await context.newPage();
    const control=async data=>{const response=await context.request.post(base+'/api/fixture-control',{data});assert.equal(response.status(),200);return response.json();};
    const state=async()=>{const response=await context.request.get(base+'/api/fixture-control');assert.equal(response.status(),200);return response.json();};
-   const started=Date.now();try{await control({reset:true});await test({page,control,state,base});assert.deepEqual(outside,[],'Fixture attempted external network');assert.deepEqual(errors,[],'Unhandled application error');results.push({name,status:'PASS',durationMs:Date.now()-started});console.log(JSON.stringify(results.at(-1)));}catch(error){const result={name,status:'FAIL',durationMs:Date.now()-started,error:String(error).slice(0,1800),url:page.url(),body:(await page.locator('body').innerText({timeout:2000}).catch(()=>'' )).slice(-1800),errors:errors.slice(0,12),outside:outside.slice(0,12),debug};results.push(result);console.error(JSON.stringify(result));}finally{await context.close();}
+   const started=Date.now();try{await control({reset:true});await test({page,control,state,base});assert.deepEqual(outside,[],'Fixture attempted external network');assert.deepEqual(errors,[],'Unhandled application error');results.push({name,status:'PASS',durationMs:Date.now()-started});console.log(JSON.stringify(results.at(-1)));}catch(error){const result={name,status:'FAIL',durationMs:Date.now()-started,error:String(error).slice(0,1800),url:page.url(),body:(await page.locator('body').innerText({timeout:2000}).catch(()=>'' )).slice(-1800),errors:errors.slice(0,12),outside:outside.slice(0,12),debug,windows:await Promise.all(context.pages().slice(0,3).map(p=>p.evaluate(()=>({visibility:document.visibilityState,focused:document.hasFocus(),innerWidth,innerHeight,outerWidth,outerHeight})).catch(()=>({closed:true}))))};results.push(result);console.error(JSON.stringify(result));}finally{if(native)await native.close();else await context.close();}
   }
   await check('applied GET filters retain disclosure and admit another completed read',async({page,base})=>{
    await page.goto(base+'/screener');const initial=await completed(page);assert.ok(await page.locator('main [role="status"] time').getAttribute('datetime'));
@@ -56,17 +69,18 @@ async function main(){
    await page.getByRole('textbox',{name:'Fixture note',exact:true}).fill('initial');await page.getByRole('heading',{name:'Fixture form lifecycle',exact:true}).click();await completed(page,before.readId);assert.equal((await state()).reads['/alerts'],reads+1,'Deferred requests must coalesce');
   });
   await check('real hidden tab suspends proven priority polling and stale focus refreshes once',async({page,state,base})=>{
-   // Remove Playwright's always-focused override; real tab activation must drive visibility.
-   // https://github.com/microsoft/playwright/blob/v1.65.1/packages/playwright-core/src/server/chromium/crPage.ts
-   const sessions=[];let foreground;
+   const foreground=await page.context().newPage();
    try{
-   const pageSession=await page.context().newCDPSession(page);sessions.push(pageSession);await pageSession.send('Emulation.setFocusEmulationEnabled',{enabled:false});
+    // Preflight actual native activation before spending time on the priority timer.
+    const verifyNativeVisibility=async expected=>{await page.waitForFunction(value=>document.visibilityState===value,expected,{timeout:5000,polling:100});console.log(JSON.stringify({nativeVisibilityPreflight:await page.evaluate(()=>({visibility:document.visibilityState,focused:document.hasFocus(),innerWidth,innerHeight,outerWidth,outerHeight}))}));};
+    await page.bringToFront();await verifyNativeVisibility('visible');
+    await foreground.bringToFront();await verifyNativeVisibility('hidden');
+    await page.bringToFront();await verifyNativeVisibility('visible');
    await page.goto(base+'/alerts?q=ZENITH&sector=Banking');const initial=await completed(page);await page.getByRole('textbox',{name:'Fixture note',exact:true}).waitFor({state:'visible'});
    await page.bringToFront();await page.waitForFunction(()=>document.visibilityState==='visible');
    const baseline=(await state()).reads['/alerts'];await completed(page,initial.readId,40_000);assert.equal((await state()).reads['/alerts'],baseline+1,'Real visible priority timer must prove a read is due before the hidden wait');
    const before=await diag(page),url=page.url(),reads=(await state()).reads['/alerts'];
-   foreground=await page.context().newPage();
-    await foreground.goto('about:blank');const foregroundSession=await page.context().newCDPSession(foreground);sessions.push(foregroundSession);await foregroundSession.send('Emulation.setFocusEmulationEnabled',{enabled:false});await foreground.bringToFront();
+    await foreground.bringToFront();
     await page.waitForFunction(()=>document.visibilityState==='hidden',null,{timeout:5000,polling:100});
     await sleep(65_000);
     assert.equal(await page.evaluate(()=>document.visibilityState),'hidden','A real background tab must remain hidden throughout the wait');
@@ -75,8 +89,8 @@ async function main(){
     await completed(page,before.readId,12_000);await sleep(1500);
     assert.equal((await state()).reads['/alerts'],reads+1,'Visibility and focus must coalesce into one genuinely new read');
     assert.equal(page.url(),url);assert.equal(await page.getByRole('textbox',{name:'Fixture note',exact:true}).inputValue(),'initial');
-   }finally{for(const session of sessions)await session.detach();await foreground?.close();}
-  });
+   }finally{await foreground.close();}
+  },{nativeVisibility:true});
   await check('navigation during a delayed read cannot permanently latch admission',async({page,control,base})=>{
    await control({delayMs:1200});await page.goto(base+'/screener');await completed(page);
    await page.getByRole('button',{name:'Refresh now',exact:true}).click();await page.waitForFunction(()=>JSON.parse(document.getElementById('client-diagnostics').textContent).refreshing);
