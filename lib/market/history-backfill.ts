@@ -2,11 +2,14 @@ import 'server-only';
 import { createHash } from 'node:crypto';
 import { adminClient } from '@/lib/auth/supabase';
 import { documentCacheReader,documentCacheForPermit } from './document-cache';
+import { recordNgxSourceResponse } from './request-permit';
 import { downloadNgxPdf } from './download.mjs';
 import { officialSharesUrl,officialSummaryUrl,summaryReportDate } from './official-parser.mjs';
 import { parseOfficialShares } from './official-shares-parser.mjs';
 import { extractOfficialPages,officialSummaryText } from './official-document';
 import { historicalUniverse,parseHistoricalSummary } from './history-parser.mjs';
+import { reconcileLegacyPrices } from './history-reconcile.mjs';
+import { fetchCompletePages } from './pagination.mjs';
 import { runHistoryStep,type HistoryTarget } from './history-runner.mjs';
 
 const digest=(body:Uint8Array)=>createHash('sha256').update(body).digest('hex');
@@ -14,6 +17,23 @@ export async function startHistoryBackfill(ownerId:string):Promise<string> {
  const result=await adminClient().rpc('market_history_start',{p_owner:ownerId});
  if(result.error || typeof result.data!=='string') throw new Error('History authorization unavailable');
  return result.data;
+}
+
+/** Legacy loaded sessions can avoid an outbound request only when two exact
+ * dated, hash-checked source documents fully parse and the complete stored
+ * price set equals every raw source field. Cache presence alone proves nothing. */
+export async function loadLegacyCompleteHistory(date:string):Promise<{summaryBody:Uint8Array;sharesBody:Uint8Array;identities:Array<{symbol:string;name:string}>}|null> {
+ try {
+  const [summary,shares]=await Promise.all([documentCacheReader.get(officialSummaryUrl(date)),documentCacheReader.get(officialSharesUrl(date))]);
+  if(!summary || !shares)return null;
+  const universe=parseOfficialShares(await extractOfficialPages(shares.body),date);
+  const identities=[...universe.names.entries()].map(([name,matches])=>({name,symbol:matches[0].symbol})).sort((a,b)=>a.symbol.localeCompare(b.symbol));
+  const {records}=parseHistoricalSummary(officialSummaryText(await extractOfficialPages(summary.body)),date,{reportDate:date,sourceUrl:officialSharesUrl(date),bodySha256:digest(shares.body),identities});
+  const db=adminClient();
+  const rows=await fetchCompletePages((start,end)=>db.from('market_eod_prices').select('market,symbol,currency,trade_date,close,open,high,low,volume,change_pct,market_cap,source_url',{count:'exact'}).eq('market','NGX').eq('trade_date',date).order('symbol').range(start,end),{maxRows:2000});
+  if(!rows || !reconcileLegacyPrices(date,records,rows))return null;
+  return {summaryBody:summary.body,sharesBody:shares.body,identities};
+ } catch {return null;}
 }
 
 /** Routes calling this adapter must retain maxDuration=60. Each invocation
@@ -30,6 +50,7 @@ export async function resumeHistoryBackfill() {
   try {
    return await downloadNgxPdf(url,undefined,undefined,documentCacheForPermit(begun.data));
   } catch(error) {
+   await recordNgxSourceResponse(error,begun.data);
    if(error instanceof Error && error.message==='NGX request not admitted') throw new Error('deferred');
    throw new Error('request_failed');
   } finally {
@@ -46,7 +67,8 @@ export async function resumeHistoryBackfill() {
    return result.data[0] as HistoryTarget;
   },
   summary:async t=>{
-   const body=await download(t,officialSummaryUrl(t.trade_date));
+   const legacy=await loadLegacyCompleteHistory(t.trade_date);
+   const body=legacy?.summaryBody ?? await download(t,officialSummaryUrl(t.trade_date));
    try {
     const text=officialSummaryText(await extractOfficialPages(body));
     if(summaryReportDate(text,t.trade_date)!==t.trade_date) throw new Error('Date mismatch');
@@ -63,7 +85,10 @@ export async function resumeHistoryBackfill() {
    const cached=existing.data ? await documentCacheReader.get(url) : null;
    let body:Uint8Array;
    if(existing.data && cached && digest(cached.body)===existing.data.body_sha256 && existing.data.source_url===url) body=cached.body;
-   else body=await download(t,url);
+   else {
+    const legacy=await loadLegacyCompleteHistory(t.trade_date);
+    body=legacy?.sharesBody ?? await download(t,url);
+   }
    let identities:Array<{name:string;symbol:string}>;
    try {
     const universe=parseOfficialShares(await extractOfficialPages(body),t.trade_date);

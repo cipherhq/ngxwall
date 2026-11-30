@@ -116,7 +116,11 @@ export async function importOfficialEod(date:string,slot:string,token:string,inc
   } catch (error) {
     // Stages are fixed internal labels. Never log document contents, headers,
     // credentials or the raw error, which may contain response data.
-    if(error instanceof Error && error.message==='NGX request not admitted') throw new NgxDeferredError('NGX request deferred');
+    if(error instanceof Error && error.message==='NGX request not admitted') {
+      const prior=await adminClient().from('market_ngx_request_history').select('id').eq('kind','daily').eq('trade_date',date).eq('slot',slot).eq('document',stage==='shares_download_or_pdf'?'shares':'summary').limit(1);
+      if(prior.error || prior.data?.length) throw new Error('Daily document attempt unavailable or already consumed');
+      throw new NgxDeferredError('NGX request deferred');
+    }
     console.error('NGX adapter failed at stage',stage);
     throw error;
   }

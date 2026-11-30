@@ -3,16 +3,20 @@ import {isSchedulerAuthorized} from '@/lib/market/scheduler-auth.mjs';
 import {runPaperJobs} from '@/lib/paper/engine';
 import {runForecastJob} from '@/lib/reports/runner';
 import {emitAlert} from '@/lib/alerts';
+import {resumeDailyNgx} from '@/lib/market/daily-continuation';
 import {runPerformanceJobs} from '@/lib/performance/jobs';
 export const runtime='nodejs';
 export const maxDuration=60;
 export const dynamic='force-dynamic';
-/** Stored-data jobs only; no price/news import is invoked here. */
+/** Existing included dispatch also resumes due daily collection; it cannot
+ * start or resume the one-time historical allowance. The original deadline
+ * bounds all remaining provider work after a daily continuation. */
 export async function GET(request:NextRequest){
  const deadlineAt=Date.now()+55000;
  if(request.method!=='GET'||!isSchedulerAuthorized(request.headers.get('authorization'),process.env.CRON_SECRET))return NextResponse.json({error:'unauthorized'},{status:401,headers:{'Cache-Control':'no-store'}});
  if(request.nextUrl.search)return NextResponse.json({error:'invalid_request'},{status:400,headers:{'Cache-Control':'no-store'}});
  try{
+  await resumeDailyNgx();
   const paper=await runPaperJobs();
   const forecast=await runForecastJob('scheduled',deadlineAt);
   // Run projections after financial model settlement, so a projection timeout

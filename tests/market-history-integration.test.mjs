@@ -5,6 +5,10 @@ import {runInNewContext} from 'node:vm';
 import ts from 'typescript';
 import {isSchedulerAuthorized} from '../lib/market/scheduler-auth.mjs';
 import {runScheduledImport} from '../lib/market/scheduler-runner.mjs';
+import {createHash} from 'node:crypto';
+import {parseHistoricalSummary,historicalUniverse} from '../lib/market/history-parser.mjs';
+import {reconcileLegacyPrices} from '../lib/market/history-reconcile.mjs';
+import {fetchCompletePages} from '../lib/market/pagination.mjs';
 import {runHistoryStep} from '../lib/market/history-runner.mjs';
 import {officialSummaryUrl,officialSharesUrl,summaryReportDate} from '../lib/market/official-parser.mjs';
 
@@ -107,11 +111,11 @@ function adapterFixture() {
  }};
  const loaded=load('lib/market/history-backfill.ts',{
   'server-only':{},'node:crypto':{createHash:()=>({update(){return this;},digest(){return 'a'.repeat(64);}})},
-  '@/lib/auth/supabase':{adminClient:()=>db},'./document-cache':{documentCacheReader:{},documentCacheForPermit:token=>({token})},
+  '@/lib/auth/supabase':{adminClient:()=>db},'./document-cache':{documentCacheReader:{get:async()=>null},documentCacheForPermit:token=>({token})},
   './download.mjs':{downloadNgxPdf:async(url,_fetcher,_delay,cache)=>{assert.equal(cache.token,'permit');if(state.denied)throw Error('NGX request not admitted');state.http.push(url);return new Uint8Array([37,80,68,70,45]);}},
   './official-parser.mjs':{officialSummaryUrl,officialSharesUrl,summaryReportDate},'./official-shares-parser.mjs':{},
   './official-document':{extractOfficialPages:async()=>[],officialSummaryText:()=> 'Prices for Securities Traded as of 20/11/2026\nPrinted 20/11/2026 16:08:00.000'},
-  './history-parser.mjs':{},'./history-runner.mjs':{runHistoryStep},
+  './history-parser.mjs':{},'./history-runner.mjs':{runHistoryStep},'./history-reconcile.mjs':{reconcileLegacyPrices:()=>false},'./pagination.mjs':{},'./request-permit':{recordNgxSourceResponse:async()=>{}},
  });
  return {state,resume:loaded.resumeHistoryBackfill};
 }
@@ -123,4 +127,35 @@ test('real server adapter downloads only one document then persists its checkpoi
 test('real server adapter records pacing denial without HTTP or a multiplied retry',async()=>{
  const {state,resume}=adapterFixture();state.denied=true;
  assert.equal((await resume()).status,'deferred');assert.deepEqual(state.http,[]);assert.equal(state.rpcs.filter(x=>x[0]==='market_history_begin_request').length,1);assert.equal(state.rpcs.at(-1)[1].p_error,'deferred');
+});
+
+function legacyFixture() {
+ const date='2026-11-20',source=officialSummaryUrl(date);
+ const state={missing:false,badIdentity:false,reads:0,text:'Prices for Securities Traded as of 20/11/2026\nPrinted 20/11/2026 16:08:00.000\nPrice List (Equities)\nS/N BANKING MARKET CAP(Nm) PRICE %CHANGE TRADES VOLUME\n1 ALPHA PLC 100.00 38.25 - 1 20\nPRICES FOR MUTUAL FUND SECURITIES\nS/N MARKET CAP(Nm) PRICE %CHANGE TRADES VOLUME\nEQUITIES TOTALS 1 20',rows:[{market:'NGX',symbol:'ALPHA',currency:'NGN',trade_date:date,close:'38.25',open:null,high:null,low:null,volume:'20',change_pct:null,market_cap:'100000000',source_url:source}]};
+ const db={from(table){assert.equal(table,'market_eod_prices');state.reads++;const query={select(){return query;},eq(){return query;},order(){return query;},range:async(start,end)=>({data:state.rows.slice(start,end+1),error:null,count:state.rows.length})};return query;}};
+ const deps={
+  'server-only':{},'node:crypto':{createHash},'@/lib/auth/supabase':{adminClient:()=>db},
+  './document-cache':{documentCacheReader:{get:async url=>state.missing&&url===officialSharesUrl(date)?null:{body:new Uint8Array([url===source?1:2])}}},
+  './request-permit':{},'./download.mjs':{},'./official-parser.mjs':{officialSummaryUrl,officialSharesUrl,summaryReportDate},
+  './official-shares-parser.mjs':{parseOfficialShares:(_pages,reportDate)=>{assert.equal(reportDate,date);return {names:new Map([[state.badIdentity?'MODERN ALPHA PLC':'ALPHA PLC',[{symbol:'ALPHA'}]]]),symbols:new Set(['ALPHA'])};}},
+  './official-document':{extractOfficialPages:async body=>{assert.ok(body instanceof Uint8Array);return [];},officialSummaryText:()=>state.text},
+  './history-parser.mjs':{historicalUniverse,parseHistoricalSummary},'./history-reconcile.mjs':{reconcileLegacyPrices},'./pagination.mjs':{fetchCompletePages},'./history-runner.mjs':{runHistoryStep},
+ };
+ return {state,helper:load('lib/market/history-backfill.ts',deps).loadLegacyCompleteHistory,date};
+}
+test('legacy complete reuse requires full dated source parsing plus exact complete stored reconciliation',async()=>{
+ const {state,helper,date}=legacyFixture();const proof=await helper(date);
+ assert.ok(proof);assert.equal(proof.summaryBody[0],1);assert.equal(proof.sharesBody[0],2);assert.equal(proof.identities[0].symbol,'ALPHA');assert.equal(state.reads,1);
+ state.rows[0].close='38.26';assert.equal(await helper(date),null);
+});
+test('two cached documents or matching row counts cannot bypass parser/identity completeness',async()=>{
+ const {state,helper,date}=legacyFixture();
+ state.text=state.text.replace('EQUITIES TOTALS 1 20','EQUITIES TOTALS 1 21');assert.equal(await helper(date),null);assert.equal(state.reads,0);
+ state.text=state.text.replace('EQUITIES TOTALS 1 21','EQUITIES TOTALS 1 20');state.badIdentity=true;assert.equal(await helper(date),null);assert.equal(state.reads,0);
+ state.badIdentity=false;state.rows[0].symbol='OTHER';assert.equal(await helper(date),null);assert.equal(state.reads,1);
+});
+test('legacy summary cache alone, partial dates and wrong-date source proof never skip network validation',async()=>{
+ const {state,helper,date}=legacyFixture();state.missing=true;assert.equal(await helper(date),null);assert.equal(state.reads,0);
+ state.missing=false;state.rows=[];assert.equal(await helper(date),null);
+ state.text=state.text.replace('as of 20/11/2026','as of 19/11/2026');assert.equal(await helper(date),null);
 });

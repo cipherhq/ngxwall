@@ -11,6 +11,7 @@ create table public.market_history_run (
 alter table public.market_history_run enable row level security;
 revoke all on public.market_history_run from public,anon,authenticated,service_role;
 grant select on public.market_history_run to service_role;
+create index market_history_run_owner_idx on public.market_history_run(authorized_by);
 
 create table public.market_history_targets (
  trade_date date primary key,
@@ -32,6 +33,7 @@ create table public.market_history_targets (
 alter table public.market_history_targets enable row level security;
 revoke all on public.market_history_targets from public,anon,authenticated,service_role;
 grant select on public.market_history_targets to service_role;
+create index market_history_targets_run_idx on public.market_history_targets(run_id);
 create index market_history_targets_due_idx on public.market_history_targets(trade_date,due_at) where status in ('pending','running');
 
 create table public.market_verified_sessions (
@@ -62,7 +64,8 @@ grant select on public.market_historical_identities to service_role;
 
 create table public.market_ngx_request_clock (
  singleton boolean primary key default true check(singleton),
- last_started_at timestamptz
+ last_started_at timestamptz,
+ cooldown_until timestamptz
 );
 alter table public.market_ngx_request_clock enable row level security;
 revoke all on public.market_ngx_request_clock from public,anon,authenticated,service_role;
@@ -72,12 +75,14 @@ create table public.market_ngx_request_history (
  started_at timestamptz not null,
  trade_date date not null,
  document text not null check(document in ('summary','shares')),
- kind text not null check(kind in ('daily','history'))
+ kind text not null check(kind in ('daily','history')),
+ slot text not null
 );
 alter table public.market_ngx_request_history enable row level security;
 revoke all on public.market_ngx_request_history from public,anon,authenticated,service_role;
 grant select on public.market_ngx_request_history to service_role;
 create index market_ngx_request_history_date_idx on public.market_ngx_request_history(trade_date,started_at);
+create unique index market_ngx_daily_document_once_idx on public.market_ngx_request_history(trade_date,slot,document) where kind='daily';
 alter table public.market_ngx_request_permits add column history_step text check(history_step in ('summary','shares'));
 
 create function public.market_history_start(p_owner uuid) returns uuid
@@ -161,7 +166,7 @@ begin
  if not found then return null; end if;
  select last_started_at into last_at from public.market_ngx_request_clock where singleton for update;
  now_at:=clock_timestamp();
- if last_at>now_at-interval '10 seconds' or exists(select 1 from public.market_ngx_request_permits where requests_made=1 and expires_at>now_at) then return null; end if;
+ if exists(select 1 from public.market_ngx_request_clock where singleton and cooldown_until>now_at) or last_at>now_at-interval '10 seconds' or exists(select 1 from public.market_ngx_request_permits where requests_made=1 and expires_at>now_at) then return null; end if;
  select * into p from public.market_ngx_request_permits where id=p_token;
  if not found or p.stopping or p.requests_made<>0 or p.expires_at<=now_at then return null; end if;
  if p.slot='history' then
@@ -172,11 +177,12 @@ begin
  else
   select lease_expires_at into expiry from public.market_scheduler_claims where market='NGX' and trade_date=p.trade_date and slot=p.slot and lease_token=p.lease_token and status='running' for share;
   if expiry is null or expiry<=now_at then return null; end if;
+  if exists(select 1 from public.market_ngx_request_history where kind='daily' and trade_date=p.trade_date and slot=p.slot and document=coalesce(p.history_step,'summary')) then return null; end if;
  end if;
  update public.market_ngx_request_permits set request_started_at=now_at,requests_made=1 where id=p_token and not stopping and expires_at>now_at and requests_made=0;
  if not found then return null; end if;
  update public.market_ngx_request_clock set last_started_at=now_at where singleton;
- insert into public.market_ngx_request_history(id,started_at,trade_date,document,kind) values(p_token,now_at,p.trade_date,coalesce(p.history_step,'summary'),case when p.slot='history' then 'history' else 'daily' end);
+ insert into public.market_ngx_request_history(id,started_at,trade_date,document,kind,slot) values(p_token,now_at,p.trade_date,coalesce(p.history_step,'summary'),case when p.slot='history' then 'history' else 'daily' end,p.slot);
  return p_token;
 end $$;
 
@@ -211,7 +217,7 @@ begin
  if not found then return false; end if;
  select * into t from public.market_history_targets where trade_date=p_date and lease_token=p_token and status='running' and expires_at>clock_timestamp() for update;
  if not found then return false; end if;
- select greatest(clock_timestamp(),coalesce(last_started_at+interval '10 seconds',clock_timestamp())) into next_due from public.market_ngx_request_clock where singleton;
+ select greatest(clock_timestamp(),coalesce(last_started_at+interval '10 seconds',clock_timestamp()),coalesce(cooldown_until,clock_timestamp())) into next_due from public.market_ngx_request_clock where singleton;
  if p_error is not null then
   if p_error not in ('deferred','request_failed','invalid_document','identity_unresolved','historical_conflict','calendar_conflict') then raise exception 'Invalid reason'; end if;
   attempts:=case when t.step='summary' then t.summary_attempts else t.shares_attempts end;
@@ -219,6 +225,7 @@ begin
    reason=case when p_error='deferred' then null else p_error end,
    due_at=case when p_error='request_failed' then greatest(next_due,clock_timestamp()+make_interval(secs=>power(2,attempts)::integer*10)) else next_due end,
    lease_token=null where trade_date=p_date;
+  if t.expires_at<=clock_timestamp() then raise exception 'History lease expired'; end if;
   return true;
  end if;
  if t.step='summary' then
@@ -250,7 +257,7 @@ create trigger market_price_date_serialization before insert or update on public
 
 create function public.market_history_import(p_date date,p_token uuid,p_records jsonb) returns integer
 language plpgsql security definer set search_path='' as $$
-declare t public.market_history_targets; ids jsonb; item jsonb; n integer; url text;
+declare t public.market_history_targets; ids jsonb; item jsonb; n integer; preexisting integer; url text;
 begin
  perform 1 from public.market_feature_flags where name='ngx_collection_enabled' and enabled for share;
  if not found then raise exception 'Collection disabled'; end if;
@@ -265,6 +272,7 @@ begin
  url:='https://doclib.ngxgroup.com/DownloadsContent/DAILY%20SUMMARY%20FOR%20'||to_char(p_date,'DD-MM-YYYY')||'.pdf';
  if not exists(select 1 from public.market_document_cache where source_url=url and body_sha256=t.summary_sha256) then raise exception 'Source evidence missing'; end if;
  if exists(select 1 from public.market_eod_prices p where p.market='NGX' and p.trade_date=p_date and not exists(select 1 from jsonb_array_elements(p_records) x where x->>'symbol'=p.symbol)) then raise exception 'Conflicting historical universe'; end if;
+ select count(*) into preexisting from public.market_eod_prices where market='NGX' and trade_date=p_date;
  for item in select value from jsonb_array_elements(p_records) loop
   if item->>'market' is distinct from 'NGX' or item->>'currency' is distinct from 'NGN' or (item->>'tradeDate')::date is distinct from p_date or item->>'open' is not null or item->>'high' is not null or item->>'low' is not null or
    not exists(select 1 from jsonb_array_elements(ids) x where x->>'symbol'=item->>'symbol' and x->>'name'=item->>'name') then raise exception 'Historical identity mismatch'; end if;
@@ -279,8 +287,9 @@ begin
  if t.expires_at<=clock_timestamp() then raise exception 'History lease expired'; end if;
  insert into public.market_verified_sessions(trade_date,source_url,body_sha256,row_count,identities) values(p_date,url,t.summary_sha256,n,ids) on conflict do nothing;
  if exists(select 1 from public.market_verified_sessions where trade_date=p_date and (body_sha256<>t.summary_sha256 or row_count<>n or identities<>ids)) then raise exception 'Verified session conflict'; end if;
- update public.market_history_targets set status='loaded',row_count=n,lease_token=null where trade_date=p_date;
+ update public.market_history_targets set status=case when preexisting=n then 'skipped' else 'loaded' end,row_count=n,lease_token=null where trade_date=p_date;
  -- Deliberately no market_import_runs / scheduler / reports / paper side effects.
+ if t.expires_at<=clock_timestamp() then raise exception 'History lease expired'; end if;
  return n;
 end $$;
 revoke all on function public.market_history_import(date,uuid,jsonb) from public,anon,authenticated;
@@ -308,6 +317,7 @@ create table public.market_daily_continuations (
  slot text not null,
  summary_sha256 text check(summary_sha256 ~ '^[0-9a-f]{64}$'),
  due_at timestamptz not null,
+ authorization_deadline timestamptz,
  primary key(trade_date,slot),
  market text not null default 'NGX' check(market='NGX'),
  foreign key(market,trade_date,slot) references public.market_scheduler_claims(market,trade_date,slot)
@@ -315,17 +325,20 @@ create table public.market_daily_continuations (
 alter table public.market_daily_continuations enable row level security;
 revoke all on public.market_daily_continuations from public,anon,authenticated,service_role;
 grant select on public.market_daily_continuations to service_role;
+create index market_daily_continuations_claim_idx on public.market_daily_continuations(market,trade_date,slot);
 
 create function public.market_checkpoint_daily(p_date date,p_slot text,p_token uuid,p_sha text) returns boolean
 language plpgsql security definer set search_path='' as $$
+declare deadline timestamptz; original_start timestamptz;
 begin
  perform 1 from public.market_feature_flags where name='ngx_collection_enabled' and enabled for share;
  if not found then return false; end if;
- perform 1 from public.market_scheduler_claims where market='NGX' and trade_date=p_date and slot=p_slot and lease_token=p_token and status='running' and lease_expires_at>clock_timestamp() for update;
+ select started_at into original_start from public.market_scheduler_claims where market='NGX' and trade_date=p_date and slot=p_slot and lease_token=p_token and status='running' and lease_expires_at>clock_timestamp() for update;
  if not found then return false; end if;
  if p_sha is not null and not exists(select 1 from public.market_document_cache where source_url='https://doclib.ngxgroup.com/DownloadsContent/DAILY%20SUMMARY%20FOR%20'||to_char(p_date,'DD-MM-YYYY')||'.pdf' and body_sha256=p_sha) then raise exception 'Summary evidence missing'; end if;
- insert into public.market_daily_continuations(trade_date,slot,summary_sha256,due_at)
- values(p_date,p_slot,p_sha,(select greatest(clock_timestamp(),coalesce(last_started_at+interval '10 seconds',clock_timestamp())) from public.market_ngx_request_clock where singleton))
+ if p_date=date '2026-11-27' and (original_start at time zone 'Africa/Lagos')::date=date '2026-11-29' then deadline:=public.market_manual_eod_deadline(original_start); end if;
+ insert into public.market_daily_continuations(trade_date,slot,summary_sha256,due_at,authorization_deadline)
+ values(p_date,p_slot,p_sha,(select greatest(clock_timestamp(),coalesce(last_started_at+interval '10 seconds',clock_timestamp()),coalesce(cooldown_until,clock_timestamp())) from public.market_ngx_request_clock where singleton),deadline)
  on conflict(trade_date,slot) do update set summary_sha256=excluded.summary_sha256,due_at=excluded.due_at;
  return true;
 end $$;
@@ -344,7 +357,10 @@ begin
  -- Original invocation is guaranteed gone at start+60. 90s fences every
  -- abandoned permit before rotating; continuation spends no extra slot.
  if c.status<>'running' or c.started_at+interval '90 seconds'>clock_timestamp() then return; end if;
- update public.market_scheduler_claims s set lease_token=t,started_at=clock_timestamp(),lease_expires_at=clock_timestamp()+interval '90 seconds' where s.market='NGX' and s.trade_date=d.trade_date and s.slot=d.slot;
+ if d.authorization_deadline<=clock_timestamp() then
+  update public.market_scheduler_claims s set status='expired' where s.market='NGX' and s.trade_date=d.trade_date and s.slot=d.slot; return;
+ end if;
+ update public.market_scheduler_claims s set lease_token=t,started_at=clock_timestamp(),lease_expires_at=least(clock_timestamp()+interval '90 seconds',d.authorization_deadline) where s.market='NGX' and s.trade_date=d.trade_date and s.slot=d.slot;
  return query select d.trade_date,d.slot,t;
 end $$;
 revoke all on function public.market_claim_daily_continuation() from public,anon,authenticated;
@@ -357,8 +373,8 @@ language plpgsql security definer set search_path='' as $$
 declare n integer; sha text; identities jsonb;
 begin
  n:=public.market_import_scheduled_rows(p_trade_date,p_slot,p_token,p_records,p_source_url);
- select body_sha256 into sha from public.market_document_cache where source_url=p_source_url;
- if sha is null then raise exception 'Verified source body missing'; end if;
+ select summary_sha256 into sha from public.market_daily_continuations where trade_date=p_trade_date and slot=p_slot;
+ if sha is null or not exists(select 1 from public.market_document_cache where source_url=p_source_url and body_sha256=sha) then raise exception 'Verified source body changed'; end if;
  select jsonb_agg(jsonb_build_object('symbol',x->>'symbol','name',x->>'name') order by x->>'symbol') into identities from jsonb_array_elements(p_records) x;
  if (select count(*) from public.market_eod_prices where market='NGX' and trade_date=p_trade_date)<>n then raise exception 'Conflicting session universe'; end if;
  insert into public.market_verified_sessions(trade_date,source_url,body_sha256,row_count,identities) values(p_trade_date,p_source_url,sha,n,identities) on conflict do nothing;
@@ -386,3 +402,26 @@ begin
 end $$;
 revoke all on function public.market_admit_ngx_document(uuid,text) from public,anon,authenticated;
 grant execute on function public.market_admit_ngx_document(uuid,text) to service_role;
+
+create function public.market_ngx_throttle(p_token uuid,p_seconds integer) returns boolean
+language plpgsql security definer set search_path='' as $$
+declare p public.market_ngx_request_permits;
+begin
+ if p_seconds not between 1 and 604800 then raise exception 'Invalid throttle interval'; end if;
+ perform 1 from public.market_feature_flags where name='ngx_collection_enabled' and enabled for share;
+ if not found then return false; end if;
+ select * into p from public.market_ngx_request_permits where id=p_token and requests_made=1 and expires_at>clock_timestamp() and not stopping;
+ if not found then return false; end if;
+ if p.slot='history' then
+  perform 1 from public.market_history_targets where trade_date=p.trade_date and lease_token=p.lease_token and status='running' and expires_at>clock_timestamp() for share;
+ else
+  perform 1 from public.market_scheduler_claims where market='NGX' and trade_date=p.trade_date and slot=p.slot and lease_token=p.lease_token and status='running' and lease_expires_at>clock_timestamp() for share;
+ end if;
+ if not found then return false; end if;
+ perform 1 from public.market_ngx_request_permits where id=p_token and requests_made=1 and expires_at>clock_timestamp() and not stopping for share;
+ if not found then return false; end if;
+ update public.market_ngx_request_clock set cooldown_until=greatest(coalesce(cooldown_until,clock_timestamp()),clock_timestamp()+make_interval(secs=>p_seconds)) where singleton;
+ return true;
+end $$;
+revoke all on function public.market_ngx_throttle(uuid,integer) from public,anon,authenticated;
+grant execute on function public.market_ngx_throttle(uuid,integer) to service_role;

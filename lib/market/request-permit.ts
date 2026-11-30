@@ -8,8 +8,22 @@ export async function withNgxRequestPermit<T>(date:string,slot:string,leaseToken
   const started=await db.rpc('market_begin_ngx_request',{p_trade_date:date,p_slot:slot,p_lease_token:leaseToken});
   if(started.error || typeof started.data!=='string') throw new Error('NGX collection is disabled or unavailable');
   try { return await work(started.data); }
+  catch(error) {await recordNgxSourceResponse(error,started.data);throw error;}
   finally {
     const ended=await db.rpc('market_end_ngx_request',{p_token:started.data});
     if(ended.error || ended.data!==true) throw new Error('NGX request permit release failed');
   }
+}
+
+/** A denied source stops the shared gate. A throttled response durably blocks
+ * both daily and historical admissions for the source's bounded Retry-After. */
+export async function recordNgxSourceResponse(error:unknown,token:string):Promise<void> {
+ const failure=error as {code?:string;retryAfterSeconds?:number};
+ if(failure?.code==='ngx_source_denied') {
+  const result=await adminClient().rpc('market_set_ngx_collection',{p_enabled:false});
+  if(result.error || !['draining','stopped'].includes(result.data)) throw new Error('NGX stop could not be saved');
+ } else if(failure?.code==='ngx_source_throttled') {
+  const result=await adminClient().rpc('market_ngx_throttle',{p_token:token,p_seconds:failure.retryAfterSeconds});
+  if(result.error || result.data!==true) throw new Error('NGX source throttle could not be saved');
+ }
 }
