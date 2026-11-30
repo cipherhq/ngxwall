@@ -130,3 +130,8 @@ Assumptions remain unchanged: existing healthy macro sources and the accepted ex
 
 
 The existing PDF asset tracing now also covers the new cached-sector owner action on Import prices. The existing compiled runtime guard retains every preceding source/runtime check and additionally checks that owner page's traced-only PDF dependencies. This is additive packaging validation, with no authentication or source-policy bypass.
+
+
+## R3 correction for independent R4 alert finding
+
+Actual post-persistence classification exceptions now use the existing in-app alert interface. A narrow worker RPC deduplicates by verified report date/body hash/mapping version, with constant bounded text describing an unconfirmed sector update after price success. Valid Unclassified results and no-op returns are not failures. A shared transactional lock serializes failure recording with verified apply; complete latest success resolves only relevant classification notices through its date and preserves unrelated alerts/history. Committed success with a lost response does not produce a false active warning. These are write-command paths only, never page reads. The original scoring/source/Rules policies are unchanged. New actual-role tests force both lock acquisition orders and cover retry deduplication, scoped recovery, response loss, source identity refusal and unchanged prices. Fresh same-head R4/R5 remain required; this paragraph does not claim a review PASS.

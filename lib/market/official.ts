@@ -1,4 +1,5 @@
 import 'server-only';
+import {emitAlert} from '@/lib/alerts';
 import {applyLatestCachedSectors} from './sector-provenance';
 import { adminClient } from '@/lib/auth/supabase';
 import { officialSummaryUrl, officialSharesUrl, summaryReportDate, UnknownNgxInstrumentError } from './official-parser.mjs';
@@ -91,7 +92,8 @@ export async function importOfficialEod(date:string,slot:string,token:string,inc
       summaryBytes=await downloadSummary();
     }
     const processSummary=async(summaryBytes:Uint8Array,reconfirmCached:boolean):Promise<number|OfficialImportResult|'no_session'>=>{
-    const reusedCheckpoint=await db.rpc('market_checkpoint_daily',{p_date:date,p_slot:slot,p_token:token,p_sha:createHash('sha256').update(summaryBytes).digest('hex')});
+    const summarySha=createHash('sha256').update(summaryBytes).digest('hex');
+    const reusedCheckpoint=await db.rpc('market_checkpoint_daily',{p_date:date,p_slot:slot,p_token:token,p_sha:summarySha});
     if(reusedCheckpoint.error||reusedCheckpoint.data!==true)throw new Error('Daily checkpoint rejected');
     stage='summary_pdf';
     let text:string,asOf:string;
@@ -172,7 +174,10 @@ export async function importOfficialEod(date:string,slot:string,token:string,inc
     if(result.error || typeof result.data!=='number') throw new Error('NGX import rejected');
     // A classification failure cannot roll back or mislabel an already successful
     // immutable price import. The owner can retry from the existing cache.
-    try {await applyLatestCachedSectors();}catch{console.error('Official sector evidence unavailable');}
+    try {await applyLatestCachedSectors();}catch{
+      console.error('Official sector evidence unavailable');
+      await emitAlert({kind:'job_failed',detail:'Closing prices were saved, but the sector update could not be confirmed. Retry recorded sectors from the existing cache.',dedupeKey:`sector-classification:${asOf}:${summarySha}:ngx-official-sections-v1`});
+    }
     return includeMetadata ? {count:result.data,tradeDate:asOf,mutualFundsSkipped} : result.data;
     };
     return await processSummary(summaryBytes,reusedSummary);
