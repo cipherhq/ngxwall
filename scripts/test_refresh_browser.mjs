@@ -56,13 +56,17 @@ async function main(){
    await page.getByRole('textbox',{name:'Fixture note',exact:true}).fill('initial');await page.getByRole('heading',{name:'Fixture form lifecycle',exact:true}).click();await completed(page,before.readId);assert.equal((await state()).reads['/alerts'],reads+1,'Deferred requests must coalesce');
   });
   await check('real hidden tab suspends proven priority polling and stale focus refreshes once',async({page,state,base})=>{
+   // Remove Playwright's always-focused override; real tab activation must drive visibility.
+   // https://github.com/microsoft/playwright/blob/v1.65.1/packages/playwright-core/src/server/chromium/crPage.ts
+   const sessions=[];let foreground;
+   try{
+   const pageSession=await page.context().newCDPSession(page);sessions.push(pageSession);await pageSession.send('Emulation.setFocusEmulationEnabled',{enabled:false});
    await page.goto(base+'/alerts?q=ZENITH&sector=Banking');const initial=await completed(page);await page.getByRole('textbox',{name:'Fixture note',exact:true}).waitFor({state:'visible'});
    await page.bringToFront();await page.waitForFunction(()=>document.visibilityState==='visible');
    const baseline=(await state()).reads['/alerts'];await completed(page,initial.readId,40_000);assert.equal((await state()).reads['/alerts'],baseline+1,'Real visible priority timer must prove a read is due before the hidden wait');
    const before=await diag(page),url=page.url(),reads=(await state()).reads['/alerts'];
-   const foreground=await page.context().newPage();
-   try{
-    await foreground.goto('about:blank');await foreground.bringToFront();
+   foreground=await page.context().newPage();
+    await foreground.goto('about:blank');const foregroundSession=await page.context().newCDPSession(foreground);sessions.push(foregroundSession);await foregroundSession.send('Emulation.setFocusEmulationEnabled',{enabled:false});await foreground.bringToFront();
     await page.waitForFunction(()=>document.visibilityState==='hidden',null,{timeout:5000,polling:100});
     await sleep(65_000);
     assert.equal(await page.evaluate(()=>document.visibilityState),'hidden','A real background tab must remain hidden throughout the wait');
@@ -71,7 +75,7 @@ async function main(){
     await completed(page,before.readId,12_000);await sleep(1500);
     assert.equal((await state()).reads['/alerts'],reads+1,'Visibility and focus must coalesce into one genuinely new read');
     assert.equal(page.url(),url);assert.equal(await page.getByRole('textbox',{name:'Fixture note',exact:true}).inputValue(),'initial');
-   }finally{await foreground.close();}
+   }finally{for(const session of sessions)await session.detach();await foreground?.close();}
   });
   await check('navigation during a delayed read cannot permanently latch admission',async({page,control,base})=>{
    await control({delayMs:1200});await page.goto(base+'/screener');await completed(page);
