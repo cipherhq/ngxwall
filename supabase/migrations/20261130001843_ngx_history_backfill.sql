@@ -374,15 +374,15 @@ alter function public.market_import_scheduled(date,text,uuid,jsonb,text) rename 
 revoke all on function public.market_import_scheduled_rows(date,text,uuid,jsonb,text) from public,anon,authenticated,service_role;
 create function public.market_import_scheduled(p_trade_date date,p_slot text,p_token uuid,p_records jsonb,p_source_url text) returns integer
 language plpgsql security definer set search_path='' as $$
-declare n integer; sha text; identities jsonb;
+declare n integer; sha text; expected_ids jsonb;
 begin
  n:=public.market_import_scheduled_rows(p_trade_date,p_slot,p_token,p_records,p_source_url);
  select summary_sha256 into sha from public.market_daily_continuations where trade_date=p_trade_date and slot=p_slot;
  if sha is null or not exists(select 1 from public.market_document_cache where source_url=p_source_url and body_sha256=sha) then raise exception 'Verified source body changed'; end if;
- select jsonb_agg(jsonb_build_object('symbol',x->>'symbol','name',x->>'name') order by x->>'symbol') into identities from jsonb_array_elements(p_records) x;
+ select jsonb_agg(jsonb_build_object('symbol',x->>'symbol','name',x->>'name') order by x->>'symbol') into expected_ids from jsonb_array_elements(p_records) x;
  if (select count(*) from public.market_eod_prices where market='NGX' and trade_date=p_trade_date)<>n then raise exception 'Conflicting session universe'; end if;
- insert into public.market_verified_sessions(trade_date,source_url,body_sha256,row_count,identities) values(p_trade_date,p_source_url,sha,n,identities) on conflict do nothing;
- if exists(select 1 from public.market_verified_sessions where trade_date=p_trade_date and (body_sha256<>sha or row_count<>n or identities<>market_import_scheduled.identities)) then raise exception 'Verified session conflict'; end if;
+ insert into public.market_verified_sessions(trade_date,source_url,body_sha256,row_count,identities) values(p_trade_date,p_source_url,sha,n,expected_ids) on conflict do nothing;
+ if exists(select 1 from public.market_verified_sessions where trade_date=p_trade_date and (body_sha256<>sha or row_count<>n or identities<>expected_ids)) then raise exception 'Verified session conflict'; end if;
  return n;
 end $$;
 revoke all on function public.market_import_scheduled(date,text,uuid,jsonb,text) from public,anon,authenticated;
