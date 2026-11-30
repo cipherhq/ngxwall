@@ -25,3 +25,12 @@ export async function uploadPrices(formData: FormData): Promise<void> {
   }
   redirect(`/market-import?status=success&count=${count}`);
 }
+
+/** Cached official sections only; no source download, model call or price write. */
+export async function refreshRecordedSectors():Promise<void>{
+ await requireOwner();
+ let status='sectors-ready';
+ try {const {applyLatestCachedSectors}=await import('@/lib/market/sector-provenance');await applyLatestCachedSectors();}
+ catch {status='sectors-error';}
+ redirect('/market-import?status='+status);
+}

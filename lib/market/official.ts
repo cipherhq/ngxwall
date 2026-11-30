@@ -1,4 +1,5 @@
 import 'server-only';
+import {applyLatestCachedSectors} from './sector-provenance';
 import { adminClient } from '@/lib/auth/supabase';
 import { officialSummaryUrl, officialSharesUrl, summaryReportDate, UnknownNgxInstrumentError } from './official-parser.mjs';
 import { isEodDateReady } from './validation.mjs';
@@ -169,6 +170,9 @@ export async function importOfficialEod(date:string,slot:string,token:string,inc
     stage='price_persistence';
     const result=await db.rpc(bundle?'market_import_daily_bundle':'market_import_scheduled',{p_trade_date:date,p_slot:slot,p_token:token,p_records:records,p_source_url:url});
     if(result.error || typeof result.data!=='number') throw new Error('NGX import rejected');
+    // A classification failure cannot roll back or mislabel an already successful
+    // immutable price import. The owner can retry from the existing cache.
+    try {await applyLatestCachedSectors();}catch{console.error('Official sector evidence unavailable');}
     return includeMetadata ? {count:result.data,tradeDate:asOf,mutualFundsSkipped} : result.data;
     };
     return await processSummary(summaryBytes,reusedSummary);

@@ -131,6 +131,7 @@ try{
 const sharedAdapter=ts.transpileModule(readFileSync(path.join(root,'lib/market/official-document.ts'),'utf8').replace("import 'server-only';",''),{compilerOptions:{module:ts.ModuleKind.ES2022,target:ts.ScriptTarget.ES2022}}).outputText;
 const traceRoutes=['ngx-eod','ngx-eod/manual','ngx-history','ngx-history/owner','stage5'].map(route=>({route,trace:path.join(root,'.next/server/app/api/internal',route,'route.js.nft.json')}));
 traceRoutes.push({route:'market-setup recovery action',trace:path.join(root,'.next/server/app/(protected)/market-setup/page.js.nft.json')});
+traceRoutes.push({route:'market-import cached sector action',trace:path.join(root,'.next/server/app/(protected)/market-import/page.js.nft.json')});
 for (const {route,trace} of traceRoutes) {
   const paths=JSON.parse(readFileSync(trace,'utf8')).files.map(file=>path.resolve(path.dirname(trace),file));
   for (const suffix of ['pdfjs-dist/legacy/build/pdf.mjs','pdfjs-dist/legacy/build/pdf.worker.mjs','pdfjs-dist/package.json','pdfjs-dist/standard_fonts/LiberationSans-Regular.ttf','@napi-rs/canvas/index.js']) {

@@ -45,3 +45,9 @@ test('Stock chart uses full-history evidence independently of seven-day score ev
  const html=render(await Page({searchParams:Promise.resolve({symbol:'ALPHA'})}));
  assert.deepEqual(calls,[['ALPHA','2026-11-18','2026-11-27']]);assert.match(html,/Older validated ticker evidence/);assert.match(html,/No closing-price observation for this date/);
 });
+
+test('Stock and Why shared summary display dated official sector provenance or explicit Unclassified evidence',()=>{
+ const s=signal({sector:null,sectorEvidence:{date:'2026-11-27',url:'https://doclib.ngxgroup.com/DownloadsContent/DAILY%20SUMMARY%20FOR%2027-11-2026.pdf',sha:'a'.repeat(64),version:'ngx-official-sections-v1'}});
+ const html=render(React.createElement(ui.SignalSummary,{signal:s}));assert.match(html,/Unclassified/);assert.match(html,/Official NGX sections/);assert.match(html,/2026-11-27/);assert.match(html,/No approved mapping/);
+ const absent=render(React.createElement(ui.SignalSummary,{signal:signal()}));assert.match(absent,/Verified sector-source evidence is unavailable/);
+});

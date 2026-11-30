@@ -23,10 +23,10 @@ export async function readSignalsForJob(now=new Date(),base?:PublicMarket):Promi
  if(!market.enabled)return failure;
  try{
   const db=adminClient(),today=watDate(now),since=new Date(now.getTime()-7*86400000).toISOString();
-  const historySince=new Date(now.getTime()-64*86400000).toISOString().slice(0,10);
+  const historySince=new Date(Date.parse(today+'T00:00:00Z')-64*86400000).toISOString().slice(0,10);
   const [calendar,history,articles,sources,fundamentals,house]=await Promise.all([
    fetchCompletePages((start,end)=>db.from('market_calendar').select('calendar_date,is_trading_day',{count:'exact'}).eq('market','NGX').gte('calendar_date',historySince).lte('calendar_date',today).order('calendar_date').range(start,end),{maxRows:66}),
-   fetchCompletePages((start,end)=>db.from('market_eod_prices').select('market,symbol,currency,trade_date,close,volume',{count:'exact'}).eq('market','NGX').eq('currency','NGN').gte('trade_date',historySince).lte('trade_date',today).order('symbol').order('trade_date').range(start,end),{maxRows:100000}),
+   fetchCompletePages((start,end)=>db.rpc('market_verified_signal_history',{p_from:historySince,p_today:today},{count:'exact'}).order('symbol').order('trade_date').range(start,end),{maxRows:100000}),
    fetchCompletePages((start,end)=>db.from('news_articles').select('id,market,currency,source_id,cluster_id,headline,url,published_at',{count:'exact'}).eq('market','NGX').eq('currency','NGN').gte('published_at',since).lte('published_at',now.toISOString()).order('published_at').order('id').range(start,end),{maxRows:10000}),
    db.from('news_sources').select('id,name,publisher_group,independence_verified,source_type').order('id'),
    fetchCompletePages((start,end)=>db.from('market_fundamental_snapshots').select('id,market,symbol,currency,pe,dividend_yield,as_of,source_url,created_at',{count:'exact'}).eq('market','NGX').eq('currency','NGN').lte('as_of',today).lte('created_at',now.toISOString()).order('symbol').order('as_of',{ascending:false}).order('created_at',{ascending:false}).order('id').range(start,end),{maxRows:10000}),
@@ -61,7 +61,7 @@ export async function readSignalsForJob(now=new Date(),base?:PublicMarket):Promi
    }
   }
   const common={calendar:calendar as CalendarRow[],sources:(sources.data??[]) as SignalSource[],houseRules:house.data?.[0]?validateRules(house.data[0].rules):{...DEFAULT_RULES},houseRevision:house.data?.[0]?.revision??0,now};
-  return {houseRevision:house.data?.[0]?.revision??0,signals:market.prices.map(stock=>computeSignal(stock,{...common,history:histories.get(stock.symbol)??[],fundamentals:fundamentalRows.get(stock.symbol)??[],tags:tickerTags.get(stock.symbol)??[],articles:tickerArticles.get(stock.symbol)??[]})),unavailable:false,market};
+  return {houseRevision:house.data?.[0]?.revision??0,signals:market.prices.map(stock=>computeSignal({...stock,stale:stock.stale||!histories.get(stock.symbol)?.some(row=>row.trade_date===stock.tradeDate&&Number(row.close)===stock.price&&Number(row.volume)===stock.volume)},{...common,history:histories.get(stock.symbol)??[],fundamentals:fundamentalRows.get(stock.symbol)??[],tags:tickerTags.get(stock.symbol)??[],articles:tickerArticles.get(stock.symbol)??[]})),unavailable:false,market};
  }catch{console.error('Stored signals unavailable');return failure;}
 }
 export async function getSignal(symbol:string):Promise<StockSignal|null>{
