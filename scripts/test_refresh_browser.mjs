@@ -19,7 +19,7 @@ function environment(){const env={NODE_ENV:'production',NEXT_TELEMETRY_DISABLED:
 async function command(args,cwd){const c=spawn(process.execPath,args,{cwd,env:environment(),stdio:'inherit'});const timer=setTimeout(()=>c.kill('SIGKILL'),240_000);try{const [code,signal]=await once(c,'exit');assert.equal(code,0,`Fixture build failed (${code}/${signal})`);}finally{clearTimeout(timer);}}
 async function stop(c){if(!c||c.exitCode!==null||c.signalCode)return;c.kill('SIGTERM');const killer=setTimeout(()=>c.kill('SIGKILL'),5000);try{await once(c,'exit');}finally{clearTimeout(killer);}}
 async function waitForServer(base,c){for(let i=0;i<120;i++){if(c.exitCode!==null||c.signalCode)throw Error('Fixture server exited');try{const r=await fetch(base+'/api/fixture-control',{signal:AbortSignal.timeout(1000)});if(r.ok)return;}catch{}await sleep(250);}throw Error('Fixture server did not become ready');}
-async function diag(page){return JSON.parse(await page.locator('#client-diagnostics').innerText());}
+async function diag(page){return JSON.parse(await page.locator('#client-diagnostics').textContent());}
 async function completed(page,previous=null,timeout=12_000){await page.waitForFunction(before=>{const e=document.getElementById('client-diagnostics');if(!e)return false;const d=JSON.parse(e.textContent);return Boolean(d.readId)&&!d.refreshing&&d.readId!==before;},previous,{timeout});return diag(page);}
 async function nativeVisibilityContext(){
  const debugPort=await port(),env=environment();for(const key of ['DISPLAY','XAUTHORITY'])if(process.env[key])env[key]=process.env[key];

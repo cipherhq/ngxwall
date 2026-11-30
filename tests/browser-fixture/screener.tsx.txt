@@ -3,4 +3,4 @@ import {recordRead} from '@/fixture/state';
 import {FixtureDiagnostics} from '@/components/fixture-diagnostics';
 export const dynamic='force-dynamic';
 export const fetchCache='force-no-store';
-export default async function Page(props:{searchParams:Promise<Record<string,string|string[]|undefined>>}){const node=await Screener(props);const s=recordRead('/screener');return <>{node}<FixtureDiagnostics/><pre id="server-diagnostics">{JSON.stringify({reads:s.reads,query:await props.searchParams})}</pre></>;}
+export default async function Page(props:{searchParams:Promise<Record<string,string|string[]|undefined>>}){const node=await Screener(props);const s=recordRead('/screener');return <>{node}<FixtureDiagnostics/><pre hidden id="server-diagnostics">{JSON.stringify({reads:s.reads,query:await props.searchParams})}</pre></>;}
