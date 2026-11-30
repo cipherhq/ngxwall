@@ -45,6 +45,8 @@ globalThis.fetch=async(input,init)=>{
  if(['market_claim_scheduler_slot','market_begin_ngx_request','market_admit_ngx_request','market_admit_ngx_document'].includes(rpc))return json('10000000-0000-4000-8000-000000000001');
  if(['market_end_ngx_request','market_finish_scheduler_slot','market_checkpoint_daily'].includes(rpc))return json(true);
  if(rpc==='market_put_ngx_document')return json(null);
+ if(url.pathname.endsWith('/strip_sources'))return json({enabled:false,stopped:false});
+ if(url.pathname.endsWith('/market_strip_bundles'))return json(null);
  if(url.pathname.endsWith('/market_feature_flags'))return json([{enabled:true}]);
  if(url.pathname.endsWith('/market_calendar'))return json([{is_trading_day:true}]);
  if(url.pathname.endsWith('/market_instruments'))return json([] ,200,{'content-range':'*/0'});

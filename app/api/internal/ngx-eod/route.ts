@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { adminClient } from '@/lib/auth/supabase';
 import { isSchedulerAuthorized } from '@/lib/market/scheduler-auth.mjs';
 import { runScheduledImport } from '@/lib/market/scheduler-runner.mjs';
-import { importOfficialEod } from '@/lib/market/official';
+import {importDailyBundle} from '@/lib/market-strip/ngx-bundle';
 import { officialSummaryUrl } from '@/lib/market/official-parser.mjs';
 import { emitAlert } from '@/lib/alerts';
 
@@ -32,7 +32,7 @@ export async function GET(request:NextRequest) {
       const r=await db.rpc('market_claim_scheduler_slot',{p_trade_date:slot.date,p_slot:slot.slot});
       return r.error ? undefined : r.data;
     },
-    run:importOfficialEod,
+    run:importDailyBundle,
     complete:async (slot,token,status)=>{
       const r=await db.rpc('market_finish_scheduler_slot',{p_trade_date:slot.date,p_slot:slot.slot,p_token:token,p_status:status,p_source_url:officialSummaryUrl(slot.date)});
       if(r.error) throw new Error('Failed to record job result');

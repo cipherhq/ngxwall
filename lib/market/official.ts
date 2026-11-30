@@ -47,8 +47,9 @@ function summaryText(pages:SharesItem[][]):string {
  * Requires a verified calendar date and enabled source-rights gate. */
 export type OfficialImportResult = {count:number;tradeDate:string;mutualFundsSkipped:number};
 export function importOfficialEod(date:string,slot:string,token:string):Promise<number | 'no_session'>;
+export function importOfficialEod(date:string,slot:string,token:string,includeMetadata:false,bundle:true):Promise<number | 'no_session'>;
 export function importOfficialEod(date:string,slot:string,token:string,includeMetadata:true):Promise<OfficialImportResult | 'no_session'>;
-export async function importOfficialEod(date:string,slot:string,token:string,includeMetadata=false):Promise<number | OfficialImportResult | 'no_session'> {
+export async function importOfficialEod(date:string,slot:string,token:string,includeMetadata=false,bundle=false):Promise<number | OfficialImportResult | 'no_session'> {
   let stage='preconditions';
   try {
   const url=officialSummaryUrl(date), db=adminClient();
@@ -110,7 +111,7 @@ export async function importOfficialEod(date:string,slot:string,token:string,inc
       return 'no_session';
     }
     stage='price_persistence';
-    const result=await db.rpc('market_import_scheduled',{p_trade_date:date,p_slot:slot,p_token:token,p_records:records,p_source_url:url});
+    const result=await db.rpc(bundle?'market_import_daily_bundle':'market_import_scheduled',{p_trade_date:date,p_slot:slot,p_token:token,p_records:records,p_source_url:url});
     if(result.error || typeof result.data!=='number') throw new Error('NGX import rejected');
     return includeMetadata ? {count:result.data,tradeDate:asOf,mutualFundsSkipped} : result.data;
   } catch (error) {

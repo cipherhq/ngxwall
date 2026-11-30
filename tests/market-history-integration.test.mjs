@@ -76,7 +76,7 @@ function continuationFixture() {
  const state={claim:[{trade_date:'2026-11-27',slot:'16:30',token:'fenced-token'}],outcome:146,error:null,rpcs:[],imports:[],alerts:[],finish:true};
  const db={rpc:async(name,args)=>{state.rpcs.push([name,args]);return name==='market_claim_daily_continuation'?{data:state.claim,error:null}:{data:state.finish,error:null};}};
  const loaded=load('lib/market/daily-continuation.ts',{
-  'server-only':{},'@/lib/alerts':{emitAlert:async event=>{state.alerts.push(event);return true;}},'@/lib/auth/supabase':{adminClient:()=>db},'./official':{NgxDeferredError:Deferred,importOfficialEod:async(...args)=>{state.imports.push(args);if(state.error)throw state.error;return state.outcome;}},'./official-parser.mjs':{officialSummaryUrl},
+  'server-only':{},'@/lib/alerts':{emitAlert:async event=>{state.alerts.push(event);return true;}},'@/lib/auth/supabase':{adminClient:()=>db},'./official':{NgxDeferredError:Deferred},'@/lib/market-strip/ngx-bundle':{importDailyBundle:async(...args)=>{state.imports.push(args);if(state.error)throw state.error;return state.outcome;}},'./official-parser.mjs':{officialSummaryUrl},
  });
  return {state,resume:loaded.resumeDailyNgx};
 }

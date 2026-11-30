@@ -1,0 +1,16 @@
+import 'server-only';
+import {unstable_noStore as noStore} from 'next/cache';
+import {requireUser} from '@/lib/auth/session';
+import {adminClient} from '@/lib/auth/supabase';
+import {buildStrip,type StripObservation,type StripSource} from './display.mjs';
+import {watDate} from '@/lib/market/validation.mjs';
+/** Read-only, private projection. Never imports source adapters or job claims. */
+export async function getMarketStrip(){
+ await requireUser();noStore();
+ try{
+  const db=adminClient(),now=new Date(),today=watDate(now),since=new Date(Date.parse(today+'T00:00:00Z')-370*86400000).toISOString().slice(0,10);
+  const [values,sources,calendar]=await Promise.all([db.rpc('strip_latest'),db.from('strip_sources').select('id,enabled,stopped,error_category,last_success_at'),db.from('market_calendar').select('calendar_date,is_trading_day').eq('market','NGX').gte('calendar_date',since).lte('calendar_date',today).order('calendar_date').limit(371)]);
+  if(values.error||sources.error||calendar.error)throw Error('Strip unavailable');
+  return buildStrip(values.data as StripObservation[],sources.data as StripSource[],calendar.data,now);
+ }catch{console.error('Official strip read unavailable');return buildStrip([],[],[],new Date(),true);}
+}

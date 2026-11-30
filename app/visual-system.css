@@ -894,3 +894,11 @@ th,td {
 .wall-news>.card{height:auto}
 .chart-periods .period-unavailable{flex:1;min-height:36px;display:grid;place-items:center;font-size:11px;color:var(--muted);opacity:.65;cursor:not-allowed}
 @media(max-width:699px){.chart-periods .period-unavailable{min-height:44px}}
+
+.strip-cell {position:relative;min-width:150px;flex:1;align-self:flex-start;}
+.strip-cell summary {cursor:pointer;list-style:none;display:flex;flex-direction:column;gap:3px;}
+.strip-cell summary:focus-visible {outline:2px solid var(--accent,#88cba2);outline-offset:4px;}
+.strip-cell small {font-size:10px;line-height:1.4;white-space:normal;}
+.strip-warning {color:#b7791f;}
+.strip-details {font-size:12px;white-space:normal;min-width:150px;max-width:230px;}
+.strip-details p {margin:8px 0;}
