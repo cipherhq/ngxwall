@@ -11,6 +11,7 @@ const progress=(changes={})=>({runId:'45000000-0000-4000-8000-000000000001',tota
  * hook/transition host. The pure coordinator's timers/network are tested apart. */
 function fixture() {
  let cursor=0,refreshes=0,apiCalls=0,currentCoordinator;
+ const refreshBlockers=[];
  const slots=[];const effects=new Set();const starts=[];
  const hooks={
   useRef(value){const at=cursor++;return slots[at]??= {current:value};},
@@ -20,7 +21,7 @@ function fixture() {
  };
  const code=ts.transpileModule(readFileSync(new URL('../components/history-coordinator.tsx',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText;
  const exports={};
- const deps={react:hooks,'react/jsx-runtime':require('react/jsx-runtime'),'next/navigation':{useRouter:()=>({refresh(){refreshes++;}})},'@/lib/market/history-coordinator.mjs':{
+ const deps={react:hooks,'react/jsx-runtime':require('react/jsx-runtime'),'./auto-refresh':{useRefreshBlocker(value){refreshBlockers.push(value);}},'next/navigation':{useRouter:()=>({refresh(){refreshes++;}})},'@/lib/market/history-coordinator.mjs':{
   submitHistoryStep:async()=>{apiCalls++;return progress();},
   createHistoryCoordinator(options){currentCoordinator={emit:options.onUpdate,start(p){starts.push(p);return true;},stop(){},dispose(){},visibilityChanged(){}};return currentCoordinator;},
  }};
@@ -28,7 +29,7 @@ function fixture() {
  function render(p){cursor=0;return exports.HistoryCoordinator({initialProgress:p});}
  function buttons(node,result=[]){if(Array.isArray(node))node.forEach(x=>buttons(x,result));else if(node?.props){if(node.type==='button')result.push(node);buttons(node.props.children,result);}return result;}
  const find=(tree,label)=>{const button=buttons(tree).find(x=>x.props.children===label);assert.ok(button,label);return button.props;};
- return {render,find,starts,emit(value){currentCoordinator.emit(value);},finishRefresh(){slots[2]=false;},get refreshes(){return refreshes;},get apiCalls(){return apiCalls;}};
+ return {render,find,starts,refreshBlockers,emit(value){currentCoordinator.emit(value);},finishRefresh(){slots[2]=false;},get refreshes(){return refreshes;},get apiCalls(){return apiCalls;}};
 }
 
 test('idle Refresh discards stopped local snapshot and enables only fresh server progress without auto-start',()=>{
@@ -47,5 +48,5 @@ test('refreshed external completion disables Run and a running or in-flight step
  const f=fixture();let tree=f.render(progress());
  f.emit({running:false,inFlight:false,progress:progress({done:1,pending:59}),message:'Paused'});tree=f.render(progress());f.find(tree,'Refresh saved progress').onClick();f.finishRefresh();tree=f.render(progress({done:60,pending:0,nextDueAt:null}));
  assert.equal(f.find(tree,'Run remaining history steps').disabled,true);assert.equal(f.apiCalls,0);assert.deepEqual(f.starts,[]);
- for(const state of [{running:true,inFlight:false},{running:false,inFlight:true}]){f.emit({...state,progress:progress(),message:'Working'});tree=f.render(progress({collectionEnabled:false}));assert.equal(f.find(tree,'Run remaining history steps').disabled,true);assert.equal(f.find(tree,'Refresh saved progress').disabled,true);}
+ for(const state of [{running:true,inFlight:false},{running:false,inFlight:true}]){f.emit({...state,progress:progress(),message:'Working'});tree=f.render(progress({collectionEnabled:false}));assert.equal(f.find(tree,'Run remaining history steps').disabled,true);assert.equal(f.find(tree,'Refresh saved progress').disabled,true);assert.equal(f.refreshBlockers.at(-1),true,'real history state prevents ordinary refresh');}
 });

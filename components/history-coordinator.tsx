@@ -1,4 +1,5 @@
 'use client';
+import {useRefreshBlocker} from './auto-refresh';
 import { useEffect,useRef,useState,useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { createHistoryCoordinator,submitHistoryStep,type HistoryCoordinatorState,type HistoryProgress } from '@/lib/market/history-coordinator.mjs';
@@ -7,6 +8,7 @@ export function HistoryCoordinator({initialProgress}:{initialProgress:HistoryPro
  const router=useRouter();
  const coordinator=useRef<ReturnType<typeof createHistoryCoordinator>|null>(null);
  const [state,setState]=useState<HistoryCoordinatorState>({running:false,inFlight:false,progress:null,message:'Start only while you want this tab to run the remaining authorized steps.'});
+ useRefreshBlocker(state.running || state.inFlight);
  const [refreshing,startRefresh]=useTransition();
  useEffect(()=>{
   const current=createHistoryCoordinator({submit:submitHistoryStep,onUpdate:setState,isVisible:()=>document.visibilityState==='visible',isCurrentPage:()=>location.pathname==='/market-import/history'});
