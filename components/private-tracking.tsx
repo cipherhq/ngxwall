@@ -1,3 +1,4 @@
+import {RefreshForm} from '@/components/auto-refresh';
 import Link from 'next/link';
 import type {GoalState,PortfolioState} from '@/lib/portfolio/queries';
 import type {PaperState} from '@/lib/paper/queries';
@@ -80,7 +81,7 @@ export function GoalObservationPlot({history}:{history:GoalState['history']}){
 export function WaitingPaper({state}:{state:PaperState}){
  const pending=state.proposals.filter(p=>p.status==='pending');
  return <Card title="Paper trades waiting" kicker="Private approval account · Simulation, dummy money">
- {state.unavailable?<p>Private paper proposals are temporarily unavailable.</p>:!state.account?<p className="filter-hint">Start your private approval account to review qualified proposals.</p>:!pending.length?<p className="filter-hint">No proposals are waiting for your decision. Only qualified, unexpired proposals appear.</p>:<ul className="pending-proposals">{pending.map(p=><li key={p.id}><h3>{p.symbol} · {p.side}</h3><p>{p.quantity} whole shares · Limit {money(p.limit)} · Stop {money(p.stop)}</p><p>{p.reason}</p><p className="source-note">Expires {watTime(p.expiresAt)}</p><form action={decidePaper} className="paper-decision"><input type="hidden" name="proposal" value={p.id}/><label>Whole-share quantity (maximum {p.quantity})<input name="quantity" inputMode="numeric" type="number" min="1" max={p.quantity} step="1" required defaultValue={p.quantity}/></label><button name="decision" value="approve">Approve quantity</button><button name="decision" value="reject" formNoValidate className="secondary-button">Reject proposal</button></form></li>)}</ul>}
+ {state.unavailable?<p>Private paper proposals are temporarily unavailable.</p>:!state.account?<p className="filter-hint">Start your private approval account to review qualified proposals.</p>:!pending.length?<p className="filter-hint">No proposals are waiting for your decision. Only qualified, unexpired proposals appear.</p>:<ul className="pending-proposals">{pending.map(p=><li key={p.id}><h3>{p.symbol} · {p.side}</h3><p>{p.quantity} whole shares · Limit {money(p.limit)} · Stop {money(p.stop)}</p><p>{p.reason}</p><p className="source-note">Expires {watTime(p.expiresAt)}</p><RefreshForm action={decidePaper} className="paper-decision"><input type="hidden" name="proposal" value={p.id}/><label>Whole-share quantity (maximum {p.quantity})<input name="quantity" inputMode="numeric" type="number" min="1" max={p.quantity} step="1" required defaultValue={p.quantity}/></label><button name="decision" value="approve">Approve quantity</button><button name="decision" value="reject" formNoValidate className="secondary-button">Reject proposal</button></RefreshForm></li>)}</ul>}
  <SectionLink href="/paper/mine">View your approval account</SectionLink>
  </Card>;
 }

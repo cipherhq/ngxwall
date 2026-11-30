@@ -11,7 +11,7 @@ import ts from 'typescript';
 function load(path, deps, globals={}) {
  const source=readFileSync(new URL(`../${path}`,import.meta.url),'utf8');
  const js=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022}}).outputText;
- const exports={}; const require=name=>{if(!(name in deps)) throw Error(`Unexpected dependency ${name}`);return deps[name];};
+ const exports={}; const require=name=>{if(name==='@/lib/refresh/read-state')return {refreshReadFailed(){}};if(name==='@/lib/refresh/server')return {withRefreshReceipt:page=>page};if(name==='@/components/auto-refresh')return {RefreshForm:'form',RefreshToolbar:()=>null};if(!(name in deps)) throw Error(`Unexpected dependency ${name}`);return deps[name];};
  runInNewContext(`(function(exports,require){${js}\n})`,{console,...globals})(exports,require);return exports;
 }
 

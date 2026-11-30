@@ -9,7 +9,7 @@ import * as jsx from 'react/jsx-runtime';
 import { renderToStaticMarkup } from 'react-dom/server';
 function load(path,deps) {
  const js=ts.transpileModule(readFileSync(new URL(`../${path}`,import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022,esModuleInterop:true}}).outputText;
- const exports={};runInNewContext(`(function(exports,require){${js}\n})`,{console,Date,Map,Number,encodeURIComponent})(exports,name=>{if(!(name in deps))throw Error(`Unexpected dependency ${name}`);return deps[name]});return exports;
+ const exports={};runInNewContext(`(function(exports,require){${js}\n})`,{console,Date,Map,Number,encodeURIComponent})(exports,name=>{if(name==='@/lib/refresh/read-state')return {refreshReadFailed(){}};if(name==='@/lib/refresh/server')return {withRefreshReceipt:page=>page};if(name==='@/components/auto-refresh')return {RefreshForm:'form',RefreshToolbar:()=>null};if(!(name in deps))throw Error(`Unexpected dependency ${name}`);return deps[name]});return exports;
 }
 const Link=({href,children,...props})=>React.createElement('a',{href,...props},children);
 const {MarketHeatmap,SectorTreemap}=load('components/market-heatmap.tsx',{'react/jsx-runtime':jsx,'@/components/market-strip':{MarketStrip:({cells})=>React.createElement('div',{className:'market-strip'},cells.map(c=>React.createElement('div',{key:c.id,className:'market-cell'},c.name+' '+c.value+' '+c.reason)))},'next/link':{__esModule:true,default:Link}});
