@@ -1,4 +1,5 @@
 import 'server-only';
+import {ensureNgxPolicy} from './ngx-policy';
 import { createHash } from 'node:crypto';
 import { adminClient } from '@/lib/auth/supabase';
 import { documentCacheReader,documentCacheForPermit } from './document-cache';
@@ -45,6 +46,9 @@ export async function resumeHistoryBackfill() {
   if(result.error || result.data!==true) throw new Error('History progress fence rejected');
  };
  const download=async(t:HistoryTarget,url:string)=>{
+  const policy=await ensureNgxPolicy();
+  if(!policy.ready)throw new Error('request_failed');
+  if(policy.refreshed)throw new Error('deferred');
   const begun=await db.rpc('market_history_begin_request',{p_date:t.trade_date,p_token:t.lease_token});
   if(begun.error || typeof begun.data!=='string') throw new Error('deferred');
   try {

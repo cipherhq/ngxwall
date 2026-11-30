@@ -40,3 +40,9 @@ export async function setStripSource(form:FormData):Promise<void>{
  }catch{redirect('/market-setup?strip=error');}
  redirect('/market-setup?strip=saved');
 }
+
+export async function loadInitialIndices():Promise<void>{
+ const user=await requireOwner();let status='unavailable';
+ try{const{bootstrapNgxIndices}=await import('@/lib/market-strip/bootstrap');status=(await bootstrapNgxIndices(user.id)).status;}catch{status='unavailable';}
+ redirect(`/market-setup?bootstrap=${status}`);
+}

@@ -19,3 +19,12 @@ test('declared and streamed oversize responses are rejected and canceled without
 test('insufficient shared function deadline refuses admission and requests use bounded timeout', async () => { let n = 0; await assert.rejects(fetchSource('nfem', url, { deadlineAt: Date.now() + 100, admit: async () => { n++; return true; } })); assert.equal(n, 0); });
 test('Retry-After date and numeric backoffs are bounded and never become zero/NaN', () => { const now = Date.UTC(2026, 10, 29); assert.equal(retrySeconds('120', now), 120); assert.equal(retrySeconds(new Date(now + 90000).toUTCString(), now), 90); assert.equal(retrySeconds('-4', now) >= 1, true); assert.equal(retrySeconds('nonsense', now), 604800); assert.equal(retrySeconds('9999999999', now), 604800); });
 test('robots policy selects applicable identified group and longest path, rejects malformed/applicable disallow', () => { assert.equal(robotsAllows('User-agent: *\nDisallow: /api', url), false); assert.equal(robotsAllows('User-agent: *\nDisallow: /\nUser-agent: ngxwall-research\nAllow: /api', url), true); assert.equal(robotsAllows('User-agent: *\nDisallow: /api\nAllow: /api/GetAllNFEM_Rates', url), true); assert.equal(robotsAllows('User-agent: *\nDisallow: /api/GetAllNFEM_Rates$', 'https://www.cbn.gov.ng/api/GetAllNFEM_Rates/other'), true); assert.equal(robotsAllows('<html>denied</html>', url), false); assert.equal(robotsAllows('User-agent: *\nDisallow: relative', url), false); assert.equal(robotsAllows('User-agent: *\nDisallow: /foo\0', url), false); });
+
+test('robots uses most-specific agent and normalized URI octets; malformed paths and unsupported delays fail closed',()=>{
+ const target='https://doclib.ngxgroup.com/DownloadsContent/COVERPAGE%20FOR%2030-11-2026.pdf';
+ assert.equal(robotsAllows('User-agent: ngxwall\nAllow: /DownloadsContent/COVERPAGE\nUser-agent: ngxwall-research\nDisallow: /DownloadsContent/',target),false);
+ assert.equal(robotsAllows('User-agent: *\nDisallow: /%44ownloadsContent/',target),false);
+ assert.equal(robotsAllows('User-agent: *\nDisallow: /DownloadsContent/COVERPAGE FOR',target),false);
+ assert.equal(robotsAllows('User-agent: *\nCrawl-delay: 1\nAllow: /',target),false);
+ assert.equal(robotsAllows('User-agent: *\nCrawl-delay: 10\nAllow: /',target,{maxCrawlDelay:10}),true);
+});

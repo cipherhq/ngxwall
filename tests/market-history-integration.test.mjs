@@ -76,7 +76,7 @@ function continuationFixture() {
  const state={claim:[{trade_date:'2026-11-27',slot:'16:30',token:'fenced-token'}],outcome:146,error:null,rpcs:[],imports:[],alerts:[],finish:true};
  const db={rpc:async(name,args)=>{state.rpcs.push([name,args]);return name==='market_claim_daily_continuation'?{data:state.claim,error:null}:{data:state.finish,error:null};}};
  const loaded=load('lib/market/daily-continuation.ts',{
-  'server-only':{},'@/lib/alerts':{emitAlert:async event=>{state.alerts.push(event);return true;}},'@/lib/auth/supabase':{adminClient:()=>db},'./official':{NgxDeferredError:Deferred},'@/lib/market-strip/ngx-bundle':{importDailyBundle:async(...args)=>{state.imports.push(args);if(state.error)throw state.error;return state.outcome;}},'./official-parser.mjs':{officialSummaryUrl},
+  'server-only':{},'./ngx-policy':{ensureNgxPolicy:async()=>({ready:true,refreshed:false})},'@/lib/alerts':{emitAlert:async event=>{state.alerts.push(event);return true;}},'@/lib/auth/supabase':{adminClient:()=>db},'./official':{NgxDeferredError:Deferred},'@/lib/market-strip/ngx-bundle':{importDailyBundle:async(...args)=>{state.imports.push(args);if(state.error)throw state.error;return state.outcome;}},'./official-parser.mjs':{officialSummaryUrl},
  });
  return {state,resume:loaded.resumeDailyNgx};
 }
@@ -110,7 +110,7 @@ function adapterFixture() {
   return {data:true,error:null};
  }};
  const loaded=load('lib/market/history-backfill.ts',{
-  'server-only':{},'node:crypto':{createHash:()=>({update(){return this;},digest(){return 'a'.repeat(64);}})},
+  'server-only':{},'./ngx-policy':{ensureNgxPolicy:async()=>({ready:true,refreshed:false})},'node:crypto':{createHash:()=>({update(){return this;},digest(){return 'a'.repeat(64);}})},
   '@/lib/auth/supabase':{adminClient:()=>db},'./document-cache':{documentCacheReader:{get:async()=>null},documentCacheForPermit:token=>({token})},
   './download.mjs':{downloadNgxPdf:async(url,_fetcher,_delay,cache)=>{assert.equal(cache.token,'permit');if(state.failure)throw state.failure;if(state.denied)throw Error('NGX request not admitted');state.http.push(url);return new Uint8Array([37,80,68,70,45]);}},
   './official-parser.mjs':{officialSummaryUrl,officialSharesUrl,summaryReportDate},'./official-shares-parser.mjs':{},
@@ -134,7 +134,7 @@ function legacyFixture() {
  const state={missing:false,badIdentity:false,reads:0,text:'Prices for Securities Traded as of 20/11/2026\nPrinted 20/11/2026 16:08:00.000\nPrice List (Equities)\nS/N BANKING MARKET CAP(Nm) PRICE %CHANGE TRADES VOLUME\n1 ALPHA PLC 100.00 38.25 - 1 20\nPRICES FOR MUTUAL FUND SECURITIES\nS/N MARKET CAP(Nm) PRICE %CHANGE TRADES VOLUME\nEQUITIES TOTALS 1 20',rows:[{market:'NGX',symbol:'ALPHA',currency:'NGN',trade_date:date,close:'38.25',open:null,high:null,low:null,volume:'20',change_pct:null,market_cap:'100000000',source_url:source}]};
  const db={from(table){assert.equal(table,'market_eod_prices');state.reads++;const query={select(){return query;},eq(){return query;},order(){return query;},range:async(start,end)=>({data:state.rows.slice(start,end+1),error:null,count:state.rows.length})};return query;}};
  const deps={
-  'server-only':{},'node:crypto':{createHash},'@/lib/auth/supabase':{adminClient:()=>db},
+  'server-only':{},'./ngx-policy':{ensureNgxPolicy:async()=>({ready:true,refreshed:false})},'node:crypto':{createHash},'@/lib/auth/supabase':{adminClient:()=>db},
   './document-cache':{documentCacheReader:{get:async url=>state.missing&&url===officialSharesUrl(date)?null:{body:new Uint8Array([url===source?1:2])}}},
   './request-permit':{},'./download.mjs':{},'./official-parser.mjs':{officialSummaryUrl,officialSharesUrl,summaryReportDate},
   './official-shares-parser.mjs':{parseOfficialShares:(_pages,reportDate)=>{assert.equal(reportDate,date);return {names:new Map([[state.badIdentity?'MODERN ALPHA PLC':'ALPHA PLC',[{symbol:'ALPHA'}]]]),symbols:new Set(['ALPHA'])};}},

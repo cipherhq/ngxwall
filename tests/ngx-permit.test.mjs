@@ -5,8 +5,8 @@ import {runInNewContext} from 'node:vm';
 import ts from 'typescript';
 
 test('outbound work holds a permit until completion and fails closed',async()=>{
- let allow=true,releaseOk=true,releases=0,work=0;
- const deps={'server-only':{},'@/lib/auth/supabase':{adminClient:()=>({async rpc(name,params){
+ let allow=true,releaseOk=true,releases=0,work=0,policy={ready:true,refreshed:false};
+ const deps={'server-only':{},'./ngx-policy':{ensureNgxPolicy:async()=>policy},'@/lib/auth/supabase':{adminClient:()=>({async rpc(name,params){
   if(name==='market_begin_ngx_request') { assert.equal(params.p_trade_date,'2026-11-27');assert.equal(params.p_slot,'16:30');assert.equal(params.p_lease_token,'lease');return {data:allow?'permitted':null,error:null}; }
   assert.equal(name,'market_end_ngx_request');assert.equal(params.p_token,'permitted');releases++;return {data:releaseOk,error:null};
  }})}};
@@ -14,6 +14,9 @@ test('outbound work holds a permit until completion and fails closed',async()=>{
  const compiled=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
  const exp={};runInNewContext(`(function(exports,require){${compiled}})`,{Error})(exp,n=>deps[n]);
  const invoke=work=>exp.withNgxRequestPermit('2026-11-27','16:30','lease',work);
+ policy={ready:false,refreshed:false};await assert.rejects(invoke(async()=>{work++}),/policy unavailable/);assert.equal(work,0);assert.equal(releases,0);
+ policy={ready:true,refreshed:true};await assert.rejects(invoke(async()=>{work++}),/not admitted/);assert.equal(work,0);assert.equal(releases,0);
+ policy={ready:true,refreshed:false};
  allow=false;await assert.rejects(invoke(async()=>{work++}),/disabled/);assert.equal(work,0);
  allow=true;assert.equal(await invoke(async token=>{assert.equal(token,'permitted');work++;return 'done'}),'done');assert.equal(releases,1);
  await assert.rejects(invoke(async()=>{throw Error('fetch failed')}),/fetch failed/);assert.equal(releases,2);

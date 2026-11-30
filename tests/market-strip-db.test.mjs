@@ -15,8 +15,12 @@ function parallel(s, env) { return new Promise((resolve, reject) => { const p = 
 let serial = 0;
 function fixture() { const base = process.env.PGDATABASE; if (!base?.includes('disposable'))
     throw Error('Explicit disposable template required'); const name = `ngx_strip_${process.pid}_${++serial}_disposable`; cmd('createdb', ['-T', base, name]); const env = { ...process.env, PGDATABASE: name }; if (sql("select to_regclass('public.strip_sources')is not null", env) !== 't')
-    sql(readFileSync(new URL('../supabase/migrations/20261130010206_official_market_strip.sql', import.meta.url), 'utf8'), env); sql(`insert into auth.users(id)values('${owner}'),('${member}')on conflict do nothing;insert into public.app_allowlist(user_id,email,role,status)values('${owner}','strip-owner@synthetic.test','owner','active'),('${member}','strip-member@synthetic.test','member','active')on conflict(user_id)do nothing;update public.market_feature_flags set enabled=true where name='ngx_collection_enabled';`, env); return { env, date: sql("select(clock_timestamp()at time zone'Africa/Lagos')::date", env), close: () => cmd('dropdb', [name]) }; }
+    sql(readFileSync(new URL('../supabase/migrations/20261130010206_official_market_strip.sql', import.meta.url), 'utf8'), env); if(sql("select to_regclass('public.market_ngx_policy_jobs')is not null",env)!=='t')sql(readFileSync(new URL('../supabase/migrations/20261130014330_ngx_robots_policy.sql',import.meta.url),'utf8'),env); const migration=readFileSync(new URL('../supabase/migrations/20261130010206_official_market_strip.sql',import.meta.url),'utf8');const helperStart=migration.indexOf('create function public.market_finish_price_only_bundle('),helperEnd=migration.indexOf('end $$;',helperStart);assert.ok(helperStart>=0&&helperEnd>helperStart);sql(migration.slice(helperStart,helperEnd+7).replace('create function','create or replace function'),env);sql(`insert into auth.users(id)values('${owner}'),('${member}')on conflict do nothing;insert into public.app_allowlist(user_id,email,role,status)values('${owner}','strip-owner@synthetic.test','owner','active'),('${member}','strip-member@synthetic.test','member','active')on conflict(user_id)do nothing;update public.market_feature_flags set enabled=true where name='ngx_collection_enabled';`, env); seedPolicy(env); return { env, date: sql("select(clock_timestamp()at time zone'Africa/Lagos')::date", env), close: () => cmd('dropdb', [name]) }; }
 const urls = { nfem: 'https://www.cbn.gov.ng/api/GetAllNFEM_Rates', ntb: 'https://www.cbn.gov.ng/api/GetAllSecuritiesNTB', eia: 'https://www.eia.gov/dnav/pet/hist/RBRTEd.htm' };
+// Synthetic disposable-only robots evidence; no source policy was fetched.
+const policyBody=Buffer.from('User-agent: *\nAllow: /\n'),policySha=createHash('sha256').update(policyBody).digest('hex');
+function seedPolicy(env){sql(`insert into public.market_ngx_policy_cache(body_base64,body_sha256,not_published)values(${q(policyBody.toString('base64'))},${q(policySha)},false);insert into public.market_ngx_policy_jobs(policy_date,status,expires_at,body_sha256,not_published)values((clock_timestamp()at time zone'Africa/Lagos')::date,'ready',clock_timestamp()+interval'90 seconds',${q(policySha)},false)`,env);}
+function bindPolicy(permit,url,env){return svc(`select public.market_bind_ngx_policy('${permit}',${q(url)},${q(policySha)},true)`,env);}
 const body = Buffer.from('synthetic official source fixture'), sha = createHash('sha256').update(body).digest('hex'), pdfSha = createHash('sha256').update(Buffer.from('%PDF-')).digest('hex');
 const cache = (url, bytes = body) => ({ url, body: bytes.toString('base64'), sha: createHash('sha256').update(bytes).digest('hex'), etag: null, lastModified: null });
 const observation = (source, date, value = '100') => ({ series: source === 'nfem' ? 'cbn_nfem_weighted_ngn_per_usd' : source === 'ntb' ? 'cbn_ntb_364_issue_pct' : 'eia_brent_spot_fob_usd_bbl', value, observedOn: date, sourceUrl: urls[source], ...(source === 'ntb' ? { maturityOn: '2027-12-31' } : {}) });
@@ -29,11 +33,11 @@ const summary = date => `https://doclib.ngxgroup.com/DownloadsContent/DAILY%20SU
 const indexRows = date => [{ series: 'ngx_asi_price', value: '100001.25', observedOn: date, sourceUrl: cover(date) }, { series: 'ngx_30_price', value: '3000.55', observedOn: date, sourceUrl: cover(date) }];
 const priceRows = date => [{ symbol: 'STRIPTEST', name: 'STRIP TEST PLC', sector: null, market: 'NGX', currency: 'NGN', tradeDate: date, close: 100, open: null, high: null, low: null, volume: 1000, changePct: null, marketCap: 1000000 }];
 function daily(date, env, slot = '16:30') { const token = svc(`select public.market_claim_scheduler_slot('${date}','${slot}')`, env); assert.match(token, /^[a-f0-9-]{36}$/); return token; }
-function ngxRequest(date, slot, token, url, env) { sql("update public.market_ngx_request_clock set last_started_at=clock_timestamp()-interval'11 seconds'", env); const permit = svc(`select public.market_begin_ngx_request('${date}','${slot}','${token}')`, env); return { permit, grant: svc(`select public.market_admit_ngx_document('${permit}',${q(url)})`, env) }; }
+function ngxRequest(date, slot, token, url, env) { sql("update public.market_ngx_request_clock set last_started_at=clock_timestamp()-interval'11 seconds'", env); const permit = svc(`select public.market_begin_ngx_request('${date}','${slot}','${token}')`, env); bindPolicy(permit,url,env);return { permit, grant: svc(`select public.market_admit_ngx_document('${permit}',${q(url)})`, env) }; }
 test('strip tables deny all Data API/AI privileges and worker writes require narrow RPCs; observations append only', { skip: !enabled }, () => { const f = fixture(); try {
-    assert.equal(sql("select bool_and(relrowsecurity)from pg_class where oid=any(array['public.strip_sources'::regclass,'public.strip_jobs'::regclass,'public.strip_cache'::regclass,'public.strip_observations'::regclass,'public.market_strip_bundles'::regclass,'public.strip_control_events'::regclass])", f.env), 't');
-    assert.equal(sql("select bool_or(has_table_privilege(r.rolname,t,'select,insert,update,delete'))from pg_roles r cross join unnest(array['public.strip_sources','public.strip_jobs','public.strip_cache','public.strip_observations','public.market_strip_bundles','public.strip_control_events'])t where r.rolname in('anon','authenticated','ai_proposer','auto_approver')", f.env), 'f');
-    assert.equal(sql("select bool_or(has_function_privilege(r.rolname,p.oid,'execute'))from pg_roles r cross join pg_proc p join pg_namespace n on n.oid=p.pronamespace where r.rolname in('anon','authenticated','ai_proposer','auto_approver')and n.nspname='public'and(p.proname like 'strip_%'or p.proname in('market_import_daily_bundle','market_bundle_price_failed','market_admit_ngx_document'))", f.env), 'f');
+    assert.equal(sql("select bool_and(relrowsecurity)from pg_class where oid=any(array['public.strip_sources'::regclass,'public.strip_jobs'::regclass,'public.strip_cache'::regclass,'public.strip_observations'::regclass,'public.market_strip_bundles', 'public.market_daily_documents'::regclass,'public.strip_control_events'::regclass,'public.market_daily_documents'::regclass])", f.env), 't');
+    assert.equal(sql("select bool_or(has_table_privilege(r.rolname,t,'select,insert,update,delete'))from pg_roles r cross join unnest(array['public.strip_sources','public.strip_jobs','public.strip_cache','public.strip_observations','public.market_strip_bundles', 'public.market_daily_documents','public.strip_control_events','public.market_daily_documents'])t where r.rolname in('anon','authenticated','ai_proposer','auto_approver')", f.env), 'f');
+    assert.equal(sql("select bool_or(has_function_privilege(r.rolname,p.oid,'execute'))from pg_roles r cross join pg_proc p join pg_namespace n on n.oid=p.pronamespace where r.rolname in('anon','authenticated','ai_proposer','auto_approver')and n.nspname='public'and(p.proname like 'strip_%'or p.proname in('market_import_daily_bundle','market_bundle_price_failed','market_admit_ngx_document','market_finish_price_only_bundle'))", f.env), 'f');
     for (const role of ['anon', 'authenticated']) {
         rejects(`set role ${role};select public.strip_latest()`, f.env);
         rejects(`set role ${role};select public.strip_claim('nfem','${owner}')`, f.env);
@@ -93,6 +97,9 @@ test('finish validates admitted exact URL and actual body hash with atomic rollb
     const token = claim('nfem', f.env);
     rejects('set role service_role;' + finish('nfem', token, [observation('nfem', f.date)]), f.env, /provenance/);
     assert.equal(admit('nfem', token, urls.nfem, f.env), 't');
+    rejects(`set role service_role;select public.strip_finish('nfem','${token}',null,${q(sha)},${json([cache(urls.nfem)])},'{"status":"allowed"}'::jsonb)`, f.env);
+    rejects(`set role service_role;select public.strip_finish('nfem','${token}',${json([observation('nfem', f.date)])},${q(sha)},${json([cache(urls.nfem)])},'{}'::jsonb)`, f.env);
+    assert.equal(sql('select count(*)from public.strip_cache', f.env), '0');
     const forged = { ...cache(urls.nfem), sha: 'a'.repeat(64) };
     rejects('set role service_role;' + finish('nfem', token, [observation('nfem', f.date)], [forged], 'a'.repeat(64)), f.env);
     assert.equal(sql('select count(*)from public.strip_cache', f.env), '0');
@@ -142,8 +149,9 @@ test('NGX bundle commits healthy prices before indices; coverpage obeys one-flig
     const request = ngxRequest(f.date, '16:30', token, cover(f.date), f.env);
     assert.equal(request.grant, request.permit);
     const second = svc(`select public.market_begin_ngx_request('${f.date}','16:30','${token}')`, f.env);
+    bindPolicy(second,cover(f.date),f.env);
     assert.equal(svc(`select public.market_admit_ngx_document('${second}',${q(cover(f.date))})`, f.env), '');
-    svc(`select public.market_put_ngx_document('${request.permit}',${q(cover(f.date))},'JVBERi0=',${q(pdfSha)},null,null);select public.market_end_ngx_request('${request.permit}')`, f.env);
+    svc(`select public.market_put_ngx_document('${request.permit}',${q(cover(f.date))},'JVBERi0=',${q(pdfSha)},null,null);select public.market_end_ngx_request('${request.permit}');select public.market_mark_daily_document('${f.date}','16:30','${token}','coverpage','validated');select public.market_mark_daily_document('${f.date}','16:30','${token}','coverpage','validated')`, f.env);
     assert.equal(svc(`select public.market_admit_ngx_document('${second}',${q(cover(f.date))})`, f.env), '');
     sql("update public.market_ngx_request_clock set last_started_at=clock_timestamp()-interval'11 seconds'", f.env);
     assert.equal(svc(`select public.market_admit_ngx_document('${second}',${q(cover(f.date))})`, f.env), '', 'same admitted slot document cannot repeat after pacing interval');
@@ -180,10 +188,11 @@ test('price failure preserves verified indices and later shared retry admits onl
     assert.equal(first.grant, first.permit);
     svc(`select public.market_end_ngx_request('${first.permit}')`, f.env);
     const permit = svc(`select public.market_begin_ngx_request('${f.date}','16:30','${token}')`, f.env);
+        bindPolicy(permit,cover(f.date),f.env);
     assert.equal(svc(`select public.market_admit_ngx_document('${permit}',${q(cover(f.date))})`, f.env), '', 'coverpage cannot overtake the summary request-start clock');
     sql("update public.market_ngx_request_clock set last_started_at=clock_timestamp()-interval'11 seconds'", f.env);
     assert.equal(svc(`select public.market_admit_ngx_document('${permit}',${q(cover(f.date))})`, f.env), permit);
-    svc(`select public.market_put_ngx_document('${permit}',${q(cover(f.date))},'JVBERi0=',${q(pdfSha)},null,null);select public.market_end_ngx_request('${permit}');select public.market_bundle_price_failed('${f.date}','16:30','${token}')`, f.env);
+    svc(`select public.market_put_ngx_document('${permit}',${q(cover(f.date))},'JVBERi0=',${q(pdfSha)},null,null);select public.market_end_ngx_request('${permit}');select public.market_mark_daily_document('${f.date}','16:30','${token}','coverpage','validated');select public.market_bundle_price_failed('${f.date}','16:30','${token}')`, f.env);
     assert.equal(svc(`select public.strip_finish_ngx('${f.date}','16:30','${token}',${json(indexRows(f.date))},${q(pdfSha)})`, f.env), 't');
     assert.equal(sql(`select prices_complete||'|'||indices_complete from public.market_strip_bundles where trade_date='${f.date}'`, f.env), 'false|true');
     assert.equal(sql('select count(*)from public.strip_observations', f.env), '2');
@@ -199,3 +208,118 @@ finally {
 } });
 
 test('source-specific numeric guards retain zero bills and legitimate headline deflation without admitting negative FX',{skip:!enabled},()=>{const f=fixture();try{const nbsUrl='https://microdata.nigerianstat.gov.ng/index.php/catalog/154/download/9999';for(const source of['nbs','nfem','ntb'])activate(source,f.env);const nbsToken=claim('nbs',f.env);admit('nbs',nbsToken,nbsUrl,f.env);const nbs=value=>({series:'nbs_headline_yoy_base2024',value,observedOn:f.date.slice(0,7)+'-01',referenceMonth:f.date.slice(0,7),releasedOn:f.date,sourceUrl:nbsUrl});rejects('set role service_role;'+finish('nbs',nbsToken,[nbs('-100.01')],[cache(nbsUrl)]),f.env);assert.equal(svc(finish('nbs',nbsToken,[nbs('-0.25')],[cache(nbsUrl)]),f.env),'t');assert.equal(svc("select value from public.strip_latest()where series='nbs_headline_yoy_base2024'",f.env),'-0.25');const fxToken=claim('nfem',f.env);admit('nfem',fxToken,urls.nfem,f.env);for(const value of['0','-0.25'])rejects('set role service_role;'+finish('nfem',fxToken,[observation('nfem',f.date,value)]),f.env);const billToken=claim('ntb',f.env);admit('ntb',billToken,urls.ntb,f.env);assert.equal(svc(finish('ntb',billToken,[observation('ntb',f.date,'0')]),f.env),'t');assert.equal(svc("select value from public.strip_latest()where series='cbn_ntb_364_issue_pct'",f.env),'0');}finally{f.close();}});
+
+function session(env, name) {
+    const child = spawn('psql', ['-X', '-qAt', '-v', 'ON_ERROR_STOP=1'], { env: { ...env, PGAPPNAME: name } });
+    const state = { child, out: '', err: '', settled: false };
+    child.stdout.on('data', bytes => { state.out += bytes; });
+    child.stderr.on('data', bytes => { state.err += bytes; });
+    child.stdin.on('error', () => {});
+    state.done = new Promise((resolve, reject) => {
+        child.on('error', reject);
+        child.on('close', code => { state.settled = true; if(code===0)resolve(state.out.trim());else reject(Error(state.err)); });
+    });
+    // A later assertion may fail while the SQL backend is still blocked. Keep
+    // rejection observed until the finally block releases all transactions.
+    state.done.catch(() => {});
+    state.send = text => child.stdin.write(text + '\n');
+    return state;
+}
+async function eventually(check, message) {
+    const deadline = Date.now() + 1800;
+    while (Date.now() < deadline) {
+        if (check()) return;
+        await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    assert.fail(message);
+}
+const waitingForLock = (env, name) => sql(`select count(*)from pg_stat_activity where application_name=${q(name)} and wait_event_type='Lock'`, env) === '1';
+
+test('source stop serializes with coverpage admission blocked on shared clock and fences its subsequent cache write', { skip: !enabled }, async () => {
+    const f = fixture(), suffix = `${process.pid}_${serial}`;
+    let blocker, admission, stop;
+    try {
+        activate('ngx', f.env);
+        const token = daily(f.date, f.env);
+        sql("update public.market_ngx_request_clock set last_started_at=clock_timestamp()-interval'11 seconds'", f.env);
+        const permit = svc(`select public.market_begin_ngx_request('${f.date}','16:30','${token}')`, f.env);
+        bindPolicy(permit,cover(f.date),f.env);
+        blocker = session(f.env, `strip_clock_${suffix}`);
+        blocker.send("begin;select 1 from public.market_ngx_request_clock for update;select 'CLOCK_LOCKED';");
+        await eventually(() => blocker.out.includes('CLOCK_LOCKED'), 'Clock fixture must hold its row lock');
+        admission = session(f.env, `strip_admit_${suffix}`);
+        admission.send(`set role service_role;select public.market_admit_ngx_document('${permit}',${q(cover(f.date))});\\q`);
+        await eventually(() => waitingForLock(f.env, `strip_admit_${suffix}`), 'Coverpage admission must reach the blocked shared clock');
+        stop = session(f.env, `strip_stop_${suffix}`);
+        stop.send(`set role service_role;select public.strip_set_source('${owner}','ngx',false);\\q`);
+        await eventually(() => waitingForLock(f.env, `strip_stop_${suffix}`) || stop.settled, 'Stop must reach its source row lock');
+        assert.equal(stop.settled, false, 'Source-only stop must wait for the already admitted transaction, rather than commit ahead of a later network grant');
+        assert.equal(sql("select enabled from public.strip_sources where id='ngx'", f.env), 't', 'An uncommitted source stop remains invisible');
+        blocker.send('commit;\\q');
+        await blocker.done;
+        assert.equal(await admission.done, permit);
+        assert.equal(await stop.done, 't');
+        assert.equal(sql("select enabled||'|'||stopped from public.strip_sources where id='ngx'", f.env), 'false|true');
+        assert.equal(svc(`select public.market_admit_ngx_document('${permit}',${q(cover(f.date))})`, f.env), '');
+        const later = svc(`select public.market_begin_ngx_request('${f.date}','16:30','${token}')`, f.env);
+        if (later) {bindPolicy(later,cover(f.date),f.env);assert.equal(svc(`select public.market_admit_ngx_document('${later}',${q(cover(f.date))})`, f.env), '');}
+        rejects(`set role service_role;select public.market_put_ngx_document('${permit}',${q(cover(f.date))},'JVBERi0=',${q(pdfSha)},null,null)`, f.env, /Index collection stopped/);
+        assert.equal(sql(`select count(*)from public.market_document_cache where source_url=${q(cover(f.date))}`, f.env), '0');
+    } finally {
+        if (blocker && !blocker.settled) blocker.send('rollback;\\q');
+        await Promise.allSettled([blocker?.done, admission?.done, stop?.done].filter(Boolean));
+        f.close();
+    }
+});
+
+test('price-only continuation finalizes verified prices when owner disables indices after price commit', { skip: !enabled }, () => {
+    const f = fixture();
+    try {
+        activate('ngx', f.env);
+        const token = daily(f.date, f.env);
+        sql(`insert into public.market_document_cache(source_url,body_base64,body_sha256)values(${q(summary(f.date))},'JVBERi0=',${q(pdfSha)})`, f.env);
+        svc(`select public.market_checkpoint_daily('${f.date}','16:30','${token}',${q(pdfSha)});select public.market_import_daily_bundle('${f.date}','16:30','${token}',${json(priceRows(f.date))},${q(summary(f.date))})`, f.env);
+        const before = sql('select count(*)from public.market_import_runs', f.env);
+        assert.equal(svc(`select public.market_finish_price_only_bundle('${f.date}','16:30','${token}')`, f.env), 'f', 'Enabled unfinished indices must retain their continuation');
+        svc(`select public.strip_set_source('${owner}','ngx',false)`, f.env);
+        assert.equal(svc(`select public.market_finish_price_only_bundle('${f.date}','16:30','${token}')`, f.env), 't');
+        assert.equal(sql(`select status from public.market_scheduler_claims where trade_date='${f.date}'and slot='16:30'`, f.env), 'success');
+        assert.equal(sql('select count(*)from public.market_import_runs', f.env), before);
+        assert.equal(sql("select count(*)from public.market_eod_prices where symbol='STRIPTEST'", f.env), '1');
+        assert.equal(sql(`select prices_complete||'|'||indices_complete from public.market_strip_bundles where trade_date='${f.date}'`, f.env), 'true|false');
+        assert.equal(sql('select count(*)from public.strip_observations', f.env), '0');
+        assert.equal(svc(`select public.market_finish_price_only_bundle('${f.date}','16:30','${token}')`, f.env), 't', 'Successful price-only completion is idempotent');
+        rejects(`set role anon;select public.market_finish_price_only_bundle('${f.date}','16:30','${token}')`, f.env);
+        activate('ngx',f.env);
+        sql(`update public.market_scheduler_claims set status='running'where trade_date='${f.date}'and slot='16:30'`,f.env);
+        svc('select public.market_set_ngx_collection(false)',f.env);
+        assert.equal(sql("select enabled||'|'||stopped from public.strip_sources where id='ngx'",f.env),'true|false','Only global collection is stopped in this regression');
+        assert.equal(svc(`select public.market_finish_price_only_bundle('${f.date}','16:30','${token}')`,f.env),'t');
+        assert.equal(sql(`select status from public.market_scheduler_claims where trade_date='${f.date}'and slot='16:30'`,f.env),'success');
+        assert.equal(sql('select count(*)from public.market_import_runs',f.env),before);
+        assert.equal(sql(`select status from public.market_import_runs where source_url=${q(summary(f.date))}order by observed_at desc limit 1`,f.env),'success');
+        assert.equal(sql('select count(*)from public.strip_observations',f.env),'0');
+    } finally { f.close(); }
+});
+
+test('successful download checkpoints survive crashes across slots, coverpage step preserves summary SHA and only actual parse failure releases document',{skip:!enabled},()=>{
+ const f=fixture();try{
+  activate('ngx',f.env);const first=daily(f.date,f.env),request=ngxRequest(f.date,'16:30',first,summary(f.date),f.env);
+  assert.equal(request.grant,request.permit);
+  svc(`select public.market_put_ngx_document('${request.permit}',${q(summary(f.date))},'JVBERi0=',${q(pdfSha)},null,null);select public.market_end_ngx_request('${request.permit}');select public.market_checkpoint_daily('${f.date}','16:30','${first}',${q(pdfSha)});select public.market_checkpoint_daily('${f.date}','16:30','${first}',null);`,f.env);
+  assert.equal(sql(`select status||'|'||body_sha256 from public.market_daily_documents where trade_date='${f.date}'and document='summary'`,f.env),'downloaded|'+pdfSha);
+  assert.equal(sql(`select summary_sha256 from public.market_daily_continuations where trade_date='${f.date}'and slot='16:30'`,f.env),pdfSha);
+  // A successful download, followed by a crashed or failed bundle, does not
+  // authorize fetching that document again in the next existing slot.
+  svc(`select public.market_finish_scheduler_slot('${f.date}','16:30','${first}','failed',${q(summary(f.date))})`,f.env);
+  const second=daily(f.date,f.env,'17:00'),duplicate=ngxRequest(f.date,'17:00',second,summary(f.date),f.env);
+  assert.equal(duplicate.grant,'');svc(`select public.market_end_ngx_request('${duplicate.permit}')`,f.env);
+  assert.equal(svc(`select public.market_mark_daily_document('${f.date}','17:00','${second}','summary','validated')`,f.env),'t');
+  const coverRequest=ngxRequest(f.date,'17:00',second,cover(f.date),f.env);assert.equal(coverRequest.grant,coverRequest.permit);
+  svc(`select public.market_put_ngx_document('${coverRequest.permit}',${q(cover(f.date))},'JVBERi0=',${q(pdfSha)},null,null);select public.market_end_ngx_request('${coverRequest.permit}');select public.market_mark_daily_document('${f.date}','17:00','${second}','coverpage','validated');select public.market_finish_scheduler_slot('${f.date}','17:00','${second}','failed',${q(summary(f.date))})`,f.env);
+  const third=daily(f.date,f.env,'18:00'),coverDuplicate=ngxRequest(f.date,'18:00',third,cover(f.date),f.env);
+  assert.equal(coverDuplicate.grant,'');svc(`select public.market_end_ngx_request('${coverDuplicate.permit}')`,f.env);
+  assert.equal(svc(`select public.strip_finish_ngx('${f.date}','18:00','${third}',${json(indexRows(f.date))},${q(pdfSha)})`,f.env),'t');
+  assert.equal(sql("select count(*)from public.market_ngx_request_history where document='coverpage'",f.env),'1');
+ }finally{f.close();}
+});
