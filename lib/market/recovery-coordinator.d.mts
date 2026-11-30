@@ -1,4 +1,4 @@
-export type RecoveryProgress={activated:boolean;requests:number;dates:Array<{date:string;status:string;step:string;reason:string|null}>;documents:Array<{date:string;kind:string;attempts:number}>;runId:string;total:3;done:number;missing:number;pending:number;collectionEnabled:boolean;nextDueAt:string|null};
+export type RecoveryProgress={activated:boolean;requests:number;dates:Array<{date:string;status:string;step:string;reason:string|null;cacheOnly:boolean}>;documents:Array<{date:string;kind:string;attempts:number;cacheChecks:number}>;runId:string;total:3;done:number;missing:number;pending:number;collectionEnabled:boolean;nextDueAt:string|null};
 export type RecoveryCoordinatorState={running:boolean;inFlight:boolean;progress:RecoveryProgress|null;message:string};
 export function validateRecoveryProgress(value:unknown):RecoveryProgress;
 export function submitRecoveryStep(fetcher?:typeof fetch):Promise<RecoveryProgress>;

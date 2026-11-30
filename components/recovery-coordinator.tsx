@@ -36,7 +36,8 @@ export function RecoveryCoordinator({initialProgress}:{initialProgress:RecoveryP
   {progress.activated && <>
    <p>Saved recovery: {progress.done} of {progress.total} sessions verified; {progress.missing} missing; {progress.pending} unfinished.</p>
    <p>{progress.requests} of 15 lifetime data attempts used. Original backfill attempts are unchanged.</p>
-   <ul aria-label="Saved recovery dates">{progress.dates.map(date=><li key={date.date}><time dateTime={date.date}>{date.date}</time>: {date.status} · {date.step}{date.reason?' · '+date.reason:''}</li>)}</ul>
+   <p>Cache-only validation claims: {progress.documents.reduce((sum,document)=>sum+document.cacheChecks,0)} used; at most 2 per document. These do not add source requests.</p>
+   <ul aria-label="Saved recovery dates">{progress.dates.map(date=><li key={date.date}><time dateTime={date.date}>{date.date}</time>: {date.status} · {date.step}{date.cacheOnly?' · cache-only validation':''}{date.reason?' · '+date.reason:''}</li>)}</ul>
   </>}
  </section>;
 }

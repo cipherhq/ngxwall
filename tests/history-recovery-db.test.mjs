@@ -174,3 +174,83 @@ test('recoverythrottle rejects unstarted/expired/wrongclaim/stopped permits and 
  assert.equal(sql('select cooldown_until is null from public.market_ngx_request_clock',f.env),'t');
  sql('select public.market_set_ngx_collection(false);',f.env);assert.equal(sql(`set role service_role;select public.market_ngx_throttle('${p}',600);`,f.env),'f');
  }finally{f.close();}});
+
+// Exercise real three source admissions and the real cache-write RPC. Fixture
+// bytes are synthetic: parser completeness is tested separately by the runtime
+// fixture; the DB proves durable capability, counters and publication atomicity.
+function finalCachedAttempt(f,{kind='summary',releaseLost=false}={}){
+ let c=skipOct(f);
+ if(kind==='shares'){const sha=cache(f,c.trade_date,'summary','%PDF-synthetic-summary');advance(f,c,q(sha));sql("update public.market_recovery_dates set due_at=clock_timestamp()where trade_date='2026-11-05'",f.env);c=claim(f);}
+ const bytes=Buffer.from(`%PDF-synthetic-final-${kind}`),sha=createHash('sha256').update(bytes).digest('hex');let p;
+ for(let n=1;n<=3;n++){
+  sql("update public.market_ngx_request_clock set last_started_at=clock_timestamp()-interval'11 seconds'",f.env);
+  p=permit(f,c);bind(f,p);assert.equal(admit(f,p),p);
+  if(n<3){end(f,p);fail(f,c,'request_failed');sql("update public.market_recovery_dates set due_at=clock_timestamp()where trade_date='2026-11-05'",f.env);c=claim(f);}
+ }
+ sql(`set role service_role;select public.market_put_ngx_document('${p}',${q(url(c.trade_date,kind))},'${bytes.toString('base64')}','${sha}',null,null);`,f.env);
+ if(!releaseLost){end(f,p);rejects(`begin;set role service_role;select public.market_recovery_checkpoint('${c.trade_date}','${c.lease_token}','${sha}',${kind==='shares'?q(JSON.stringify(identities))+'::jsonb':'null'},null);select 1/0;commit;`,f.env,/division by zero/);}
+ sql(`update public.market_ngx_request_permits set expires_at=clock_timestamp()-interval'1 second'where id='${p}';update public.market_recovery_dates set expires_at=clock_timestamp()-interval'1 second'where trade_date='${c.trade_date}';`,f.env);
+ return{c,p,sha,bytes};
+}
+const expireCacheClaim=f=>sql("update public.market_recovery_dates set expires_at=clock_timestamp()-interval'1 second',due_at=clock_timestamp()where trade_date='2026-11-05'",f.env);
+const attemptsSnapshot=f=>sql('select jsonb_agg(to_jsonb(a)order by started_at,request_id)from public.market_recovery_attempts a',f.env);
+test('final successful cached response survives lost release or rolled-back checkpoint without fourth request and completes full session',{skip:!enabled},()=>{
+ for(const releaseLost of[true,false]){const f=fixture();try{
+  const original=oldSnapshot(f),{c:old,sha}=finalCachedAttempt(f,{releaseLost}),attempts=attemptsSnapshot(f),c=claim(f);
+  assert.equal(c.cache_only,true);assert.equal(c.cache_claim_url,url(c.trade_date,'summary'));assert.equal(c.cache_claim_sha256,sha);assert.equal(permit(f,c),'');assert.equal(claim(f),null);
+  rejects(`select public.market_recovery_checkpoint('${old.trade_date}','${old.lease_token}','${sha}');`,f.env,/expired/);
+  rejects("update public.market_recovery_dates set cache_only=false where trade_date='2026-11-05'",f.env,/Frozen recovery claim/);
+  // A forged unstarted permit cannot turn an authoritative cache-only lease
+  // into network capability, independently of the begin-request denial.
+  const forged=sql(`insert into public.market_ngx_request_permits(trade_date,slot,lease_token,expires_at,history_step)values('${c.trade_date}','recovery','${c.lease_token}',clock_timestamp()+interval'60 seconds','summary')returning id`,f.env);bind(f,forged);assert.equal(admit(f,forged),'');end(f,forged);
+  assert.equal(advance(f,c,q(sha)),'t');rejects(`select public.market_recovery_checkpoint('${c.trade_date}','${c.lease_token}','${sha}');`,f.env,/expired/);
+  sql("update public.market_recovery_dates set due_at=clock_timestamp()where trade_date='2026-11-05'",f.env);const shares=claim(f),h=cache(f,shares.trade_date,'shares','%PDF-synthetic-shares');advance(f,shares,`${q(h)},${q(JSON.stringify(identities))}::jsonb,null`);
+  sql("update public.market_recovery_dates set due_at=clock_timestamp()where trade_date='2026-11-05'",f.env);assert.equal(sql('set role service_role;'+commit(claim(f)),f.env),'2');
+  assert.equal(sql("select row_count from public.market_verified_sessions where trade_date='2026-11-05'",f.env),'2');assert.equal(sql("select attempts||'|'||cache_checks from public.market_recovery_documents where trade_date='2026-11-05'and document='summary'",f.env),'3|1');assert.equal(attemptsSnapshot(f),attempts);assert.equal(oldSnapshot(f),original);
+  assert.equal(sql("select count(*)from public.market_ngx_request_history where kind='recovery'",f.env),'3');
+ }finally{f.close();}}
+});
+test('shares final cached response advances import; missing/corrupt/replaced cache terminates honestly with no fourth request',{skip:!enabled},()=>{
+ for(const mode of['shares','absent','corrupt','replaced','deleted-after-claim']){const f=fixture();try{
+  const{sha}=finalCachedAttempt(f,{kind:mode==='shares'?'shares':'summary'}),before=attemptsSnapshot(f);
+  if(mode==='absent')sql(`delete from public.market_document_cache where source_url=${q(url('2026-11-05','summary'))}`,f.env);
+  const c=claim(f);
+  if(mode==='absent'){assert.equal(c,null);assert.equal(sql("select reason from public.market_recovery_dates where trade_date='2026-11-05'",f.env),'attempts_exhausted');}
+  else{
+   assert.equal(c.cache_only,true);assert.equal(permit(f,c),'');
+   if(mode==='corrupt')sql(`update public.market_document_cache set body_base64='JVBERi1jb3JydXB0'where source_url=${q(c.cache_claim_url)}`,f.env);
+   if(mode==='replaced')sql(`update public.market_document_cache set body_sha256='${'1'.repeat(64)}'where source_url=${q(c.cache_claim_url)}`,f.env);
+   if(mode==='deleted-after-claim')sql(`delete from public.market_document_cache where source_url=${q(c.cache_claim_url)}`,f.env);
+   advance(f,c,`${q(sha)},${mode==='shares'?q(JSON.stringify(identities))+'::jsonb':'null'},null`);
+   assert.equal(sql("select status||'|'||coalesce(reason,step)from public.market_recovery_dates where trade_date='2026-11-05'",f.env),mode==='shares'?'pending|import':'missing|cached_document_invalid');
+  }
+  assert.equal(attemptsSnapshot(f),before);
+ }finally{f.close();}}
+});
+test('cache-only expiry has exactly two lifetime claims; races, repeated Start and lost workers cannot renew it',{skip:!enabled},async()=>{const f=fixture();try{
+ finalCachedAttempt(f);const original=oldSnapshot(f),attempts=attemptsSnapshot(f);
+ const raced=await Promise.all([parallel('select row_to_json(x)from public.market_recovery_claim()x',f.env),parallel('select row_to_json(x)from public.market_recovery_claim()x',f.env)]);assert.equal(raced.filter(Boolean).length,1);const one=JSON.parse(raced.find(Boolean));assert.equal(one.cache_only,true);
+ assert.equal(sql("select cache_checks from public.market_recovery_documents where trade_date='2026-11-05'and document='summary'",f.env),'1');assert.equal(claim(f),null);expireCacheClaim(f);const two=claim(f);assert.equal(two.cache_only,true);assert.notEqual(two.lease_token,one.lease_token);assert.equal(permit(f,two),'');rejects(`select public.market_recovery_checkpoint('${one.trade_date}','${one.lease_token}',null,null,'deferred');`,f.env,/expired/);
+ expireCacheClaim(f);assert.equal(claim(f),null);assert.equal(sql("select status||'|'||reason from public.market_recovery_dates where trade_date='2026-11-05'",f.env),'missing|cache_validation_exhausted');start(f);assert.equal(sql("select attempts||'|'||cache_checks from public.market_recovery_documents where trade_date='2026-11-05'and document='summary'",f.env),'3|2');rejects('update public.market_recovery_documents set cache_checks=0',f.env,/Frozen/);assert.equal(attemptsSnapshot(f),attempts);assert.equal(oldSnapshot(f),original);
+ }finally{f.close();}});
+test('cache-only checkpoint retains Stop/revision, owner, calendar and lease fences',{skip:!enabled},()=>{
+ for(const mode of['stop','revision','owner','calendar','expiry']){const f=fixture();try{
+  const{sha}=finalCachedAttempt(f),c=claim(f),attempts=attemptsSnapshot(f);
+  if(mode==='stop'||mode==='revision'){sql('select public.market_set_ngx_collection(false)',f.env);if(mode==='revision')sql('select public.market_set_ngx_collection(true)',f.env);}
+  if(mode==='owner')sql(`update public.app_allowlist set status='revoked'where user_id='${owner}'`,f.env);
+  if(mode==='calendar')sql("set role service_role;select public.market_set_holiday('2026-11-05',true,'Synthetic cache-only calendar race')",f.env);
+  if(mode==='expiry')expireCacheClaim(f);
+  if(mode==='calendar'){advance(f,c,q(sha));assert.equal(sql("select reason from public.market_recovery_dates where trade_date='2026-11-05'",f.env),'calendar_conflict');}
+  else rejects(`select public.market_recovery_checkpoint('${c.trade_date}','${c.lease_token}','${sha}');`,f.env,/stopped|expired|Owner|disabled/);
+  assert.equal(attemptsSnapshot(f),attempts);assert.equal(sql("select count(*)from public.market_verified_sessions where trade_date='2026-11-05'",f.env),'0');
+ }finally{f.close();}}
+});
+
+test('cache binding recheck serializes actual concurrent replacement before or during checkpoint',{skip:!enabled},async()=>{
+ for(const replacementFirst of[true,false]){const f=fixture(),sessions=[];try{
+  const{sha}=finalCachedAttempt(f),c=claim(f),check=`set role service_role;select public.market_recovery_checkpoint('${c.trade_date}','${c.lease_token}','${sha}');`,replace=`update public.market_document_cache set body_sha256='${'2'.repeat(64)}'where source_url=${q(c.cache_claim_url)};`;
+  const first=sqlSession(f,`recovery_cache_first_${process.pid}`);sessions.push(first);first.write(`begin;${replacementFirst?replace:check}select 'FIRST_HELD';`);await waitDatabaseEvidence(f,first,()=>first.output.includes('FIRST_HELD'),'First real cache operation must hold its row lock');
+  const second=sqlSession(f,`recovery_cache_second_${process.pid}`);sessions.push(second);second.end(replacementFirst?check:replace);await waitDatabaseEvidence(f,second,()=>observedLock(f,second),'Second real cache operation must wait for first transaction');first.end('commit;');assert.equal((await first.done).code,0);const result=await second.done;assert.equal(result.code,0,result.errors);
+  assert.equal(sql("select status||'|'||coalesce(reason,step)from public.market_recovery_dates where trade_date='2026-11-05'",f.env),replacementFirst?'missing|cached_document_invalid':'pending|shares');assert.equal(sql('select count(*)from public.market_recovery_attempts',f.env),'3');
+ }finally{for(const session of sessions)await session.stop();f.close();}}
+});

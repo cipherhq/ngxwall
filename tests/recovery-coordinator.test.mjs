@@ -9,7 +9,10 @@ import ts from 'typescript';
 import {createRecoveryCoordinator,submitRecoveryStep,validateRecoveryProgress} from '../lib/market/recovery-coordinator.mjs';
 
 const epoch=Date.parse('2026-11-30T12:00:00Z');
-const progress=(changes={})=>({runId:'44000000-0000-4000-8000-000000000001',total:3,done:0,missing:0,pending:3,activated:true,requests:0,dates:['2026-10-30','2026-11-05','2026-11-09'].map(date=>({date,status:'pending',step:'summary',reason:null})),documents:[['2026-10-30','shares'],['2026-11-05','shares'],['2026-11-05','summary'],['2026-11-09','shares'],['2026-11-09','summary']].map(([date,kind])=>({date,kind,attempts:0})),collectionEnabled:true,nextDueAt:new Date(epoch).toISOString(),...changes,...(changes.done===3?{dates:['2026-10-30','2026-11-05','2026-11-09'].map(date=>({date,status:'verified',step:'import',reason:null}))}:changes.done===2&&changes.missing===1?{dates:['2026-10-30','2026-11-05','2026-11-09'].map((date,i)=>({date,status:i<2?'verified':'missing',step:'import',reason:null}))}:{})});
+const progress=(changes={})=>{
+ const value={runId:'44000000-0000-4000-8000-000000000001',total:3,done:0,missing:0,pending:3,activated:true,requests:0,dates:['2026-10-30','2026-11-05','2026-11-09'].map(date=>({date,status:'pending',step:'summary',reason:null})),documents:[['2026-10-30','shares'],['2026-11-05','shares'],['2026-11-05','summary'],['2026-11-09','shares'],['2026-11-09','summary']].map(([date,kind])=>({date,kind,attempts:0})),collectionEnabled:true,nextDueAt:new Date(epoch).toISOString(),...changes,...(changes.done===3?{dates:['2026-10-30','2026-11-05','2026-11-09'].map(date=>({date,status:'verified',step:'import',reason:null}))}:changes.done===2&&changes.missing===1?{dates:['2026-10-30','2026-11-05','2026-11-09'].map((date,i)=>({date,status:i<2?'verified':'missing',step:'import',reason:null}))}:{})};
+ return {...value,dates:value.dates.map(d=>({...d,cacheOnly:d.cacheOnly??false})),documents:value.documents.map(d=>({...d,cacheChecks:d.cacheChecks??0}))};
+};
 function fixture(submit) {
  let elapsed=0,wallOffset=0,visible=true,current=true,serial=0;
  const timers=new Map(),updates=[],calls=[];
@@ -112,4 +115,10 @@ test('reloaded partial/terminal recovery distinguishes saved outcomes from origi
  const mixed=progress({done:1,missing:1,pending:1,requests:2,documents:progress().documents.map((d,i)=>({...d,attempts:i<2?1:0})),dates:[{date:'2026-10-30',status:'verified',step:'import',reason:null},{date:'2026-11-05',status:'missing',step:'shares',reason:'identity_unresolved'},{date:'2026-11-09',status:'pending',step:'summary',reason:null}]});
  const partial=renderSavedRecovery(mixed);assert.equal(partial.started,0);assert.match(partial.html,/Saved recovery: 1 of 3 sessions verified; 1 missing; 1 unfinished/);assert.match(partial.html,/2 of 15 lifetime data attempts used\. Original backfill attempts are unchanged\./);assert.match(partial.html,/missing · shares · identity_unresolved/);assert.match(partial.html,/pending · summary/);
  const terminal=progress({done:2,missing:1,pending:0,nextDueAt:null});terminal.dates[2].reason='cached_summary_invalid';const result=renderSavedRecovery(terminal);assert.match(result.html,/Recovery finished with missing dates/);assert.match(result.html,/missing · import · cached_summary_invalid/);assert.doesNotMatch(result.html,/Start only while/);assert.equal(result.started,0);
+});
+
+test('saved cache-only validation is explicit and never inflates actualHTTPattempt counts',()=>{
+ const saved=progress({requests:3,dates:[{date:'2026-10-30',status:'pending',step:'summary',reason:null},{date:'2026-11-05',status:'running',step:'summary',reason:null,cacheOnly:true},{date:'2026-11-09',status:'pending',step:'summary',reason:null}],documents:progress().documents.map((d,i)=>({...d,attempts:i===2?3:0,cacheChecks:i===2?1:0}))});
+ const view=renderSavedRecovery(saved);assert.match(view.html,/3 of 15 lifetime data attempts used/);assert.match(view.html,/Cache-only validation claims: 1 used; at most 2 per document/);assert.match(view.html,/running · summary · cache-only validation/);assert.equal(view.started,0);
+ assert.throws(()=>validateRecoveryProgress({...saved,documents:saved.documents.map((d,i)=>({...d,cacheChecks:i===2?3:0}))}),/unavailable/);
 });

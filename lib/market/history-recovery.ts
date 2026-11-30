@@ -13,7 +13,7 @@ import {parseOfficialShares} from './official-shares-parser.mjs';
 import {historicalUniverse,parseHistoricalSummary} from './history-parser.mjs';
 import {validateRecoveryProgress,type RecoveryProgress} from './recovery-coordinator.mjs';
 
-type Target={trade_date:string;step:'summary'|'shares'|'import';lease_token:string;summary_sha256:string|null;shares_sha256:string|null;identities:Array<{symbol:string;name:string}>|null};
+type Target={trade_date:string;step:'summary'|'shares'|'import';cache_only:boolean;cache_claim_url:string|null;cache_claim_sha256:string|null;lease_token:string;summary_sha256:string|null;shares_sha256:string|null;identities:Array<{symbol:string;name:string}>|null};
 /** A failed database callback is not evidence that a source document is invalid. */
 class RecoveryBookkeepingError extends Error {}
 const digest=(b:Uint8Array)=>createHash('sha256').update(b).digest('hex');
@@ -26,13 +26,13 @@ export async function startHistoryRecovery(owner:string){
 export async function recoveryOwnerProgress():Promise<RecoveryProgress>{
  const db=adminClient();const[run,dates,docs,flag]=await Promise.all([
   db.from('market_recovery_run').select('id,activated_at').single(),
-  db.from('market_recovery_dates').select('trade_date,status,step,reason,due_at,expires_at').order('trade_date'),
-  db.from('market_recovery_documents').select('trade_date,document,attempts').order('trade_date').order('document'),
+  db.from('market_recovery_dates').select('trade_date,status,step,reason,due_at,expires_at,cache_only').order('trade_date'),
+  db.from('market_recovery_documents').select('trade_date,document,attempts,cache_checks').order('trade_date').order('document'),
   db.from('market_feature_flags').select('enabled').eq('name','ngx_collection_enabled').single(),
  ]);
  if(run.error||dates.error||docs.error||flag.error||!run.data||!dates.data||!docs.data||!flag.data)throw Error('Recovery status unavailable');
  const first=dates.data.find(x=>x.status==='pending'||x.status==='running');
- return validateRecoveryProgress({runId:run.data.id,activated:Boolean(run.data.activated_at),total:3,done:dates.data.filter(x=>x.status==='verified').length,missing:dates.data.filter(x=>x.status==='missing'||x.status==='conflict').length,pending:dates.data.filter(x=>x.status==='pending'||x.status==='running').length,collectionEnabled:flag.data.enabled,nextDueAt:first?(first.status==='running'?first.expires_at:first.due_at):null,dates:dates.data.map(x=>({date:x.trade_date,status:x.status,step:x.step,reason:x.reason})),requests:docs.data.reduce((n,x)=>n+x.attempts,0),documents:docs.data.map(x=>({date:x.trade_date,kind:x.document,attempts:x.attempts}))});
+ return validateRecoveryProgress({runId:run.data.id,activated:Boolean(run.data.activated_at),total:3,done:dates.data.filter(x=>x.status==='verified').length,missing:dates.data.filter(x=>x.status==='missing'||x.status==='conflict').length,pending:dates.data.filter(x=>x.status==='pending'||x.status==='running').length,collectionEnabled:flag.data.enabled,nextDueAt:first?(first.status==='running'?first.expires_at:first.due_at):null,dates:dates.data.map(x=>({date:x.trade_date,status:x.status,step:x.step,reason:x.reason,cacheOnly:x.cache_only})),requests:docs.data.reduce((n,x)=>n+x.attempts,0),documents:docs.data.map(x=>({date:x.trade_date,kind:x.document,attempts:x.attempts,cacheChecks:x.cache_checks}))});
 }
 /** Exactly one claim and at most one outbound policy OR data request, never both.
  * Cached-only October 30 summary has no admission path. All writes use SQL fences.
@@ -48,7 +48,7 @@ export async function resumeHistoryRecovery(){
  const cached=async(url:string)=>{
   try{return await documentCacheReader.get(url);}
   catch(error){
-   if(error instanceof Error&&error.message==='Invalid cached document')throw Error(t.trade_date==='2026-10-30'&&url===officialSummaryUrl(t.trade_date)?'cached_summary_invalid':'invalid_document');
+   if(error instanceof Error&&error.message==='Invalid cached document')throw Error(t.cache_only?'cached_document_invalid':t.trade_date==='2026-10-30'&&url===officialSummaryUrl(t.trade_date)?'cached_summary_invalid':'invalid_document');
    throw new RecoveryBookkeepingError('Recovery cache read unavailable');
   }
  };
@@ -90,6 +90,8 @@ export async function resumeHistoryRecovery(){
   const url=t.trade_date==='2026-10-30'&&t.step==='summary'?officialSummaryUrl(t.trade_date):recoveryDocumentUrl(t.trade_date,t.step);
   let body:Uint8Array|undefined;
   body=(await cached(url))?.body;
+  if(t.cache_only&&body&&(url!==t.cache_claim_url||digest(body)!==t.cache_claim_sha256))throw Error('cached_document_invalid');
+  if(t.cache_only&&!body)throw Error('cached_document_invalid');
   if(!body){
    if(t.trade_date==='2026-10-30'&&t.step==='summary')throw Error('cached_summary_invalid');
    let policy:{ready:boolean;refreshed:boolean};
@@ -123,7 +125,7 @@ export async function resumeHistoryRecovery(){
   }
  }catch(error){
   if(error instanceof RecoveryBookkeepingError)throw error;
-  const reason=error instanceof Error&&['deferred','request_failed','invalid_document','identity_unresolved','historical_conflict','calendar_conflict','cached_summary_invalid'].includes(error.message)?error.message:'invalid_document';
-  await checkpoint({p_error:reason});
+  const reason=error instanceof Error&&['deferred','request_failed','invalid_document','identity_unresolved','historical_conflict','calendar_conflict','cached_summary_invalid','cached_document_invalid','attempts_exhausted'].includes(error.message)?error.message:'invalid_document';
+  await checkpoint({p_error:t.cache_only&&['invalid_document','identity_unresolved','cached_summary_invalid'].includes(reason)?'cached_document_invalid':reason});
  }
 }

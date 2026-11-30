@@ -10,13 +10,15 @@ create table public.market_recovery_dates(
  original_snapshot jsonb, status text not null default 'pending' check(status in('pending','running','verified','missing','conflict')),
  step text not null default 'summary' check(step in('summary','shares','import')),
  due_at timestamptz not null default clock_timestamp(), lease_token uuid, started_at timestamptz, expires_at timestamptz, source_revision bigint,
- summary_sha256 text, shares_sha256 text, identities jsonb, reason text,
+ summary_sha256 text, shares_sha256 text, identities jsonb, reason text, cache_only boolean not null default false, cache_claim_url text, cache_claim_sha256 text,
+ check(not cache_only or(cache_claim_url is not null and cache_claim_sha256 ~ '^[0-9a-f]{64}$')is true),
  check(summary_sha256 is null or summary_sha256 ~ '^[0-9a-f]{64}$'),check(shares_sha256 is null or shares_sha256 ~ '^[0-9a-f]{64}$'),
- check(reason is null or reason in('request_failed','invalid_document','identity_unresolved','historical_conflict','calendar_conflict','cached_summary_invalid','attempts_exhausted','policy_unavailable','deferred'))
+ check(reason is null or reason in('request_failed','invalid_document','identity_unresolved','historical_conflict','calendar_conflict','cached_summary_invalid','cached_document_invalid','attempts_exhausted','cache_validation_exhausted','policy_unavailable','deferred'))
 );
 create table public.market_recovery_documents(
  trade_date date not null references public.market_recovery_dates(trade_date), document text not null check(document in('summary','shares')),
  source_url text not null unique, attempts integer not null default 0 check(attempts between 0 and 3),
+ cache_checks integer not null default 0 check(cache_checks between 0 and 2),
  primary key(trade_date,document),
  check((trade_date=date '2026-10-30' and document='shares')or(trade_date in(date '2026-11-05',date '2026-11-09'))),
  check(source_url='https://doclib.ngxgroup.com/DownloadsContent/'||case document when 'summary' then 'DAILY%20SUMMARY%20FOR%20' else 'SHARES%20OUTSTANDING%20FOR%20' end||to_char(trade_date,'DD-MM-YYYY')||'.pdf')
@@ -60,8 +62,11 @@ begin
  if TG_TABLE_NAME='market_recovery_run'then
   if old.activated_at is not null or(new.id,new.version,new.singleton)is distinct from(old.id,old.version,old.singleton)then raise exception'Frozen recovery authorization';end if;
  elsif TG_TABLE_NAME='market_recovery_documents'then
-  if(new.trade_date,new.document,new.source_url)is distinct from(old.trade_date,old.document,old.source_url)or new.attempts<old.attempts then raise exception'Frozen recovery document';end if;
- elsif new.trade_date<>old.trade_date or(old.original_snapshot is not null and new.original_snapshot is distinct from old.original_snapshot)then raise exception'Frozen recovery target';end if;
+  if(new.trade_date,new.document,new.source_url)is distinct from(old.trade_date,old.document,old.source_url)or new.attempts<old.attempts or new.cache_checks<old.cache_checks then raise exception'Frozen recovery document';end if;
+ else
+  if new.trade_date<>old.trade_date or(old.original_snapshot is not null and new.original_snapshot is distinct from old.original_snapshot)then raise exception'Frozen recovery target';end if;
+  if old.status='running'and new.status='running'and new.lease_token=old.lease_token and(new.cache_only,new.cache_claim_url,new.cache_claim_sha256)is distinct from(old.cache_only,old.cache_claim_url,old.cache_claim_sha256)then raise exception'Frozen recovery claim capability';end if;
+ end if;
  return new;
 end $$;
 revoke all on function public.market_recovery_preserve_manifest() from public,anon,authenticated,service_role;
@@ -116,7 +121,7 @@ begin
 end $$;
 revoke all on function public.market_recovery_live(date,uuid) from public,anon,authenticated,service_role;
 create function public.market_recovery_claim()returns setof public.market_recovery_dates language plpgsql security definer set search_path=''as $$
-declare t public.market_recovery_dates; rev bigint; attempts integer;
+declare t public.market_recovery_dates; rev bigint; attempts integer; checks integer; cached_url text; cached_sha text; cache_mode boolean:=false; exhaustion text;
 begin
  select revision into rev from public.market_feature_flags where name='ngx_collection_enabled'and enabled for share;
  if not found then return;end if;
@@ -131,14 +136,23 @@ begin
   return;
  end if;
  if t.step in('summary','shares')then
-  select d.attempts into attempts from public.market_recovery_documents d where d.trade_date=t.trade_date and document=t.step;
+  select d.attempts,d.cache_checks,d.source_url into attempts,checks,cached_url from public.market_recovery_documents d where d.trade_date=t.trade_date and document=t.step for update;
   if attempts>=3 then
-   update public.market_recovery_dates set status='missing',reason='attempts_exhausted',lease_token=null where trade_date=t.trade_date;
-   insert into public.market_recovery_results(trade_date,authorization_id,status,reason)select t.trade_date,id,'missing','attempts_exhausted'from public.market_recovery_run on conflict do nothing;
-   return;
+   -- A final successful download can outlive a lost release/checkpoint reply.
+   -- Reuse only its fixed-URL stored body, with two lifetime cache-only claims;
+   -- these never replenish or grant a fourth outbound request.
+   exhaustion:=case when checks>=2 then 'cache_validation_exhausted'else 'attempts_exhausted'end;
+   select body_sha256 into cached_sha from public.market_document_cache where source_url=cached_url for share;
+   if checks>=2 or not found then
+    update public.market_recovery_dates set status='missing',reason=exhaustion,lease_token=null where trade_date=t.trade_date;
+    insert into public.market_recovery_results(trade_date,authorization_id,status,reason)select t.trade_date,id,'missing',exhaustion from public.market_recovery_run on conflict do nothing;
+    return;
+   end if;
+   update public.market_recovery_documents set cache_checks=cache_checks+1 where trade_date=t.trade_date and document=t.step;
+   cache_mode:=true;
   end if;
  end if;
- update public.market_recovery_dates set status='running',lease_token=gen_random_uuid(),started_at=clock_timestamp(),expires_at=clock_timestamp()+interval'90 seconds',source_revision=rev where trade_date=t.trade_date returning *into t;
+ update public.market_recovery_dates set status='running',lease_token=gen_random_uuid(),started_at=clock_timestamp(),expires_at=clock_timestamp()+interval'90 seconds',source_revision=rev,cache_only=cache_mode,cache_claim_url=case when cache_mode then cached_url else null end,cache_claim_sha256=case when cache_mode then cached_sha else null end where trade_date=t.trade_date returning *into t;
  return next t;
 end $$;
 revoke all on function public.market_recovery_claim() from public,anon,authenticated;
@@ -147,7 +161,7 @@ create function public.market_recovery_begin_request(p_date date,p_token uuid)re
 declare t public.market_recovery_dates; permit uuid;
 begin
  t:=public.market_recovery_live(p_date,p_token);
- if t.step not in('summary','shares')or not exists(select 1 from public.market_recovery_documents where trade_date=p_date and document=t.step and attempts<3)then return null;end if;
+ if t.cache_only or t.step not in('summary','shares')or not exists(select 1 from public.market_recovery_documents where trade_date=p_date and document=t.step and attempts<3)then return null;end if;
  insert into public.market_ngx_request_permits(trade_date,slot,lease_token,expires_at,history_step)values(p_date,'recovery',p_token,least(t.expires_at,t.started_at+interval'90 seconds'),t.step)returning id into permit;
  return permit;
 end $$;
@@ -173,7 +187,7 @@ begin
  select *into p from public.market_ngx_request_permits where id=p_token and not stopping and requests_made=0 and expires_at>now_at;
  if not found then return null;end if;
  begin t:=public.market_recovery_live(p.trade_date,p.lease_token);exception when raise_exception then return null;end;
- if p.history_step is distinct from t.step then return null;end if;
+ if t.cache_only or p.history_step is distinct from t.step then return null;end if;
  if p.policy_date is distinct from(now_at at time zone'Africa/Lagos')::date or not exists(select 1 from public.market_recovery_documents where trade_date=p.trade_date and document=t.step and source_url=p.policy_url and attempts<3)then return null;end if;
  perform 1 from public.market_ngx_policy_jobs j join public.market_ngx_policy_urls u on u.policy_date=j.policy_date and u.body_sha256=j.body_sha256 where j.policy_date=p.policy_date and j.status='ready'and j.body_sha256=p.policy_sha256 and u.source_url=p.policy_url and u.allowed for share of j,u;
  if not found or(select count(*) from public.market_recovery_attempts)>=15 then return null;end if;
@@ -221,14 +235,31 @@ revoke all on function public.market_put_ngx_document(uuid,text,text,text,text,t
 grant execute on function public.market_put_ngx_document(uuid,text,text,text,text,text) to service_role;
 
 create function public.market_recovery_checkpoint(p_date date,p_token uuid,p_sha text default null,p_identities jsonb default null,p_error text default null)returns boolean language plpgsql security definer set search_path=''as $$
-declare t public.market_recovery_dates; url text; n integer; due timestamptz; terminal boolean;
+declare t public.market_recovery_dates; url text; n integer; due timestamptz; terminal boolean; cached_row public.market_document_cache; calendar_row public.market_calendar;
 begin
  t:=public.market_recovery_live(p_date,p_token);
+ if t.cache_only then
+  select *into calendar_row from public.market_calendar where market='NGX'and calendar_date=p_date for share;
+  if not found or not calendar_row.is_trading_day or not exists(select 1 from public.market_recovery_run where calendar_snapshot @>jsonb_build_array(to_jsonb(calendar_row)))then
+   p_error:='calendar_conflict';
+  elsif p_error is null then
+   -- SHA-256 is the cached byte-version identity; retain the selected row lock
+   -- through checkpoint so a replacement cannot race verified progression.
+   select *into cached_row from public.market_document_cache where source_url=t.cache_claim_url for share;
+   if not found or cached_row.body_sha256 is distinct from t.cache_claim_sha256 or p_sha is distinct from t.cache_claim_sha256 or not exists(select 1 from public.market_recovery_documents where trade_date=p_date and document=t.step and source_url=t.cache_claim_url)then
+    p_error:='cached_document_invalid';
+   else
+    begin
+     if pg_catalog.encode(pg_catalog.sha256(pg_catalog.decode(cached_row.body_base64,'base64')),'hex')is distinct from t.cache_claim_sha256 then p_error:='cached_document_invalid';end if;
+    exception when data_exception then p_error:='cached_document_invalid';end;
+   end if;
+  end if;
+ end if;
  select greatest(clock_timestamp(),coalesce(last_started_at+interval'10 seconds',clock_timestamp()),coalesce(cooldown_until,clock_timestamp()))into due from public.market_ngx_request_clock where singleton;
  if p_error is not null then
-  if p_error not in('deferred','policy_unavailable','request_failed','invalid_document','identity_unresolved','historical_conflict','calendar_conflict','cached_summary_invalid')then raise exception'Invalid recovery reason';end if;
+  if p_error not in('deferred','policy_unavailable','request_failed','invalid_document','identity_unresolved','historical_conflict','calendar_conflict','cached_summary_invalid','cached_document_invalid','attempts_exhausted')then raise exception'Invalid recovery reason';end if;
   select attempts into n from public.market_recovery_documents where trade_date=p_date and document=t.step;
-  terminal:=p_error in('invalid_document','identity_unresolved','historical_conflict','calendar_conflict','cached_summary_invalid')or(p_error='request_failed'and n>=3);
+  terminal:=p_error in('invalid_document','identity_unresolved','historical_conflict','calendar_conflict','cached_summary_invalid','cached_document_invalid','attempts_exhausted')or(p_error='request_failed'and n>=3);
   update public.market_recovery_dates set status=case when terminal then case when p_error='historical_conflict'then'conflict'else'missing'end else'pending'end,reason=p_error,lease_token=null,due_at=greatest(due,clock_timestamp()+make_interval(secs=>case when p_error='request_failed'then power(2,coalesce(n,0))::integer*10 when p_error='policy_unavailable'then 300 else 0 end))where trade_date=p_date;
   if terminal then
    insert into public.market_recovery_results(trade_date,authorization_id,status,reason,summary_sha256,shares_sha256)select p_date,id,case when p_error='historical_conflict'then'conflict'else'missing'end,p_error,t.summary_sha256,t.shares_sha256 from public.market_recovery_run;
@@ -239,7 +270,7 @@ begin
   if t.step not in('summary','shares')or p_sha is null or not exists(select 1 from public.market_document_cache where source_url=url and body_sha256=p_sha and pg_catalog.encode(pg_catalog.sha256(pg_catalog.decode(body_base64,'base64')),'hex')=p_sha)then raise exception'Recovery evidence missing';end if;
   if p_date='2026-10-30'and t.step='summary'and(p_sha<>'1014221e9edd35527d1cdf804aaa081b14adad2b1e0d5b595a457f50c8ed680c'or not exists(select 1 from public.market_document_cache where source_url=url and octet_length(pg_catalog.decode(body_base64,'base64'))=77209))then raise exception'Cached summary invalid';end if;
   if t.step='shares'and(jsonb_typeof(p_identities)is distinct from'array'or jsonb_array_length(p_identities)not between 1 and 2000 or jsonb_array_length(p_identities)<>(select count(distinct x->>'symbol') from jsonb_array_elements(p_identities)x)or jsonb_array_length(p_identities)<>(select count(distinct x->>'name') from jsonb_array_elements(p_identities)x))then raise exception'Identity proof invalid';end if;
-  update public.market_recovery_dates set summary_sha256=case when step='summary'then p_sha else summary_sha256 end,shares_sha256=case when step='shares'then p_sha else shares_sha256 end,identities=case when step='shares'then p_identities else identities end,step=case when step='summary'then'shares'else'import'end,status='pending',due_at=due,lease_token=null,reason=null where trade_date=p_date;
+  update public.market_recovery_dates set summary_sha256=case when step='summary'then p_sha else summary_sha256 end,shares_sha256=case when step='shares'then p_sha else shares_sha256 end,identities=case when step='shares'then p_identities else identities end,step=case when step='summary'then'shares'else'import'end,status='pending',due_at=due,lease_token=null,reason=null,cache_only=false,cache_claim_url=null,cache_claim_sha256=null where trade_date=p_date;
  end if;
  if t.expires_at<=clock_timestamp()then raise exception'Recovery checkpoint expired';end if;
  return true;
