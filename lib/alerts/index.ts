@@ -3,7 +3,7 @@ import { adminClient } from '@/lib/auth/supabase';
 import { requireOwner, requireUser } from '@/lib/auth/session';
 
 export type AlertKind = 'price_import_failed' | 'llm_cap' | 'auth_anomaly' | 'job_failed' | 'protection_unavailable';
-export type AlertEvent = { kind: AlertKind; detail: string };
+export type AlertEvent = { kind: AlertKind; detail: string; dedupeKey?:string };
 export type StoredAlert = AlertEvent & { id: string; created_at: string; acknowledged_at: string | null; resolved_at?: string | null };
 export interface AlertSink { send(event: AlertEvent): Promise<boolean> }
 
@@ -16,6 +16,13 @@ export const inAppAlertSink: AlertSink = {
       console.error('Operational alert rejected'); return false;
     }
     try {
+      if(event.dedupeKey!==undefined){
+        const key=typeof event.dedupeKey==='string'?event.dedupeKey.match(/^sector-classification:(\d{4}-\d{2}-\d{2}):([0-9a-f]{64}):ngx-official-sections-v1$/):null;
+        if(event.kind!=='job_failed'||!key||!Number.isFinite(Date.parse(key[1]+'T00:00:00Z'))||new Date(key[1]+'T00:00:00Z').toISOString().slice(0,10)!==key[1]){console.error('Operational alert rejected');return false;}
+        const {data,error}=await adminClient().rpc('market_record_sector_failure',{p_date:key[1],p_sha:key[2]});
+        if(error||data!==true){console.error('Operational alert persistence failed');return false;}
+        return true;
+      }
       const { error } = await adminClient().from('app_operational_alerts').insert({ kind: event.kind, detail: event.detail.trim() });
       if (error) { console.error('Operational alert persistence failed'); return false; }
       return true;

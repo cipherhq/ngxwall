@@ -1,6 +1,6 @@
 import { Card, PageHeading } from '@/components/market-ui';
 import { requireOwner } from '@/lib/auth/session';
-import { uploadPrices } from './actions';
+import { uploadPrices,refreshRecordedSectors } from './actions';
 import Link from 'next/link';
 import { manualImportWindowOpen } from '@/lib/market/manual-eod';
 
@@ -12,6 +12,7 @@ export default async function MarketImport({searchParams}:{searchParams:Promise<
   return <><PageHeading eyebrow="MARKET DATA" title="Import closing prices" description="Upload an NGX end-of-day CSV when the official import is unavailable."/>
     {manualImportWindowOpen() && <Card title="Authorized manual import" kicker="Owner only"><p>Run the authorized November 27 end-of-day import. Friday&apos;s existing attempt limit applies.</p><form action="/api/internal/ngx-eod/manual" method="post"><button type="submit">Run authorized Friday import</button></form></Card>}
     <p><Link href="/market-import/history">Historical closing-price backfill</Link></p>
+    <Card title="Recorded sectors" kicker="Owner only"><p className="filter-hint">Apply exact sector sections from the latest verified cached NGX report. No download or price change occurs. Unmapped sections remain Unclassified.</p>{status==='sectors-ready'&&<p role="status">Recorded sector evidence is up to date.</p>}{status==='sectors-error'&&<p role="alert">Sector update could not be confirmed. Refresh this page to check the recorded source evidence.</p>}<form action={refreshRecordedSectors}><button type="submit">Refresh recorded sectors</button></form></Card>
     <Card title="CSV upload" kicker="Owner only"><p className="filter-hint">Use an official NGX price-list source. Files must be UTF-8 CSV, no larger than 900 KB (900,000 bytes), with this header:</p><p className="csv-header"><code>symbol,name,sector,market,currency,trade_date,close,open,high,low,volume,change_pct,market_cap</code></p><p><Link href="/market-setup">Market setup and trading holidays</Link></p>
       {status === 'error' && <p role="alert" className="form-status">Import failed. Check the CSV and source URL, then try again.</p>}
       {status === 'success' && imported !== null && <p role="status" className="form-status">Imported {imported} price {imported === 1 ? 'record' : 'records'}.</p>}

@@ -75,3 +75,12 @@ test('disabled collection or flag lookup failure never runs a job',async()=>{
   assert.equal(result.status,flag.error?503:204);assert.equal(calls,0);assert.equal(events.length,0);
  }
 });
+
+test('classification alert keys use only the narrow deduplicating RPC and reject invalid scope or dates',async()=>{
+ const calls=[],errors=[];let fail=false;
+ const alerts=load('lib/alerts/index.ts',{'server-only':{},'@/lib/auth/session':{},'@/lib/auth/supabase':{adminClient:()=>({rpc:async(name,args)=>{calls.push({name,args});return{data:true,error:fail?{message:'private raw failure'}:null};},from:()=>{throw Error('Dedupe must not use a raw insert');}})}},{console:{error:x=>errors.push(x)}});
+ const event={kind:'job_failed',detail:'Closing prices were saved, but the sector update could not be confirmed.',dedupeKey:'sector-classification:2026-11-30:'+ 'a'.repeat(64)+':ngx-official-sections-v1'};
+ assert.equal(await alerts.emitAlert(event),true);assert.equal(calls[0].name,'market_record_sector_failure');assert.equal(calls[0].args.p_date,'2026-11-30');assert.equal(calls[0].args.p_sha,'a'.repeat(64));
+ for(const e of[{...event,kind:'price_import_failed'},{...event,dedupeKey:event.dedupeKey.replace('2026-11-30','2026-02-30')},{...event,dedupeKey:'untrusted'},{...event,dedupeKey:3}])assert.equal(await alerts.emitAlert(e),false);
+ assert.equal(calls.length,1);fail=true;assert.equal(await alerts.emitAlert(event),false);assert.doesNotMatch(errors.join(' '),/private raw failure/);
+});

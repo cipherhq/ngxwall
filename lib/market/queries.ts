@@ -12,6 +12,7 @@ export type PublicPrice = {
   symbol: string;
   name: string;
   sector: string | null;
+  sectorEvidence?:{date:string;url:string;sha:string;version:string}|null;
   market: string;
   currency: string;
   price: number;
@@ -61,7 +62,7 @@ export async function readMarketForJob(today:string):Promise<PublicMarket> {
   const db=adminClient();
   const since = new Date(`${today}T00:00:00Z`); since.setUTCDate(since.getUTCDate() - 32);
   const [instruments, prices, calendar, importRun] = await Promise.all([
-    fetchCompletePages((start,end)=>db.from('market_instruments').select('market,symbol,currency,name,sector',{count:'exact'}).eq('market','NGX').order('symbol').range(start,end),{maxRows:2000}),
+    fetchCompletePages((start,end)=>db.from('market_instruments').select('market,symbol,currency,name,sector,sector_report_date,sector_source_url,sector_source_sha256,sector_mapping_version',{count:'exact'}).eq('market','NGX').order('symbol').range(start,end),{maxRows:2000}),
     fetchCompletePages((start,end)=>db.rpc('market_eod_summary',{p_today:today},{count:'exact'}).order('symbol').range(start,end),{maxRows:2000}),
     fetchCompletePages((start,end)=>db.from('market_calendar').select('calendar_date,is_trading_day',{count:'exact'}).eq('market','NGX').gte('calendar_date',since.toISOString().slice(0,10)).lte('calendar_date',today).order('calendar_date').range(start,end),{maxRows:40}),
     db.from('market_import_runs').select('status').eq('market','NGX').order('observed_at',{ascending:false}).limit(1),
@@ -75,7 +76,7 @@ export async function readMarketForJob(today:string):Promise<PublicMarket> {
     const item = metadata.get(row.symbol); const price = decimal(row.close);
     if (!item || item.currency !== 'NGN' || row.currency !== 'NGN' || !price || price <= 0 || !/^\d{4}-\d{2}-\d{2}$/.test(row.trade_date)) continue;
     seen.add(row.symbol);
-    projected.push({ symbol: item.symbol, name: item.name, sector: item.sector, market: 'NGX', currency: 'NGN', price,
+    projected.push({ symbol: item.symbol, name: item.name, sector: item.sector, sectorEvidence:typeof item.sector_report_date==='string'&&typeof item.sector_source_url==='string'&&item.sector_source_url===`https://doclib.ngxgroup.com/DownloadsContent/DAILY%20SUMMARY%20FOR%20${item.sector_report_date.slice(8,10)}-${item.sector_report_date.slice(5,7)}-${item.sector_report_date.slice(0,4)}.pdf`&&/^[0-9a-f]{64}$/.test(item.sector_source_sha256)&&item.sector_mapping_version==='ngx-official-sections-v1'?{date:item.sector_report_date,url:item.sector_source_url,sha:item.sector_source_sha256,version:item.sector_mapping_version}:null, market: 'NGX', currency: 'NGN', price,
     changePct: decimal(row.change_pct), volume: decimal(row.volume), marketCap: decimal(row.market_cap),
     avgVolume20: decimal(row.avg_volume20),
     momentum20Pct: decimal(row.momentum20_pct),

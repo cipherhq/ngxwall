@@ -7,14 +7,14 @@ export type SignalEvidence={articleId:string;clusterId:string;headline:string;pu
 export type SignalLevels={entry:number;stop:number;target1:number;target2:number;rulesRevision:number};
 export type SignalCheck={label:string;status:'pass'|'fail'|'unknown';detail:string};
 export type Fundamental={pe:number;dividendYield:number;asOf:string;sourceUrl:string;recordedAt:string;id:string};
-export type StockSignal={symbol:string;name:string;sector:string|null;market:string;currency:string;price:number|null;volume:number|null;tradeDate:string;stale:boolean;score:number|null;coverage:number;components:SignalComponent[];evidence:SignalEvidence[];levels:SignalLevels|null;checklist:SignalCheck[];policyVersion:string;asOf:string;reasons:string[];avgDailyValue:number|null;avgVolume20:number|null;momentum20Pct:number|null;liquid:boolean|null;sentiment:'positive'|'negative'|'neutral'|null;pe:number|null;dividendYield:number|null;fundamental:Fundamental|null};
+export type StockSignal={symbol:string;name:string;sector:string|null;sectorEvidence?:{date:string;url:string;sha:string;version:string}|null;market:string;currency:string;price:number|null;volume:number|null;tradeDate:string;stale:boolean;score:number|null;coverage:number;components:SignalComponent[];evidence:SignalEvidence[];levels:SignalLevels|null;checklist:SignalCheck[];policyVersion:string;asOf:string;reasons:string[];avgDailyValue:number|null;avgVolume20:number|null;momentum20Pct:number|null;liquid:boolean|null;sentiment:'positive'|'negative'|'neutral'|null;pe:number|null;dividendYield:number|null;fundamental:Fundamental|null};
 export type CalendarRow={calendar_date:string;is_trading_day:boolean};
 export type PriceHistory={market:string;symbol:string;currency:string;trade_date:string;close:string|number;volume:string|number|null};
 export type FundamentalRow={id:string;market:string;symbol:string;currency:string;as_of:string;created_at:string;pe:string|number;dividend_yield:string|number;source_url:string};
 export type SignalSource={id:string;name:string;publisher_group:string;independence_verified:boolean;source_type:string};
 export type SignalArticle={id:string;market?:string;currency?:string;source_id:string;cluster_id:string;headline:string;url:string;published_at:string};
 export type StoredSignalTag={id:string;article_id:string;created_at:string;sentiment:number|string;impact:number;horizon:number;confidence:number|string;tickers:Array<{symbol:string;direction:'up'|'down'|'neutral'}>};
-export type SignalInput={symbol:string;name:string;sector:string|null;market:string;currency:string;price:number;tradeDate:string;stale:boolean;volume:number|null};
+export type SignalInput={symbol:string;name:string;sector:string|null;sectorEvidence?:{date:string;url:string;sha:string;version:string}|null;market:string;currency:string;price:number;tradeDate:string;stale:boolean;volume:number|null};
 export function isValidSignalTag(value:unknown):boolean;
 export function safeEvidenceUrl(value:unknown):string|null;
 export function averageDailyValue20(tradeDate:string,calendar:CalendarRow[],rows:PriceHistory[]):number|null;
