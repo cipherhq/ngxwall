@@ -8,6 +8,6 @@ export function costMicro(price:Price,input:number,output:number,cached?:number,
 export function config(env:NodeJS.ProcessEnv,now?:Date):{provider:'openai'|'anthropic';model:string;key:string;price:Price}|null;
 export function validateTag(value:unknown,articleId:string,symbols:Set<string>,sectors:Set<string>):Tag;
 export type PromptArticle={id:string;headline:string;excerpt:string|null;source_name:string;source_type:string;published_at:string;context_id?:string|null};
-export function makePrompt(article:PromptArticle,instruments:Array<{symbol:string;name:string}>):{system:string;user:string};
+export function makePrompt(article:PromptArticle,instruments:Array<{symbol:string;name:string}>,referenceMetadata?:{as_of:string;body_sha256:string;fingerprint:string}):{system:string;user:string};
 
 export const reportConfig:typeof config;

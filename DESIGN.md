@@ -75,3 +75,8 @@ The private Wall's six compact cells expose actual observation/reference dates, 
 ### Saved official-index recovery
 
 A failed official-source rollout is selectively stopped while healthy official sources and normal price policy controls remain available. The owner may explicitly process the exact saved document from the original spent index-bootstrap request through an offline-only, revision-fenced action with an immutable provenance audit. It adds no provider request or allowance, never rewrites the failed original bootstrap, and never resumes collection automatically. Source-check time stays distinct from offline observation verification. NBS research data is not a production source result; a failed day waits for a later normal daily allowance. Repeated Wall/Market setup reads perform no business writes. See `specs/official-strip-recovery.md` for the independently approved recovery fences and release criteria.
+
+
+### Automatic tagging reference readiness
+
+The tagging company reference is the complete latest verified NGX session universe, with explicit as-of date and canonical identity proof. Historical instruments remain stored without being treated as currently listed. Duplicate normalized names/aliases within that complete current list still block paid admission. Prompt and output validation use the admitted frozen reference. Reference failures have a redacted in-app readiness episode; valid preflight resolves only that episode. Article priority, one-call dispatch, pricing and the shared $3 WAT cap remain unchanged.

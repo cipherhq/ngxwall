@@ -1,0 +1,67 @@
+-- Disposable database only; all synthetic fixtures roll back.
+begin;
+do $$begin if current_database()not like'%disposable%'then raise exception 'Disposable database required';end if;end$$;
+create function pg_temp.ref_assert(ok boolean,message text)returns void language plpgsql as $$begin if ok is distinct from true then raise exception '%',message;end if;end$$;
+insert into public.market_instruments(market,symbol,currency,name)values('NGX','CURRREF','NGN','Synthetic Shared Name PLC'),('NGX','OLDREF','NGN','Synthetic Shared Name PLC');
+insert into public.market_eod_prices(market,symbol,currency,trade_date,close,volume,source_url)values('NGX','CURRREF','NGN','2026-11-30',10,100,'https://doclib.ngxgroup.com/DownloadsContent/DAILY%20SUMMARY%20FOR%2030-11-2026.pdf');
+insert into public.market_verified_sessions(trade_date,source_url,body_sha256,row_count,identities)values('2026-11-30','https://doclib.ngxgroup.com/DownloadsContent/DAILY%20SUMMARY%20FOR%2030-11-2026.pdf',repeat('a',64),1,'[{"symbol":"CURRREF","name":"Synthetic Shared Name PLC"}]');
+create temporary table ref_saved as select public.news_tag_current_reference()as proof;
+grant select on ref_saved to service_role;
+set local role service_role;
+select pg_temp.ref_assert((select proof->>'row_count'='1'and proof->'instruments'->0->>'symbol'='CURRREF'from ref_saved),'Current list incomplete or historical row guessed');
+select pg_temp.ref_assert((select count(*)=2 from public.market_instruments where symbol in('CURRREF','OLDREF')),'Historical identity lost');
+select public.news_tag_reference_readiness('reference_ambiguous');
+select public.news_tag_reference_readiness('reference_ambiguous');
+select pg_temp.ref_assert((select count(*)=1 from public.news_tag_reference_incidents where resolved_at is null),'Repeated failure did not dedupe');
+reset role;
+insert into public.app_operational_alerts(kind,detail)values('llm_cap','Synthetic unrelated cap'),('auth_anomaly','Synthetic unrelated auth');
+set local role service_role;
+select pg_temp.ref_assert(public.news_tag_reference_readiness(null,(select proof from ref_saved)),'Valid preflight failed');
+select pg_temp.ref_assert((select count(*)=1 from public.news_tag_reference_incidents where resolved_at is not null),'Reference episode not resolved');
+reset role;
+select pg_temp.ref_assert((select count(*)=2 from public.app_operational_alerts where detail like'Synthetic unrelated%'and resolved_at is null),'Unrelated alert resolved');
+savepoint ref_mutation;
+update public.market_verified_sessions set row_count=2 where trade_date='2026-11-30';
+select pg_temp.ref_assert(public.news_tag_current_reference()is null,'Incomplete session accepted');
+rollback to ref_mutation;
+update public.market_verified_sessions set identities='[{"symbol":"OTHER","name":"Synthetic Shared Name PLC"}]'where trade_date='2026-11-30';
+select pg_temp.ref_assert(public.news_tag_current_reference()is null,'Same-count wrong identity set accepted');
+rollback to ref_mutation;
+insert into public.market_verified_sessions(trade_date,source_url,body_sha256,row_count,identities)values('2026-12-01','https://doclib.ngxgroup.com/DownloadsContent/DAILY%20SUMMARY%20FOR%2001-12-2026.pdf',repeat('b',64),1,'[]');
+select pg_temp.ref_assert(public.news_tag_current_reference()is null,'Future session accepted');
+rollback to ref_mutation;
+-- Count equality alone must not admit a canonical name mismatch.
+update public.market_instruments set name='Different canonical name'where symbol='CURRREF';
+set local role service_role;
+select pg_temp.ref_assert(public.news_tag_current_reference()is null,'Conflicting current name accepted');
+select pg_temp.ref_assert(not public.news_tag_reference_readiness(null,(select proof from ref_saved)),'Stale proof cleared incident');
+reset role;
+do $$begin
+ begin perform public.llm_reserve_quality('82000000-0000-4000-8000-000000000001','anthropic','claude-haiku-5-5','2026-11-29-claude55','rss-context-v2',null,(select proof from ref_saved));exception when sqlstate'PXR01'then return;end;
+ raise exception 'Changed reference admission accepted';end$$;
+select pg_temp.ref_assert((select count(*)=0 from public.llm_reservations),'Invalid reference created reservation');
+select pg_temp.ref_assert((select count(*)=0 from public.news_tag_policy_attempts),'Invalid reference consumed attempt');
+update public.market_instruments set name='Synthetic Shared Name PLC'where symbol='CURRREF';
+insert into auth.users(id)values('81000000-0000-4000-8000-000000000001');
+insert into public.app_allowlist(user_id,email,role,status)values('81000000-0000-4000-8000-000000000001','reference-owner@synthetic.test','owner','active');
+insert into public.news_clusters(id,headline,normalized_headline,first_published_at,latest_published_at)values('83000000-0000-4000-8000-000000000001','Synthetic reference','synthetic reference',now(),now());
+insert into public.news_articles(id,source_id,cluster_id,headline,url,published_at,item_key,first_seen_at)values('82000000-0000-4000-8000-000000000001','punch','83000000-0000-4000-8000-000000000001','Synthetic reference','https://punchng.com/synthetic-reference',now()-interval'1 minute',repeat('f',64),now()-interval'1 minute');
+select public.news_start_quality_pass('81000000-0000-4000-8000-000000000001');
+set local role service_role;
+do $$begin begin perform public.llm_reserve_quality('82000000-0000-4000-8000-000000000001','anthropic','claude-haiku-5-5','2026-11-29-claude55','rss-context-v2',null);exception when insufficient_privilege then return;end;raise exception 'Worker called unguarded financial core';end$$;
+select pg_temp.ref_assert(public.llm_reserve_quality('82000000-0000-4000-8000-000000000001','anthropic','claude-haiku-5-5','2026-11-29-claude55','rss-context-v2',null,(select proof from ref_saved))is not null,'Valid reference admission failed');
+reset role;
+select pg_temp.ref_assert((select tag_reference=(select proof from ref_saved)and maximum_micro=504000 from public.llm_reservations where article_id='82000000-0000-4000-8000-000000000001'),'Reference or original max charge not pinned');
+insert into public.llm_reservations(article_id,wat_day,provider,model,pricing_version,maximum_micro,state)
+ select article_id,wat_day,provider,model,pricing_version,maximum_micro,'settled'from public.llm_reservations where article_id='82000000-0000-4000-8000-000000000001';
+select pg_temp.ref_assert((select count(*)=1 from public.llm_reservations where tag_reference is null),'Legacy null metadata changed or transaction context leaked');
+do $$begin begin update public.llm_reservations set tag_reference=(select proof from ref_saved)where tag_reference is null;exception when raise_exception then return;end;raise exception 'Old null metadata backfill accepted';end$$;
+update public.market_instruments set name='Later registry name'where symbol='CURRREF';
+select pg_temp.ref_assert((select tag_reference=(select proof from ref_saved)from public.llm_reservations where article_id='82000000-0000-4000-8000-000000000001'and tag_reference is not null),'Admitted reference followed later registry');
+do $$begin
+ begin update public.llm_reservations set tag_reference='{}';exception when raise_exception then return;end;raise exception 'Admitted reference mutation accepted';end$$;
+select pg_temp.ref_assert(not has_function_privilege('service_role','public.llm_reserve_quality(uuid,text,text,text,text,uuid)','execute'),'Financial core remains worker bypass');
+select pg_temp.ref_assert((select not bool_or(has_function_privilege(r.rolname,p.oid,'execute'))from pg_roles r cross join pg_proc p where r.rolname in('anon','authenticated','ai_proposer','auto_approver')and p.oid in('public.news_tag_current_reference()'::regprocedure,'public.news_tag_reference_readiness(text,jsonb)'::regprocedure,'public.llm_reserve_quality(uuid,text,text,text,text,uuid,jsonb)'::regprocedure)),'Browser or AI RPC exposure');
+select pg_temp.ref_assert((select relrowsecurity from pg_class where oid='public.news_tag_reference_incidents'::regclass),'Incident RLS absent');
+select pg_temp.ref_assert((select not bool_or(has_table_privilege(r.rolname,'public.news_tag_reference_incidents','select,insert,update,delete,truncate'))from pg_roles r where r.rolname in('anon','authenticated','ai_proposer','auto_approver')),'Incident raw access');
+rollback;
