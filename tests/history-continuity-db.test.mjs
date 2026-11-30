@@ -120,6 +120,32 @@ test('a recovered date cannot resolve the run notice while any other frozen date
  }finally{f.close();}}
 });
 
+function prepareFinalVerifiedSkip(f,remainingStatus=null){
+ sql(`insert into public.market_history_targets(trade_date,run_id,status)values('2026-09-07','${run}','pending');insert into public.app_operational_alerts(kind,detail)values('llm_cap','Synthetic unrelated cap notice.');`,f.env);
+ assert.equal(service(f.recover(),f.env),'t');const c=f.claim();assert.equal(service(f.commit(c.lease_token),f.env),'2');
+ assert.equal(sql('select resolved_at is null from public.app_operational_alerts where market_history_run_id is not null',f.env),'t');
+ sql(`insert into public.market_eod_prices(market,symbol,trade_date,currency,close,source_url)values('NGX','SYNTHETIC','2026-09-07','NGN',10,${q(urls('2026-09-07').summary)});insert into public.market_verified_sessions(trade_date,source_url,body_sha256,row_count,identities)values('2026-09-07',${q(urls('2026-09-07').summary)},${q(sha)},1,'[{"symbol":"SYNTHETIC","name":"SYNTHETIC PLC"}]');`,f.env);
+ if(remainingStatus)sql(`insert into public.market_history_targets(trade_date,run_id,status,lease_token,started_at,expires_at)values('2026-09-08','${run}',${q(remainingStatus)},'43000000-0000-4000-8000-000000000005',now()-interval'2 minutes',now()-interval'1 second')`,f.env);
+}
+
+test('the final direct verified skip resolves only its completed run notice and retains the original alert and recovery audit',{skip:!enabled},()=>{
+ const f=fixture({missing:true});try{
+  prepareFinalVerifiedSkip(f);const before=sql("select id||'|'||detail||'|'||created_at from public.app_operational_alerts where market_history_run_id is not null",f.env);
+  assert.equal(f.claim(),null);assert.equal(sql("select status||'|'||row_count from public.market_history_targets where trade_date='2026-09-07'",f.env),'skipped|1');
+  assert.equal(sql("select count(*)from public.market_history_targets where run_id='"+run+"'and status not in('loaded','skipped')",f.env),'0');
+  assert.equal(sql('select resolved_at is not null from public.app_operational_alerts where market_history_run_id is not null',f.env),'t');
+  assert.equal(sql("select id||'|'||detail||'|'||created_at from public.app_operational_alerts where market_history_run_id is not null",f.env),before);
+  assert.equal(sql("select resolved_at is null from public.app_operational_alerts where detail='Synthetic unrelated cap notice.'",f.env),'t');assert.equal(sql('select count(*)from public.market_history_identity_recoveries',f.env),'1');
+ }finally{f.close();}
+});
+
+test('a direct verified skip does not resolve its run notice while any target is pending, missing or an expired running claim',{skip:!enabled},()=>{
+ for(const status of ['pending','missing','running']){const f=fixture({missing:true});try{
+  prepareFinalVerifiedSkip(f,status);assert.equal(f.claim(),null);assert.equal(sql("select status from public.market_history_targets where trade_date='2026-09-07'",f.env),'skipped');
+  assert.equal(sql('select resolved_at is null from public.app_operational_alerts where market_history_run_id is not null',f.env),'t');assert.equal(sql('select count(*)from public.market_history_identity_recoveries',f.env),'1');
+ }finally{f.close();}}
+});
+
 test('claim versus older recovery uses one ordering lock and a fresh post-lock target snapshot in both queue orders',{skip:!enabled},async()=>{
  for(const first of ['claim','recover']){const f=fixture({missing:true});let barrier;try{
   sql(`insert into public.market_history_targets(trade_date,run_id,status)values('2026-09-07','${run}','pending')`,f.env);

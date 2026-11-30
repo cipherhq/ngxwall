@@ -69,7 +69,11 @@ begin
  -- Complete proof was created atomically with exact price set; never count rows
  -- or rely on a prior success banner/cache entry to infer completeness.
  if exists(select 1 from public.market_verified_sessions v where v.trade_date=t.trade_date and v.row_count=(select count(*) from public.market_eod_prices p where p.market='NGX' and p.trade_date=t.trade_date)) then
-  update public.market_history_targets set status='skipped',row_count=(select row_count from public.market_verified_sessions where trade_date=t.trade_date),lease_token=null where trade_date=t.trade_date; return;
+  update public.market_history_targets set status='skipped',row_count=(select row_count from public.market_verified_sessions where trade_date=t.trade_date),lease_token=null where trade_date=t.trade_date;
+  if not exists(select 1 from public.market_history_targets where run_id=t.run_id and status not in ('loaded','skipped')) then
+   update public.app_operational_alerts set resolved_at=coalesce(resolved_at,clock_timestamp()) where market_history_run_id=t.run_id;
+  end if;
+  return;
  end if;
  if (t.step='summary' and t.summary_attempts>=3) or (t.step='shares' and t.shares_attempts>=3) then
   update public.market_history_targets set status='missing',reason='attempts_exhausted',lease_token=null where trade_date=t.trade_date; insert into public.app_operational_alerts(kind,detail,market_history_run_id) values('job_failed','Historical NGX imports need owner review. Check history operations and the missing-date CSV fallback.',t.run_id) on conflict(market_history_run_id) do nothing; return;
