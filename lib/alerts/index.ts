@@ -74,3 +74,11 @@ export async function getWallOperationalAlert(): Promise<{active: boolean | null
     return {active:null,detail:null};
   }
 }
+
+export type TagReferenceReason='reference_unavailable'|'reference_incomplete'|'reference_ambiguous'|'reference_oversized'|'reference_changed';
+/** Job-command interface only. No reader may open or resolve an episode. */
+export async function recordTagReferenceReadiness(reason:TagReferenceReason|null,reference:unknown=null):Promise<boolean>{
+ if(reason!==null&&!['reference_unavailable','reference_incomplete','reference_ambiguous','reference_oversized','reference_changed'].includes(reason))return false;
+ try{const {data,error}=await adminClient().rpc('news_tag_reference_readiness',{p_reason:reason,p_reference:reference});if(error){console.error('Tag reference diagnostic unavailable');return false;}return data===true;}
+ catch{console.error('Tag reference diagnostic unavailable');return false;}
+}

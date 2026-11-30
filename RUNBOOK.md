@@ -221,3 +221,10 @@ Complete scores and research levels still require all five original weighted inp
 
 
 Classification errors use the existing in-app `job_failed` alert channel. The notice says the sector update could not be confirmed while closing prices were saved; it never includes raw source/model/database error text. Its unique key is the verified report date, summary body hash and mapping version, so retries share one notice. A complete validated latest projection resolves only classification notices for that mapping through its date, retaining their rows and unrelated price, macro, Auth and LLM alerts. A worker that loses the success response rechecks committed projection evidence before recording a failure, preventing a false stale banner. Reads do not record or resolve these alerts.
+
+
+### Automatic news tagging reference
+
+An invalid current-session company reference blocks admission before a provider request or reservation. The owner sees a redacted reference-readiness job notice; raw issuer/article/error text is never retained in it. A complete valid prompt/reference preflight resolves only that incident. Budget, provider and accounting pauses remain separate. Do not remove a historical ticker, merge aliases, reset the quality cohort or raise throughput to recover readiness.
+
+After the gated reference repair is deployed, use News setup → Tag next story only when authorized for a controlled check under the existing cap. It processes one existing eligible story; never re-tag history or raise the cap to force success. The admitted source date/hash/fingerprint and immutable reference metadata, actual settled usage and scoped incident recovery provide the audit trail. Normal automatic cadence remains unchanged.
