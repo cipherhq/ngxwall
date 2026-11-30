@@ -26,3 +26,38 @@ test('revocation and conflicting terminal replay never pass active-owner/proof c
 
 test('Stop committed while admission waits defeats its source revision before any HTTP grant',{skip:!enabled},async()=>{const f=fixture();let block,work;try{const c=claim(f);block=session(f.env,"begin;select revision from public.strip_sources where id='nbs'for update;");await block.ready;work=parallel(f.env,`select public.strip_admit_nbs_verification('${owner}','${c.token}','robots',${q(urls.robots)},null,null,false)`,'nbs_admit_wait');await waiting(f.env,'nbs_admit_wait');block.end(`set role service_role;select public.strip_set_source('${owner}','nbs',false);commit;`);await block.done;block=null;assert.equal(await work,'');assert.equal(sql('select count(*)from public.strip_nbs_verification_requests',f.env),'0');assert.equal(sql('select outcome from public.strip_nbs_verification_audits',f.env),'stopped');}finally{if(block){block.end('rollback;');await block.done;}if(work)await work;f.close();}});
 test('an independently expired immutable lease cannot admit or publish even with a future entry deadline',{skip:!enabled},()=>{const f=fixture();try{const token='85000000-0000-4000-8000-000000000099';sql(`insert into public.strip_nbs_verification(actor_id,verification_day,source_revision,failed_job_date,failed_job_digest,status,token,deadline_at,expires_at)select '${owner}',(clock_timestamp()at time zone'Africa/Lagos')::date,10,j.job_date,md5(to_jsonb(j)::text),'running','${token}',clock_timestamp()+interval'50 seconds',clock_timestamp()-interval'1 second'from public.strip_jobs j where source_id='nbs'`,f.env);const c={token};assert.equal(admit(f,c,'robots'),'');assert.equal(finish(f,c),'f');assert.equal(finish(f,c,'fetch_failed'),'t');assert.equal(sql('select outcome from public.strip_nbs_verification_audits',f.env),'expired');rejects("update public.strip_nbs_verification set expires_at=clock_timestamp()+interval'90 seconds'",f.env,/immutable/);}finally{f.close();}});
+
+for(const order of['claim-first','resume-first'])test('concurrent claim/Resume serializes eligibility under the same source lock: '+order,{skip:!enabled},async()=>{
+ const f=fixture();let block,work;
+ try{
+  const before=unchanged(f);
+  if(order==='claim-first'){
+   block=session(f.env,`begin;set role service_role;select row_to_json(v)from public.strip_claim_nbs_verification('${owner}',clock_timestamp()+interval'54 seconds')v;`);
+   await block.ready;
+   work=parallel(f.env,`select public.strip_set_source('${owner}','nbs',true)`,'nbs_resume_claim_wait').then(value=>({value}),error=>({error}));
+   await waiting(f.env,'nbs_resume_claim_wait');
+   block.end('commit;');await block.done;block=null;
+   const resumed=await work;work=null;
+   assert.match(resumed.error?.message??'',/Stop active verification before resuming/);
+   const state=JSON.parse(sql("select jsonb_build_object('enabled',s.enabled,'stopped',s.stopped,'source_revision',s.revision,'permit_revision',v.source_revision,'status',v.status)from public.strip_sources s cross join public.strip_nbs_verification v where s.id='nbs'",f.env));
+   assert.deepEqual(state,{enabled:false,stopped:true,source_revision:10,permit_revision:10,status:'running'});
+   const c=JSON.parse(sql("select jsonb_build_object('token',token)from public.strip_nbs_verification",f.env));
+   assert.equal(finish(f,c,'fetch_failed'),'t','The valid consumed permit can still record its terminal outcome');
+   assert.equal(sql('select outcome from public.strip_nbs_verification_audits',f.env),'failed');
+   assert.equal(claim(f),null,'Resume rejection cannot rearm the lifetime permit');
+  }else{
+   block=session(f.env,`begin;set role service_role;select public.strip_set_source('${owner}','nbs',true);`);
+   await block.ready;
+   work=parallel(f.env,`select row_to_json(v)from public.strip_claim_nbs_verification('${owner}',clock_timestamp()+interval'54 seconds')v`,'nbs_claim_resume_wait').then(value=>({value}),error=>({error}));
+   await waiting(f.env,'nbs_claim_resume_wait');
+   block.end('commit;');await block.done;block=null;
+   const claimed=await work;work=null;
+   assert.equal(claimed.error,undefined);assert.equal(claimed.value,'','A claim waiting behind Resume must recheck that the source is still stopped');
+   assert.equal(sql('select count(*)from public.strip_nbs_verification',f.env),'0');
+   assert.equal(sql("select enabled||'|'||stopped||'|'||revision from public.strip_sources where id='nbs'",f.env),'true|false|11');
+   assert.equal(sql('select count(*)from public.strip_nbs_verification_audits',f.env),'0');
+  }
+  assert.equal(sql('select count(*)from public.strip_nbs_verification_requests',f.env),'0');
+  assert.equal(unchanged(f),before,'Original failed job, spent credit and NGX request history stay unchanged');
+ }finally{if(block){block.end('rollback;');await block.done;}if(work)await work;f.close();}
+});

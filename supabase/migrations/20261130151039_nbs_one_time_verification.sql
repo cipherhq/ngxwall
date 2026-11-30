@@ -240,6 +240,10 @@ language plpgsql security definer set search_path='' as $$
 begin
  perform 1 from public.app_allowlist where user_id=p_actor and role='owner'and status='active'for share;
  if not found then raise exception'Owner required';end if;
+ -- Serialize eligibility with claims before reading their uncommitted permit.
+ -- Owner-first/source-second matches claim, Stop, admission and finalization.
+ perform 1 from public.strip_sources where id=p_source for update;
+ if not found then raise exception'Unknown source';end if;
  if p_enabled and p_source='ngx'and exists(select 1 from public.strip_ngx_bootstrap where singleton and status='failed'and requests_used=1)and not exists(select 1 from public.strip_ngx_recovery_audits)then raise exception'Verified saved index recovery required';end if;
  if p_enabled and p_source='nbs'then
   if exists(select 1 from public.strip_nbs_verification where status='running')then raise exception'Stop active verification before resuming';end if;
