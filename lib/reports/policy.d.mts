@@ -7,6 +7,7 @@ export type ReportSnapshot={cutoff:string;sources:ReportSource[];signals:FrozenS
 export const REPORT_POLICY_VERSION:string;
 export const SECTIONS:string[];
 export function fingerprint(snapshot:ReportSnapshot):string;
+export function reportCandidateSlot(now:Date):string|null;
 export function reportSlot(now:Date,calendar:Array<{calendar_date:string;is_trading_day:boolean}>):string|null;
 export function material(snapshot:ReportSnapshot,previous:ReportSnapshot|null):boolean;
 export function validateReport(value:unknown,snapshot:ReportSnapshot):ReportContent;
