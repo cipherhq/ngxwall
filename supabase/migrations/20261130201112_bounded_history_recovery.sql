@@ -304,3 +304,28 @@ create trigger market_recovery_documents_no_truncate before truncate on public.m
 create trigger market_recovery_attempts_no_truncate before truncate on public.market_recovery_attempts for each statement execute function public.strategy_reject_mutation();
 create trigger market_recovery_results_no_truncate before truncate on public.market_recovery_results for each statement execute function public.strategy_reject_mutation();
 alter table public.market_recovery_results add constraint recovery_verified_proof check(status<>'verified'or(row_count between 1 and 2000 and summary_sha256 ~ '^[0-9a-f]{64}$'and shares_sha256 ~ '^[0-9a-f]{64}$'and row_set_sha256 ~ '^[0-9a-f]{64}$'and jsonb_typeof(identities)='array')is true);
+
+-- Source Retry-After is shared across every NGX workflow. Preserve all old
+-- callback fences; recovery adds its own live authorization/claim/permit fence.
+alter function public.market_ngx_throttle(uuid,integer)rename to market_ngx_throttle_before_recovery;
+revoke all on function public.market_ngx_throttle_before_recovery(uuid,integer) from public,anon,authenticated,service_role;
+create function public.market_ngx_throttle(p_token uuid,p_seconds integer)returns boolean
+language plpgsql security definer set search_path=''as $$
+declare p public.market_ngx_request_permits; t public.market_recovery_dates;
+begin
+ select *into p from public.market_ngx_request_permits where id=p_token;
+ if not found then return false;end if;
+ if p.slot<>'recovery'then return public.market_ngx_throttle_before_recovery(p_token,p_seconds);end if;
+ if p_seconds is null or p_seconds not between 1 and 604800 then raise exception'Invalid throttle interval';end if;
+ perform 1 from public.market_feature_flags where name='ngx_collection_enabled'and enabled for share;
+ if not found then return false;end if;
+ begin t:=public.market_recovery_live(p.trade_date,p.lease_token);exception when raise_exception then return false;end;
+ if p.history_step is distinct from t.step then return false;end if;
+ perform 1 from public.market_ngx_request_permits where id=p_token and requests_made=1 and request_started_at is not null and not stopping and expires_at>clock_timestamp()for share;
+ if not found or not exists(select 1 from public.market_recovery_attempts where request_id=p_token and trade_date=t.trade_date and document=t.step)then return false;end if;
+ update public.market_ngx_request_clock set cooldown_until=greatest(coalesce(cooldown_until,clock_timestamp()),clock_timestamp()+make_interval(secs=>p_seconds))where singleton;
+ if least(p.expires_at,t.expires_at)<=clock_timestamp()then raise exception'Recovery throttle fence expired';end if;
+ return true;
+end $$;
+revoke all on function public.market_ngx_throttle(uuid,integer) from public,anon,authenticated;
+grant execute on function public.market_ngx_throttle(uuid,integer) to service_role;

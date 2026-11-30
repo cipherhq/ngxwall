@@ -47,7 +47,7 @@ test('migration stays disabled; exact immutable5-target authorization, owner act
   for(const role of ['anon','authenticated'])rejects(`set role ${role};select *from public.${table};`,f.env,/permission denied/);
   assert.equal(sql(`select has_table_privilege('service_role','public.${table}','INSERT,UPDATE,DELETE,TRUNCATE')`,f.env),'f');
  }
- for(const signature of ['market_admit_ngx_request_before_recovery(uuid)','market_admit_ngx_document_before_recovery(uuid,text)','market_put_ngx_document_before_recovery(uuid,text,text,text,text,text)','market_set_ngx_collection_before_recovery(boolean)','market_recovery_live(date,uuid)'])assert.equal(sql(`select has_function_privilege('service_role','public.${signature}','execute')`,f.env),'f');
+ for(const signature of ['market_admit_ngx_request_before_recovery(uuid)','market_admit_ngx_document_before_recovery(uuid,text)','market_put_ngx_document_before_recovery(uuid,text,text,text,text,text)','market_set_ngx_collection_before_recovery(boolean)','market_recovery_live(date,uuid)','market_ngx_throttle_before_recovery(uuid,integer)'])assert.equal(sql(`select has_function_privilege('service_role','public.${signature}','execute')`,f.env),'f');
  for(const role of ['anon','authenticated','ai_proposer','auto_approver'])rejects(`set role ${role};select public.market_recovery_claim();`,f.env,/permission denied/);
  }finally{f.close();}});
 test('earliest cached-only dependency fails without an Oct30 summary allowance; no later-date overtaking lease or backoff',{skip:!enabled},async()=>{const f=fixture();try{
@@ -136,3 +136,41 @@ test('calendar edit during blocked import waits for publication transaction, the
   assert.equal(sql("select row_count from public.market_verified_sessions where trade_date='2026-11-05'",f.env),'2');assert.equal(sql("select status from public.market_recovery_dates where trade_date='2026-11-05'",f.env),'verified');assert.equal(sql("select is_trading_day from public.market_calendar where market='NGX'and calendar_date='2026-11-05'",f.env),'f');assert.equal(oldSnapshot(f),before);
  }finally{for(const session of sessions)await session.stop();f.close();}
 });
+test('recovery429 saves exact sharedRetryAfter and nextdue; daily/history/recovery cannot admit until cooldown expires',{skip:!enabled},()=>{const f=fixture();try{
+ const c=skipOct(f),p=permit(f,c);bind(f,p);assert.equal(admit(f,p),p);
+ const before=sql('select clock_timestamp()',f.env);
+ assert.equal(sql(`set role service_role;select public.market_ngx_throttle('${p}',600);`,f.env),'t');
+ assert.equal(sql(`select cooldown_until>=${q(before)}::timestamptz+interval'600 seconds'and cooldown_until<=clock_timestamp()+interval'600 seconds'from public.market_ngx_request_clock`,f.env),'t');
+ const cooldown=sql('select cooldown_until from public.market_ngx_request_clock',f.env);
+ assert.equal(sql(`set role service_role;select public.market_ngx_throttle('${p}',60);`,f.env),'t');assert.equal(sql('select cooldown_until from public.market_ngx_request_clock',f.env),cooldown,'A shorter subsequent response cannot shorten the saved cooldown');
+ end(f,p);assert.equal(fail(f,c,'request_failed'),'t');
+ assert.equal(sql("select status||'|'||reason from public.market_recovery_dates where trade_date='2026-11-05'",f.env),'pending|request_failed');
+ assert.equal(sql("select d.due_at>=g.cooldown_until from public.market_recovery_dates d cross join public.market_ngx_request_clock g where d.trade_date='2026-11-05'",f.env),'t');assert.equal(claim(f),null,'Saved next-due must defer the visible run throughout Retry-After');
+ assert.equal(sql("select attempts from public.market_recovery_documents where trade_date='2026-11-05'and document='summary'",f.env),'1');assert.equal(sql("select count(*)from public.market_recovery_results where trade_date='2026-11-05'",f.env),'0');
+ // Force due/10s past only in this synthetic fixture to isolate the independent
+ // global cooldown fence from the recovery status/coordinator due-time fence.
+ sql("update public.market_recovery_dates set due_at=clock_timestamp()where trade_date='2026-11-05';update public.market_ngx_request_clock set last_started_at=clock_timestamp()-interval'11 seconds';",f.env);
+ const current=claim(f),next=permit(f,current);bind(f,next);
+ const dailyLease=sql("select public.market_claim_scheduler_slot('2025-11-27','16:30');",f.env),daily=sql(`select public.market_begin_ngx_request('2025-11-27','16:30','${dailyLease}');`,f.env);bind(f,daily);
+ // An additional synthetic old-history work item tests the unchanged old
+ // workflow; none of the three real exhausted target rows is rearmed.
+ const oldToken='65000000-0000-4000-8000-000000000004';sql(`insert into public.market_history_targets(trade_date,run_id,status,step,lease_token,started_at,expires_at)values('2026-10-29','${oldRun}','running','summary','${oldToken}',clock_timestamp(),clock_timestamp()+interval'90 seconds');`,f.env);
+ const history=sql(`select public.market_history_begin_request('2026-10-29','${oldToken}');`,f.env);bind(f,history);
+ for(const id of[next,daily,history])assert.equal(admit(f,id),'','Every workflow must honor recovery source Retry-After');
+ assert.equal(sql('select count(*)from public.market_recovery_attempts',f.env),'1');
+ sql("update public.market_ngx_request_clock set cooldown_until=clock_timestamp()-interval'1 second';",f.env);
+ for(const id of[next,daily,history]){sql("update public.market_ngx_request_clock set last_started_at=clock_timestamp()-interval'11 seconds';",f.env);assert.equal(admit(f,id),id);end(f,id);}
+ assert.equal(sql('select count(*)from public.market_recovery_attempts',f.env),'2');
+ }finally{f.close();}});
+test('recoverythrottle rejects unstarted/expired/wrongclaim/stopped permits and closes oldhelper/role bypasses',{skip:!enabled},()=>{const f=fixture();try{
+ const c=skipOct(f),p=permit(f,c);bind(f,p);assert.equal(sql(`set role service_role;select public.market_ngx_throttle('${p}',600);`,f.env),'f');assert.equal(admit(f,p),p);
+ for(const interval of['null','0','604801'])rejects(`set role service_role;select public.market_ngx_throttle('${p}',${interval});`,f.env,/Invalid throttle interval/);
+ for(const role of['anon','authenticated','ai_proposer','auto_approver'])rejects(`set role ${role};select public.market_ngx_throttle('${p}',600);`,f.env,/permission denied/);
+ rejects(`set role service_role;select public.market_ngx_throttle_before_recovery('${p}',600);`,f.env,/permission denied/);
+ sql("update public.market_recovery_dates set lease_token='65000000-0000-4000-8000-000000000005'where trade_date='2026-11-05';",f.env);assert.equal(sql(`set role service_role;select public.market_ngx_throttle('${p}',600);`,f.env),'f');
+ sql(`update public.market_recovery_dates set lease_token='${c.lease_token}',expires_at=clock_timestamp()-interval'1 second'where trade_date='2026-11-05';`,f.env);assert.equal(sql(`set role service_role;select public.market_ngx_throttle('${p}',600);`,f.env),'f');
+ sql("update public.market_recovery_dates set expires_at=clock_timestamp()+interval'60 seconds'where trade_date='2026-11-05';",f.env);
+ sql(`update public.market_recovery_dates set lease_token='${c.lease_token}'where trade_date='2026-11-05';update public.market_ngx_request_permits set expires_at=clock_timestamp()-interval'1 second'where id='${p}';`,f.env);assert.equal(sql(`set role service_role;select public.market_ngx_throttle('${p}',600);`,f.env),'f');
+ assert.equal(sql('select cooldown_until is null from public.market_ngx_request_clock',f.env),'t');
+ sql('select public.market_set_ngx_collection(false);',f.env);assert.equal(sql(`set role service_role;select public.market_ngx_throttle('${p}',600);`,f.env),'f');
+ }finally{f.close();}});
