@@ -1,0 +1,4 @@
+ 'use client';
+import {useRefreshControl} from '@/components/auto-refresh';
+import {usePathname,useSearchParams} from 'next/navigation';
+export function FixtureDiagnostics(){const {readId,refreshing}=useRefreshControl(),path=usePathname(),q=useSearchParams();return <pre hidden id="client-diagnostics">{JSON.stringify({url:path+'?'+q.toString(),readId,refreshing})}</pre>;}

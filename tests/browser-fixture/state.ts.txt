@@ -1,0 +1,7 @@
+type State={reads:Record<string,number>; marketReads:number;delayMs:number;failReads:boolean;value:string;saves:number;saving:boolean};
+const g=globalThis as typeof globalThis & {ngxwallBrowserFixture?:State};
+export function state(){return g.ngxwallBrowserFixture??=( {reads:{},marketReads:0,delayMs:250,failReads:false,value:'initial',saves:0,saving:false} );}
+export function snapshot(){return {...state(),reads:{...state().reads}};}
+export function control(value:Record<string,unknown>){const s=state();if(value.reset){s.reads={};s.marketReads=0;s.value='initial';s.saves=0;s.saving=false;s.failReads=false;s.delayMs=250;}if(typeof value.failReads==='boolean')s.failReads=value.failReads;if(typeof value.delayMs==='number')s.delayMs=Math.max(0,Math.min(3000,value.delayMs));return snapshot();}
+export function recordRead(path:string){const s=state();s.reads[path]=(s.reads[path]??0)+1;return snapshot();}
+export async function delay(){await new Promise(resolve=>setTimeout(resolve,state().delayMs));}

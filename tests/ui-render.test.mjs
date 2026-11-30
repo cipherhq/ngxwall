@@ -17,6 +17,7 @@ function load(path, user, exportName = 'default') {
   const js = ts.transpileModule(input, { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022, esModuleInterop: true } }).outputText;
   const dependencies = {
     'react/jsx-runtime': jsx,
+    '@/components/auto-refresh': { RefreshForm: ({children,...props}) => React.createElement('form',props,children), AutoRefreshProvider: ({children}) => children, RefreshToolbar: () => null },
     'react': React,
     'next/navigation': { usePathname: () => '/portfolio' },
     'next/link': { __esModule: true, default: Link },

@@ -58,7 +58,7 @@ h3 {
 .large-value {
   font-size:28px}
 .mobile-header {
-  height:64px;
+  height:auto;
   border-bottom:0}
 .mobile-header .brand {
   font-size:24px}
@@ -656,30 +656,12 @@ th,td {
   display:none}
 
 @media(max-width:699px) {
-  .mobile-header {
-  height:0;
-  border:0;
-  padding:0}
-.mobile-header>.brand {
-  display:none}
-.mobile-account {
-  position:absolute;
-  right:20px;
-  top:12px;
-  z-index:6}
 .content {
   padding-top:20px}
-.page-heading {
-  padding-right:48px}
 .page-heading>.text-link {
   flex-basis:100%;
   min-height:32px;
   font-size:11px}
-.app-frame:has(.wall-topbar) .mobile-header {
-  height:64px;
-  padding:0 20px}
-.app-frame:has(.wall-topbar) .mobile-header>.brand {
-  display:inline-flex}
 .app-frame:has(.wall-topbar) .content {
   padding-top:12px}
 .stock-layout>.stack {
