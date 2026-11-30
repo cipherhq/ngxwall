@@ -17,7 +17,7 @@ function realistic(){
 test('Wall retains reference frames without fabricated observations or weighted sector claims',async()=>{
  const h=harness(fixture()),html=await h.page('app/(protected)/page.tsx');
  assert.match(html,/wall-topbar/);assert.match(html,/goal-plot-frame/);assert.match(html,/No history is estimated/);assert.match(html,/sector-treemap/);assert.doesNotMatch(html,/<polyline|brand-mark|YOUR MARKET, CLEARER/);
- const f=realistic(),p=await harness(f).page('app/(protected)/page.tsx');assert.match(p,/Size by recorded market cap/);assert.match(p,/Banking/);assert.match(p,/sector-tile move-up/); const missing=realistic();missing.market.prices[0].sector=null;missing.market.prices[0].marketCap=null;const neutral=await harness(missing).page('app/(protected)/page.tsx');assert.match(neutral,/Market-cap weights unavailable; neutral groups shown/);assert.match(neutral,/Unclassified/);assert.equal((p.match(/<circle /g)||[]).length,2);
+ const f=realistic(),p=await harness(f).page('app/(protected)/page.tsx');assert.match(p,/Size by verified market cap/);assert.match(p,/Banking/);assert.match(p,/sector-tile move-up/); const missing=realistic();missing.market.prices[0].sector=null;missing.market.prices[0].marketCap=null;const neutral=await harness(missing).page('app/(protected)/page.tsx');assert.match(neutral,/Unweighted current coverage/);assert.match(neutral,/Unclassified/);assert.equal((p.match(/<circle /g)||[]).length,2);
 });
 test('Screener view switch preserves filters and advanced inputs',async()=>{
  const h=harness(realistic());let html=await h.page('app/(protected)/screener/page.tsx',{q:'Alpha',view:'heatmap',price_min:'50'});assert.match(html,/name="price_min"[^>]*value="50"/);assert.match(html,/advanced-filters/);assert.match(html,/q=Alpha&amp;view=table&amp;price_min=50/);assert.match(html,/heatmap-cell/);assert.doesNotMatch(html,/aria-label="Screener results"/);
@@ -45,8 +45,8 @@ test('Stock period query rejects inherited keys and selects only observed closes
 test('Wall sector coverage keeps an amber Stale badge with the actual as-of date',async()=>{
  const f=realistic();f.market.prices[0].stale=true;
  const html=await harness(f).page('app/(protected)/page.tsx');
- assert.match(html,/class="stale-badge">Stale<\/span> · As of Close, Nov 24/);
- assert.match(html,/Market-cap weights unavailable; neutral groups shown/);
+ assert.match(html,/Close, Nov 24 · <span class="stale-badge">Stale<\/span>/);
+ assert.match(html,/Unweighted current coverage/);
 });
 
 test('Stock consolidated plan keeps explicit shared AI research scope',async()=>{

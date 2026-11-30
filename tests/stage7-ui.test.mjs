@@ -1,3 +1,4 @@
+import {sectorHeatmap,unavailableHeatmap} from '../lib/market/heatmap.mjs';
 import {buildStrip} from '../lib/market-strip/display.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -22,6 +23,7 @@ export function harness(f=fixture()){
  '@/lib/portfolio/queries':{getPortfolioState:async(...args)=>{f.calls.push(['portfolio',f.user?.id,args]);if(!f.user)throw Error('Sign in required');return f.portfolio;},getGoalState:async(...args)=>{f.calls.push(['goal',f.user?.id,args]);if(!f.user)throw Error('Sign in required');return f.goal;}},
  '@/lib/portfolio/policy.mjs':{moneyDisplay},
  '@/lib/alerts':{getWallOperationalAlert:async()=>({active:false,detail:null})},'@/lib/market-strip/queries':{getMarketStrip:async()=>buildStrip([],[],[])},
+ '@/lib/market/heatmap.mjs':{sectorHeatmap},'@/lib/market/heatmap':{getWallHeatmap:async()=>f.market.prices.length?{verified:true,backendError:false,session:{date:'2026-11-24',count:f.market.prices.length},current:f.market.prices,coverage:[]}:unavailableHeatmap()},
  '@/lib/market/queries':{getPublicMarket:async()=>f.market,getPublicStock:async()=>f.market.prices[0]??null,getPublicStockHistory:async()=>f.history??[]},'@/lib/news/queries':{getNews:async()=>({stories:f.news,hasMore:false,unavailable:false})},
  '@/lib/signals/queries':{getSignals:async()=>({signals:f.signals,unavailable:false}),getSignal:async()=>f.signals[0]??null,getChartEvidence:async()=>({evidence:[],unavailable:false})},
  '@/lib/reports/queries':{getForecastState:async()=>({latest:f.report??null,history:f.report?[f.report]:[],owner:false,reason:'Synthetic local fixture',unavailable:false})},
