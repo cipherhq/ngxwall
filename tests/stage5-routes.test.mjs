@@ -10,7 +10,8 @@ function fixture(){const state={owner:false,authorized:false,paperFail:false,dai
  '@/lib/auth/session':{requireOwner:async()=>{if(!state.owner)throw Error('Owner required');return{id:'actual-owner'}}},
  '@/lib/auth/supabase':{appOrigin:()=> 'https://ngxwall.vercel.app'},
  '@/lib/market/scheduler-auth.mjs':{isSchedulerAuthorized:()=>state.authorized},
- '@/lib/market/daily-continuation':{resumeDailyNgx:async()=>{state.calls.push('daily');state.now+=30000;if(state.dailyFail)throw Error('private daily diagnostic');return true;}},
+ '@/lib/market/daily-continuation':{resumeDailyNgx:async()=>{state.calls.push('daily');state.now+=30000;if(state.dailyFail)throw Error('private daily diagnostic');return state.dailyWork!==false;}},
+ '@/lib/market/publication-runner':{runPublicationCheck:async()=>{state.calls.push('publication');return true;}},
  '@/lib/market-strip/runner':{runDailyStrip:async deadline=>{state.stripDeadline=deadline;return [];}},
  '@/lib/paper/engine':{runPaperJobs:async()=>{state.calls.push('paper');if(state.paperFail)throw Error('private diagnostic');return{status:'processed'}}},
  '@/lib/performance/jobs':{runPerformanceJobs:async()=>{state.calls.push('performance');return{status:'processed'};}},
@@ -25,6 +26,10 @@ test('Stage 5 scheduler rejects unauthorized, HEAD and query requests before all
  assert.equal((await route.GET(request({nextUrl:{search:'?force=1'}}))).status,400);assert.deepEqual(state.calls,[]);
  const result=await route.GET(request());assert.equal(result.headers['Cache-Control'],'no-store');assert.deepEqual(state.calls,['daily','paper','performance']);
  state.calls.length=0;state.paperFail=true;assert.equal((await route.GET(request())).status,503);assert.equal(state.calls[0],'daily');assert.equal(state.calls[1],'paper');assert.equal(state.calls.length,3);assert.equal(state.calls[2].kind,'job_failed');assert.doesNotMatch(JSON.stringify(state.calls),/private diagnostic/);
+});
+test('only non-report ticks coalesce a current lookup after existing positive/import work has priority',async()=>{
+ const{state,deps,request,Clock}=fixture();state.authorized=true;state.dailyWork=false;state.now=Date.parse('2026-12-01T18:15:00Z');const route=load('app/api/internal/stage5/route.ts',deps,{Date:Clock});assert.equal((await route.GET(request())).status,200);assert.deepEqual(state.calls,['daily','publication','paper','performance']);
+ state.calls=[];state.dailyWork=true;state.now=Date.parse('2026-12-01T18:30:00Z');await route.GET(request());assert.deepEqual(state.calls,['daily','paper','performance']);state.calls=[];state.dailyWork=false;state.now=Date.parse('2026-12-01T20:00:00Z');await route.GET(request());assert.deepEqual(state.calls,['forecast:scheduled']);
 });
 test('Manual paper and Forecast paths enforce actual owner, same origin and empty bounded requests',async()=>{
  for(const name of ['forecast','paper']){const{state,deps,request}=fixture(),route=load(`app/api/internal/${name}/manual/route.ts`,deps);

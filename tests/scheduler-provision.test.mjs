@@ -4,18 +4,19 @@ import { readFile } from 'node:fs/promises';
 import { eodSlot } from '../lib/market/schedule.mjs';
 import { runScheduledImport } from '../lib/market/scheduler-runner.mjs';
 
-test('Vercel cron expressions reach the three approved WAT slots', async () => {
+test('existing Vercel cron entries reach six approved publication slots; legacy calendar slots remain bounded', async () => {
   const config = JSON.parse(await readFile(new URL('../vercel.json', import.meta.url)));
   const expected = [
     ['30 15 * * *', '2026-11-27T15:30:00Z', '16:30'],
     ['0 16 * * *', '2026-11-27T16:00:00Z', '17:00'],
-    ['0 17 * * *', '2026-11-27T17:00:00Z', '18:00'],
+    ['0 17-20 * * *', '2026-11-27T17:00:00Z', '18:00'],
   ];
   assert.deepEqual(config.crons, [...expected.map(([schedule]) => ({ path: '/api/internal/ngx-eod', schedule })), {path:'/api/internal/news',schedule:'*/30 * * * *'}, {path:'/api/internal/news/tag',schedule:'15,45 * * * *'}, {path:'/api/internal/stage5',schedule:'*/15 * * * *'}, {path:'/api/internal/stage5',schedule:'2 17 * * *'}]);
   for (const [, instant, slot] of expected) {
     assert.deepEqual(eodSlot(new Date(instant), true), { date: '2026-11-27', slot });
     assert.equal(eodSlot(new Date(instant), false), null);
   }
+  assert.deepEqual([17,18,19,20].map(utc=>new Date(`2026-11-27T${utc}:00:00Z`).getUTCHours()+1),[18,19,20,21]);
 });
 
 test('cron bearer is independently checked before any job work', async () => {

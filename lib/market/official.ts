@@ -53,9 +53,10 @@ function summaryText(pages:SharesItem[][]):string {
  * Requires a verified calendar date and enabled source-rights gate. */
 export type OfficialImportResult = {count:number;tradeDate:string;mutualFundsSkipped:number};
 export function importOfficialEod(date:string,slot:string,token:string):Promise<number | 'no_session'>;
-export function importOfficialEod(date:string,slot:string,token:string,includeMetadata:false,bundle:true):Promise<number | 'no_session'>;
+export function importOfficialEod(date:string,slot:string,token:string,includeMetadata:false,bundle:true,publicationRequired?:boolean):Promise<number | 'no_session'>;
+export function importOfficialEod(date:string,slot:string,token:string,includeMetadata:false,bundle:false,publicationRequired:true):Promise<number | 'no_session'>;
 export function importOfficialEod(date:string,slot:string,token:string,includeMetadata:true):Promise<OfficialImportResult | 'no_session'>;
-export async function importOfficialEod(date:string,slot:string,token:string,includeMetadata=false,bundle=false):Promise<number | OfficialImportResult | 'no_session'> {
+export async function importOfficialEod(date:string,slot:string,token:string,includeMetadata=false,bundle=false,publicationRequired=false):Promise<number | OfficialImportResult | 'no_session'> {
   let stage='preconditions';
   try {
   const url=officialSummaryUrl(date), db=adminClient();
@@ -105,6 +106,7 @@ export async function importOfficialEod(date:string,slot:string,token:string,inc
       stage='summary_date';
       text=summaryText(summaryPages);
       asOf=summaryReportDate(text,date);
+      if(publicationRequired&&asOf!==date)throw annotateNgxFailure(new Error('Published NGX report date mismatch'),'pdf_invalid_or_size');
     }catch(error){if(stage==='summary_date')annotateNgxFailure(error,'pdf_invalid_or_size');await markDailyDocument(date,slot,token,'summary','failed');throw error;}
     const existing=await fetchCompletePages((start,end)=>db.from('market_instruments').select('name,symbol,sector',{count:'exact'}).eq('market','NGX').order('symbol').range(start,end),{maxRows:2000});
     if (!existing) throw new Error('Existing instrument metadata unavailable');
