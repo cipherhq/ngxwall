@@ -44,5 +44,5 @@ test('unchanged complete policy can score a genuine fixture but publisher repair
  for(const changed of [{history:history.slice(1)},{fundamentals:[]},{articles:[],tags:[]},{history:history.slice(1),fundamentals:[],articles:[],tags:[]}]){
   const signal=computeSignal(stock,{...inputs,...changed});assert.equal(signal.score,null);assert.equal(signal.levels,null);assert.equal(signal.price,120);assert.equal(signal.tradeDate,'2026-11-30');assert.equal(signal.stale,false);assert.deepEqual(rankIdeas([signal]),[]);
  }
- const missing=computeSignal(stock,{...inputs,history:[],fundamentals:[],articles:[],tags:[]});assert.match(missing.reasons.join(' '),/Two independent sources/);assert.match(missing.reasons.join(' '),/20-session closing history/);assert.match(missing.reasons.join(' '),/P\/E and dividend yield/);
+ const missing=computeSignal(stock,{...inputs,history:[],fundamentals:[],articles:[],tags:[]});assert.match(missing.reasons.join(' '),/Two independent sources/);assert.match(missing.reasons.join(' '),/20-session closing history/);assert.equal(missing.components.find(component=>component.name==='Fundamentals').reason,'Coherent fresh P/E and complete dividend yield are needed.');assert.ok(missing.reasons.includes('Coherent fresh P/E and complete dividend yield are needed.'));
 });
