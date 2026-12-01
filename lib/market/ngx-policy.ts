@@ -12,10 +12,10 @@ async function currentPolicy(){
 }
 /** Trusted source jobs only. A refreshed metadata request ends this invocation's
  * network stage; callers defer their data request to a later fenced invocation. */
-export async function ensureNgxPolicy():Promise<{ready:boolean;refreshed:boolean}>{
+export async function ensureNgxPolicy(allowRefresh=true):Promise<{ready:boolean;refreshed:boolean}>{
  const db=adminClient();let permit:string|null=null,day:string|null=null,token:string|null=null,admitted=false;
  try{
-  const prior=await currentPolicy();if(prior.ready)return{ready:true,refreshed:false};
+  const prior=await currentPolicy();if(prior.ready)return{ready:true,refreshed:false};if(!allowRefresh)return{ready:false,refreshed:false};
   const claim=await db.rpc('market_claim_ngx_policy');if(claim.error)throw Error('NGX policy claim unavailable');
   const row=Array.isArray(claim.data)&&claim.data.length===1?claim.data[0]:null;
   if(!row||typeof row.policy_date!=='string'||typeof row.token!=='string')return{ready:false,refreshed:false};
