@@ -1,0 +1,10 @@
+export const PACKET_VERSION:string,CAP_METHOD:string,SHARES_METHOD:string;
+export type PacketEvaluation={packetDigest:string;peActionable:boolean;yieldActionable:boolean;identity:Record<string,unknown>;identityDigest:string;capitalDigest:string;ttmStart:string;ttmEnd:string;earnings:string;pe:string|null;peReason:string|null;dividendYield:string|null;yieldReason:string|null;peNumerator:string;peDenominator:string;yieldNumerator:string;yieldDenominator:string;complete:boolean;peNumber:number|null;yieldNumber:number|null};
+export function canonicalJSON(value:unknown):string;
+export function primaryDigest(value:unknown):string;
+export function decimal(value:string):bigint;
+export function decimalString(value:bigint):string;
+export function roundRatio(n:bigint,d:bigint):string;
+export function boundedNumber(value:unknown,max:number):number|null;
+export function precedingYear(date:string):string;
+export function evaluatePacket(value:unknown,now?:Date):PacketEvaluation;

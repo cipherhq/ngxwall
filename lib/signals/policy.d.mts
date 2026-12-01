@@ -1,3 +1,4 @@
+import type {PrimaryFundamental} from '../fundamentals/projection.mjs';
 import type {StrategyRules} from '../rules/policy.mjs';
 export const SIGNAL_POLICY_VERSION:string;
 export const MACRO_MAP:ReadonlyArray<{theme:string;positive:string;negative:string;active:boolean}>;
@@ -6,8 +7,8 @@ export type SignalComponent={name:string;max:number;value:number|null;reason:str
 export type SignalEvidence={articleId:string;clusterId:string;headline:string;publisher:string;url:string;publishedAt:string;taggedAt:string;direction:'up'|'down'|'neutral';eligible:boolean;reason:string;sourceType:string};
 export type SignalLevels={entry:number;stop:number;target1:number;target2:number;rulesRevision:number};
 export type SignalCheck={label:string;status:'pass'|'fail'|'unknown';detail:string};
-export type Fundamental={pe:number;dividendYield:number;asOf:string;sourceUrl:string;recordedAt:string;id:string};
-export type StockSignal={symbol:string;name:string;sector:string|null;sectorEvidence?:{date:string;url:string;sha:string;version:string}|null;market:string;currency:string;price:number|null;volume:number|null;tradeDate:string;stale:boolean;score:number|null;coverage:number;components:SignalComponent[];evidence:SignalEvidence[];levels:SignalLevels|null;checklist:SignalCheck[];policyVersion:string;asOf:string;reasons:string[];avgDailyValue:number|null;avgVolume20:number|null;momentum20Pct:number|null;liquid:boolean|null;sentiment:'positive'|'negative'|'neutral'|null;pe:number|null;dividendYield:number|null;fundamental:Fundamental|null};
+export type Fundamental={pe:number;dividendYield:number;asOf:string;sourceUrl:string;recordedAt:string;id:string;provenance?:'agent_primary_review'};
+export type StockSignal={symbol:string;name:string;sector:string|null;sectorEvidence?:{date:string;url:string;sha:string;version:string}|null;market:string;currency:string;price:number|null;volume:number|null;tradeDate:string;stale:boolean;score:number|null;coverage:number;components:SignalComponent[];evidence:SignalEvidence[];levels:SignalLevels|null;checklist:SignalCheck[];policyVersion:string;asOf:string;reasons:string[];avgDailyValue:number|null;avgVolume20:number|null;momentum20Pct:number|null;liquid:boolean|null;sentiment:'positive'|'negative'|'neutral'|null;pe:number|null;dividendYield:number|null;fundamental:Fundamental|null;primaryFundamental?:PrimaryFundamental|null};
 export type CalendarRow={calendar_date:string;is_trading_day:boolean};
 export type PriceHistory={market:string;symbol:string;currency:string;trade_date:string;close:string|number;volume:string|number|null};
 export type FundamentalRow={id:string;market:string;symbol:string;currency:string;as_of:string;created_at:string;pe:string|number;dividend_yield:string|number;source_url:string};
@@ -20,5 +21,5 @@ export function safeEvidenceUrl(value:unknown):string|null;
 export function averageDailyValue20(tradeDate:string,calendar:CalendarRow[],rows:PriceHistory[]):number|null;
 export function latestFundamental(symbol:string,snapshots:FundamentalRow[],now?:Date):Fundamental|null;
 export function newsContribution(symbol:string,articles:SignalArticle[],tags:StoredSignalTag[],sources:SignalSource[],now?:Date):{normalized:number|null;sentiment:StockSignal['sentiment'];evidence:SignalEvidence[];eligibleClusters:number};
-export function computeSignal(stock:SignalInput,inputs:{calendar?:CalendarRow[];history?:PriceHistory[];articles?:SignalArticle[];tags?:StoredSignalTag[];sources?:SignalSource[];fundamentals?:FundamentalRow[];houseRules?:StrategyRules;houseRevision?:number;now?:Date}):StockSignal;
+export function computeSignal(stock:SignalInput,inputs:{calendar?:CalendarRow[];history?:PriceHistory[];articles?:SignalArticle[];tags?:StoredSignalTag[];sources?:SignalSource[];fundamentals?:FundamentalRow[];primaryFundamentals?:unknown[];houseRules?:StrategyRules;houseRevision?:number;now?:Date}):StockSignal;
 export function rankIdeas(signals:StockSignal[]):StockSignal[];
