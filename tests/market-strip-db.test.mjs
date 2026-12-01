@@ -340,7 +340,24 @@ test('expired-date index continuation retires under its live fence and releases 
   for(const d of[old,newer])sql(`insert into public.market_scheduler_claims(market,trade_date,slot,status,lease_token,lease_expires_at,started_at)values('NGX','${d}','18:00','running','${seedToken}',clock_timestamp()-interval'1 second',clock_timestamp()-interval'100 seconds');insert into public.market_daily_continuations(trade_date,slot,due_at)values('${d}','18:00',clock_timestamp()-interval'1 second');insert into public.market_strip_bundles(trade_date,prices_complete)values('${d}',true);insert into public.market_import_runs(market,status,source_url)values('NGX','success',${q(summary(d))});insert into public.market_eod_prices(market,symbol,trade_date,currency,close,source_url)values('NGX','STRIPTEST','${d}','NGN',100,${q(summary(d))})`,f.env);
   const before=sql('select jsonb_agg(to_jsonb(r)order by source_url)from public.market_import_runs r',f.env);
   const pricesBefore=sql('select jsonb_agg(to_jsonb(p)order by trade_date)from public.market_eod_prices p',f.env);
-  const first=JSON.parse(svc('select row_to_json(c)from public.market_claim_daily_continuation()c',f.env));assert.equal(first.trade_date,old);assert.notEqual(first.token,seedToken);
+  const continuation=svc('select row_to_json(c)from public.market_claim_daily_continuation()c',f.env);
+  if(sql("select to_regclass('public.market_publication_imports')is not null",f.env)==='t'){
+   // Unbound pre-publication work has no renewable source authority. Both old
+   // queue entries retire together; retained successful prices remain intact.
+   assert.equal(continuation,'');assert.equal(svc('select count(*)from public.market_claim_daily_continuation()',f.env),'0');
+   assert.equal(sql(`select count(*)from public.market_scheduler_claims where trade_date in('${old}','${newer}')and status='expired'`,f.env),'2');
+   for(const d of[old,newer]){
+    const retiredToken=sql(`select lease_token from public.market_scheduler_claims where trade_date='${d}'and slot='18:00'`,f.env);assert.notEqual(retiredToken,seedToken);
+    assert.equal(svc(`select public.strip_finish_ngx('${d}','18:00','${seedToken}','[]',null,'fetch_failed')`,f.env),'f','Stale token cannot retire legacy work');
+    assert.equal(svc(`select public.strip_finish_ngx('${d}','18:00','${retiredToken}','[]',null,'fetch_failed')`,f.env),'f','Expired retired claim cannot publish index status');
+    assert.equal(sql(`select prices_complete||'|'||indices_complete||'|'||coalesce(index_error,'none')from public.market_strip_bundles where trade_date='${d}'`,f.env),'true|false|none');
+   }
+   assert.equal(sql('select jsonb_agg(to_jsonb(r)order by source_url)from public.market_import_runs r',f.env),before,'Successful price records remain byte-for-byte unchanged');
+   assert.equal(sql('select jsonb_agg(to_jsonb(p)order by trade_date)from public.market_eod_prices p',f.env),pricesBefore,'Committed price values and provenance remain unchanged');
+   assert.equal(sql('select count(*)from public.market_ngx_request_history',f.env),'0');assert.equal(sql('select count(*)from public.strip_observations',f.env),'0');
+   assert.equal(sql("select count(*)from public.app_operational_alerts where kind='price_import_failed'",f.env),'0');return;
+  }
+  const first=JSON.parse(continuation);assert.equal(first.trade_date,old);assert.notEqual(first.token,seedToken);
   assert.equal(svc(`select public.strip_finish_ngx('${old}','18:00','${seedToken}','[]',null,'fetch_failed')`,f.env),'f','Stale token cannot retire the live claim');
   sql(`update public.market_scheduler_claims set lease_expires_at=clock_timestamp()-interval'1 second'where trade_date='${old}'`,f.env);
   assert.equal(svc(`select public.strip_finish_ngx('${old}','18:00','${first.token}','[]',null,'fetch_failed')`,f.env),'f','Expired lease cannot retire work');
