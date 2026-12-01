@@ -1,0 +1,6 @@
+export type NgxFailureCategory='source_http'|'timeout_abort'|'transport'|'admission'|'pdf_invalid_or_size'|'cache'|'persistence'|'unknown';
+export type NgxFailureDiagnostic={category:NgxFailureCategory;httpStatus:number|null};
+export function annotateNgxFailure<T>(error:T,category:NgxFailureCategory,httpStatus?:number|null):T;
+export function ngxFailureDiagnostic(error:unknown):NgxFailureDiagnostic;
+export function observeNgxFailure<T>(category:NgxFailureCategory,work:()=>Promise<T>):Promise<T>;
+export function annotateNgxTransportFailure<T>(error:T,signal:AbortSignal):T;
