@@ -461,7 +461,7 @@ grant execute on function public.market_put_ngx_document(uuid,text,text,text,tex
 -- counts only for its exact old monitored date/slot, never as verified prices.
 grant select(trade_date,slot,requests_used,request_id,status,observed_at,http_status,body_sha256,error_category) on public.market_publication_checks to ngx_missed_monitor;
 grant select(id,trade_date,slot,kind,document,started_at) on public.market_ngx_request_history to ngx_missed_monitor;
-create policy monitor_publication_execution on public.market_publication_checks for select to ngx_missed_monitor using(true);
+create policy monitor_publication_execution on public.market_publication_checks for select to ngx_missed_monitor using(requests_used=1 and status in('awaiting_publication','published','failed','blocked_source'));
 create policy monitor_publication_source_start on public.market_ngx_request_history for select to ngx_missed_monitor using(kind='publication'and document='publication_index');
 create or replace function public.market_detect_missed_runs(p_now timestamptz default clock_timestamp()) returns integer
 language plpgsql security invoker set search_path='' as $$
