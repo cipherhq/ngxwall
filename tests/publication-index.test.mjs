@@ -57,3 +57,9 @@ test('policy URL extension is only literal index equality and still observes exa
  for(const u of[NGX_PUBLICATION_INDEX_URL+'&$top=100',NGX_PUBLICATION_INDEX_URL.replace('eq%201','eq%2010'),NGX_PUBLICATION_INDEX_URL.replace('doclib.ngxgroup.com','evil.invalid'),NGX_PUBLICATION_INDEX_URL.toLowerCase()])assert.throws(()=>ngxPolicyAllows(notPublished,u));
  const deny=new TextEncoder().encode('User-agent: *\nDisallow: /_api/\n');assert.equal(ngxPolicyAllows({...notPublished,body_base64:Buffer.from(deny).toString('base64'),body_sha256:policyHash(deny),not_published:false},NGX_PUBLICATION_INDEX_URL),false);
 });
+
+test('known source controls survive rejecting, throwing and pending body cancellation',async()=>{
+ for(const status of[401,403,429])for(const mode of['reject','throw','pending']){let calls=0,cancels=0;const operation=fetchPublicationIndex({date,admit:async()=>true,fetcher:async()=>{calls++;return{status,headers:new Headers({'Retry-After':'40'}),body:{cancel(){cancels++;if(mode==='throw')throw Error('cleanup');return mode==='reject'?Promise.reject(Error('cleanup')):new Promise(()=>{});}}};}});
+ await assert.rejects(operation,e=>e.httpStatus===status&&e.code===(status===429?'ngx_source_throttled':'ngx_source_denied')&&(status!==429||e.retryAfterSeconds===40));assert.equal(calls,1);assert.equal(cancels,1);
+ }
+});
