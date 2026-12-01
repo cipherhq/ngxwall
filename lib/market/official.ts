@@ -83,7 +83,7 @@ export async function importOfficialEod(date:string,slot:string,token:string,inc
       phaseBudget();
       const due=await db.rpc('market_checkpoint_daily',{p_date:date,p_slot:slot,p_token:token,p_sha:null});
       if(due.error || due.data!==true) throw annotateNgxFailure(new Error('Daily checkpoint rejected'),'persistence');
-      return withNgxRequestPermit(date,slot,token,permit=>downloadNgxPdf(url,undefined,undefined,documentCacheForPermit(permit,evening?phaseDeadlineAt:undefined)));
+      return withNgxRequestPermit(date,slot,token,permit=>downloadNgxPdf(url,undefined,undefined,documentCacheForPermit(permit,evening?phaseDeadlineAt:undefined)),evening?phaseDeadlineAt:undefined);
     };
     let summaryBytes:Uint8Array,reusedSummary=false;
     if(downloadedSummary){
@@ -148,7 +148,7 @@ export async function importOfficialEod(date:string,slot:string,token:string,inc
       phaseBudget();
       await assertEnabled();
       const existingDownload=await loadDailyDocument(date,'shares');
-      const body=existingDownload?.body??await withNgxRequestPermit(date,slot,token,permit=>downloadNgxPdf(officialSharesUrl(date),undefined,undefined,documentCacheForPermit(permit,evening?phaseDeadlineAt:undefined)));
+      const body=existingDownload?.body??await withNgxRequestPermit(date,slot,token,permit=>downloadNgxPdf(officialSharesUrl(date),undefined,undefined,documentCacheForPermit(permit,evening?phaseDeadlineAt:undefined)),evening?phaseDeadlineAt:undefined);
       let universe;
       try{universe=await loadUniverse(body,date);}
       catch(error){await markDailyDocument(date,slot,token,'shares','failed');throw error;}
