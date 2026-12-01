@@ -1,4 +1,5 @@
 import 'server-only';
+import type {PrimaryFundamental} from '@/lib/fundamentals/projection.mjs';
 import {refreshReadFailed} from '@/lib/refresh/read-state';
 import { adminClient } from '@/lib/auth/supabase';
 import { unstable_noStore as noStore } from 'next/cache';
@@ -33,6 +34,7 @@ export type PublicPrice = {
   historyExpected?: number | null;
   historyCalendarKnown?: boolean;
   historyComplete?: boolean;
+  primaryFundamental?:PrimaryFundamental|null;
   pe: number | null;
   dividendYield: number | null;
   high52: number | null;
@@ -110,7 +112,7 @@ export async function getPublicMarket():Promise<PublicMarket> {
   const bySymbol=new Map(result.signals.map(s=>[s.symbol,s]));
   return {...result.market,signalsUnavailable:result.unavailable,prices:result.market.prices.map(price=>{
     const signal=bySymbol.get(price.symbol);
-    return {...price,score:signal?.score??null,sentiment:signal?.sentiment??null,liquid:signal?.liquid??null,pe:signal?.pe??null,dividendYield:signal?.dividendYield??null};
+    return {...price,primaryFundamental:signal?.primaryFundamental??null,score:signal?.score??null,sentiment:signal?.sentiment??null,liquid:signal?.liquid??null,pe:signal?.pe??null,dividendYield:signal?.dividendYield??null};
   })};
 }
 
