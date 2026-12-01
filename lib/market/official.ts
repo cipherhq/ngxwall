@@ -5,6 +5,7 @@ import { adminClient } from '@/lib/auth/supabase';
 import { officialSummaryUrl, officialSharesUrl, summaryReportDate, UnknownNgxInstrumentError } from './official-parser.mjs';
 import { isEodDateReady } from './validation.mjs';
 
+import {annotateNgxFailure,ngxFailureDiagnostic,observeNgxFailure} from './failure-diagnostic.mjs';
 import { downloadNgxPdf } from './download.mjs';
 import { parseOfficialShares, type SharesItem } from './official-shares-parser.mjs';
 import { fetchCompletePages } from './pagination.mjs';
@@ -13,7 +14,9 @@ import { withNgxRequestPermit } from '@/lib/market/request-permit';
 import { resolveOfficialRecordsDetailed } from './official-universe.mjs';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
-import {loadDailyDocument,markDailyDocument} from './daily-documents';
+import {loadDailyDocument as readDailyDocument,markDailyDocument as writeDailyDocument} from './daily-documents';
+const loadDailyDocument=(...args:Parameters<typeof readDailyDocument>)=>observeNgxFailure('cache',()=>readDailyDocument(...args));
+const markDailyDocument=(...args:Parameters<typeof writeDailyDocument>)=>observeNgxFailure('persistence',()=>writeDailyDocument(...args));
 
 export class NgxDeferredError extends Error { readonly code='ngx_deferred'; }
 
@@ -25,7 +28,7 @@ async function extractPages(bytes:Uint8Array):Promise<SharesItem[][]> {
   const task=getDocument({data:bytes,disableFontFace:true,useSystemFonts:false,stopAtErrors:true,standardFontDataUrl:join(packageRoot,'standard_fonts/')});
   const pdf=await task.promise;
   try {
-    if(pdf.numPages<1 || pdf.numPages>60) throw new Error('Invalid NGX page count');
+    if(pdf.numPages<1 || pdf.numPages>60) throw annotateNgxFailure(new Error('Invalid NGX page count'),'pdf_invalid_or_size');
     const pages:SharesItem[][]=[];
     for(let n=1;n<=pdf.numPages;n++) {
       const page=await pdf.getPage(n); const content=await page.getTextContent();
@@ -60,10 +63,10 @@ export async function importOfficialEod(date:string,slot:string,token:string,inc
     db.from('market_feature_flags').select('enabled').eq('name','ngx_collection_enabled').maybeSingle(),
     db.from('market_calendar').select('is_trading_day').eq('market','NGX').eq('calendar_date',date).maybeSingle(),
   ]);
-  if(flag.error || flag.data?.enabled!==true || calendar.error || calendar.data?.is_trading_day!==true || !isEodDateReady(date)) throw new Error('NGX source is not enabled for this date');
+  if(flag.error || flag.data?.enabled!==true || calendar.error || calendar.data?.is_trading_day!==true || !isEodDateReady(date)) throw annotateNgxFailure(new Error('NGX source is not enabled for this date'),'admission');
     const assertEnabled=async()=>{
       const state=await db.from('market_feature_flags').select('enabled').eq('name','ngx_collection_enabled').maybeSingle();
-      if(state.error || state.data?.enabled!==true) throw new Error('NGX collection is disabled');
+      if(state.error || state.data?.enabled!==true) throw annotateNgxFailure(new Error('NGX collection is disabled'),'admission');
     };
     await assertEnabled();
     stage='summary_download';
@@ -75,7 +78,7 @@ export async function importOfficialEod(date:string,slot:string,token:string,inc
     const downloadSummary=async()=>{
       stage='summary_download';
       const due=await db.rpc('market_checkpoint_daily',{p_date:date,p_slot:slot,p_token:token,p_sha:null});
-      if(due.error || due.data!==true) throw new Error('Daily checkpoint rejected');
+      if(due.error || due.data!==true) throw annotateNgxFailure(new Error('Daily checkpoint rejected'),'persistence');
       return withNgxRequestPermit(date,slot,token,permit=>downloadNgxPdf(url,undefined,undefined,documentCacheForPermit(permit)));
     };
     let summaryBytes:Uint8Array,reusedSummary=false;
@@ -84,9 +87,9 @@ export async function importOfficialEod(date:string,slot:string,token:string,inc
       reusedSummary=true;
     } else if(continuation.data?.summary_sha256&&!['failed','awaiting_session'].includes(summaryState.data?.status??'')) {
       const cachedSummary=await db.from('market_document_cache').select('body_base64,body_sha256').eq('source_url',url).maybeSingle();
-      if(cachedSummary.error || !cachedSummary.data || cachedSummary.data.body_sha256!==continuation.data.summary_sha256) throw new Error('Daily source evidence unavailable');
+      if(cachedSummary.error || !cachedSummary.data || cachedSummary.data.body_sha256!==continuation.data.summary_sha256) throw annotateNgxFailure(new Error('Daily source evidence unavailable'),'cache');
       summaryBytes=new Uint8Array(Buffer.from(cachedSummary.data.body_base64,'base64'));
-      if(createHash('sha256').update(summaryBytes).digest('hex')!==continuation.data.summary_sha256) throw new Error('Daily source evidence invalid');
+      if(createHash('sha256').update(summaryBytes).digest('hex')!==continuation.data.summary_sha256) throw annotateNgxFailure(new Error('Daily source evidence invalid'),'cache');
       reusedSummary=true;
     } else {
       summaryBytes=await downloadSummary();
@@ -94,7 +97,7 @@ export async function importOfficialEod(date:string,slot:string,token:string,inc
     const processSummary=async(summaryBytes:Uint8Array,reconfirmCached:boolean):Promise<number|OfficialImportResult|'no_session'>=>{
     const summarySha=createHash('sha256').update(summaryBytes).digest('hex');
     const reusedCheckpoint=await db.rpc('market_checkpoint_daily',{p_date:date,p_slot:slot,p_token:token,p_sha:summarySha});
-    if(reusedCheckpoint.error||reusedCheckpoint.data!==true)throw new Error('Daily checkpoint rejected');
+    if(reusedCheckpoint.error||reusedCheckpoint.data!==true)throw annotateNgxFailure(new Error('Daily checkpoint rejected'),'persistence');
     stage='summary_pdf';
     let text:string,asOf:string;
     try {
@@ -102,7 +105,7 @@ export async function importOfficialEod(date:string,slot:string,token:string,inc
       stage='summary_date';
       text=summaryText(summaryPages);
       asOf=summaryReportDate(text,date);
-    }catch(error){await markDailyDocument(date,slot,token,'summary','failed');throw error;}
+    }catch(error){if(stage==='summary_date')annotateNgxFailure(error,'pdf_invalid_or_size');await markDailyDocument(date,slot,token,'summary','failed');throw error;}
     const existing=await fetchCompletePages((start,end)=>db.from('market_instruments').select('name,symbol,sector',{count:'exact'}).eq('market','NGX').order('symbol').range(start,end),{maxRows:2000});
     if (!existing) throw new Error('Existing instrument metadata unavailable');
     const loadUniverse=async (body:Uint8Array,reportDate:string)=>{
@@ -119,7 +122,7 @@ export async function importOfficialEod(date:string,slot:string,token:string,inc
     if(sharesState.error)throw new Error('Daily shares state unavailable');
     // A failed current-day parse must not sneak back through the generic cache.
     const priorDate=new Date(Date.parse(`${date}T00:00:00Z`)-86400000).toISOString().slice(0,10);
-    const candidate=dailyShares?{body:dailyShares.body,reportDate:date}:await getRecentSharesReport(sharesState.data?.status==='failed'?priorDate:date);
+    const candidate=dailyShares?{body:dailyShares.body,reportDate:date}:await observeNgxFailure('cache',()=>getRecentSharesReport(sharesState.data?.status==='failed'?priorDate:date));
     const candidateAge=candidate?(Date.parse(`${date}T00:00:00Z`)-Date.parse(`${candidate.reportDate}T00:00:00Z`))/86400000:null;
     const cached=candidate&&candidateAge!==null&&candidateAge>=0&&candidateAge<=7?candidate:null;
     let cachedUniverse=null;
@@ -171,7 +174,7 @@ export async function importOfficialEod(date:string,slot:string,token:string,inc
     await markDailyDocument(date,slot,token,'summary','validated');
     stage='price_persistence';
     const result=await db.rpc(bundle?'market_import_daily_bundle':'market_import_scheduled',{p_trade_date:date,p_slot:slot,p_token:token,p_records:records,p_source_url:url});
-    if(result.error || typeof result.data!=='number') throw new Error('NGX import rejected');
+    if(result.error || typeof result.data!=='number') throw annotateNgxFailure(new Error('NGX import rejected'),'persistence');
     // A classification failure cannot roll back or mislabel an already successful
     // immutable price import. The owner can retry from the existing cache.
     try {await applyLatestCachedSectors();}catch{
@@ -184,12 +187,13 @@ export async function importOfficialEod(date:string,slot:string,token:string,inc
   } catch (error) {
     // Stages are fixed internal labels. Never log document contents, headers,
     // credentials or the raw error, which may contain response data.
-    if(error instanceof Error && error.message==='NGX request not admitted') {
+    let notAdmitted=false;try{notAdmitted=error instanceof Error&&error.message==='NGX request not admitted';}catch{}
+    try{console.error('NGX adapter failed at stage',stage,ngxFailureDiagnostic(error));}catch{}
+    if(notAdmitted) {
       const prior=await adminClient().from('market_ngx_request_history').select('id').eq('kind','daily').eq('trade_date',date).eq('slot',slot).eq('document',stage==='shares_download_or_pdf'?'shares':'summary').limit(1);
       if(prior.error || prior.data?.length) throw new Error('Daily document attempt unavailable or already consumed');
       throw new NgxDeferredError('NGX request deferred');
     }
-    console.error('NGX adapter failed at stage',stage);
     throw error;
   }
 }
