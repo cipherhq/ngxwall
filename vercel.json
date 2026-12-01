@@ -12,7 +12,7 @@
     },
     {
       "path": "/api/internal/ngx-eod",
-      "schedule": "0 17 * * *"
+      "schedule": "0 17-20 * * *"
     },
     {
       "path": "/api/internal/news",

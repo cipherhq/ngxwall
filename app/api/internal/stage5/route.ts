@@ -5,6 +5,7 @@ import {runForecastJob} from '@/lib/reports/runner';
 import {reportCandidateSlot} from '@/lib/reports/policy.mjs';
 import {emitAlert} from '@/lib/alerts';
 import {resumeDailyNgx} from '@/lib/market/daily-continuation';
+import {runPublicationCheck} from '@/lib/market/publication-runner';
 import {runDailyStrip} from '@/lib/market-strip/runner';
 import {runPerformanceJobs} from '@/lib/performance/jobs';
 export const runtime='nodejs';
@@ -31,7 +32,10 @@ export async function GET(request:NextRequest){
  }
  const stripPromise=runDailyStrip(Math.min(deadlineAt,Date.now()+45000));
  try{
-  await resumeDailyNgx();
+  const daily=await resumeDailyNgx();
+  // Only this non-report branch can coalesce the one current unspent lookup.
+  // Existing positive/import work always gets the source clock first.
+  if(!daily)await runPublicationCheck();
   const paper=await runPaperJobs();
   const performance=await runPerformanceJobs();
   const strip=await stripPromise;

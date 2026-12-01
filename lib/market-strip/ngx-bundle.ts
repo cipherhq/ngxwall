@@ -12,14 +12,14 @@ import {watDate} from '@/lib/market/validation.mjs';
 export function coverpageUrl(date:string):string {if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||new Date(`${date}T00:00:00Z`).toISOString().slice(0,10)!==date)throw Error('Invalid index date');return `https://doclib.ngxgroup.com/DownloadsContent/COVERPAGE%20FOR%20${date.slice(8)}-${date.slice(5,7)}-${date.slice(0,4)}.pdf`;}
 /** One shared daily slot, with independently durable successful documents.
  * Manual historical price imports intentionally do not call this adapter. */
-export async function importDailyBundle(date:string,slot:string,token:string):Promise<number|'no_session'>{
+export async function importDailyBundle(date:string,slot:string,token:string,publicationRequired=false):Promise<number|'no_session'>{
  const db=adminClient();
  const [source,bundle]=await Promise.all([db.from('strip_sources').select('enabled,stopped').eq('id','ngx').single(),db.from('market_strip_bundles').select('prices_complete,indices_complete').eq('trade_date',date).maybeSingle()]);
  if(source.error||bundle.error)throw Error('Daily strip state unavailable');
  let enabled=source.data.enabled&&!source.data.stopped;
  let count=0,pricesComplete=bundle.data?.prices_complete===true;
  if(!bundle.data?.prices_complete){
-  try{const result=await importOfficialEod(date,slot,token,false,true);if(result==='no_session')return result;count=result;pricesComplete=true;}
+  try{const result=await importOfficialEod(date,slot,token,false,true,publicationRequired);if(result==='no_session')return result;count=result;pricesComplete=true;}
   catch(error){if(!enabled||error instanceof NgxDeferredError)throw error;const failed=await db.rpc('market_bundle_price_failed',{p_date:date,p_slot:slot,p_token:token});if(failed.error||failed.data!==true)throw Error('Price failure state unavailable');}
  }
  try{

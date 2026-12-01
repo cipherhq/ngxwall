@@ -17,6 +17,7 @@ function fixture(preludeMs=0){
   '@/lib/reports/runner':runner.m,
   '@/lib/reports/policy.mjs':{reportCandidateSlot},
   '@/lib/market-strip/runner':{runDailyStrip:async()=>[]},
+  '@/lib/market/publication-runner':{runPublicationCheck:async()=>false},
   '@/lib/performance/jobs':{runPerformanceJobs:async()=>({status:'completed'})},
   '@/lib/alerts':{emitAlert:async event=>{events.push(event);return true;}},
  };
