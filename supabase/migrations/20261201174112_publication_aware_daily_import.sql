@@ -114,6 +114,26 @@ begin
  insert into public.market_ngx_request_permits(trade_date,slot,lease_token,expires_at,history_step)values(p_date,'publication',p_token,least(c.expires_at,c.started_at+interval'90 seconds'),'publication_index')returning id into p;return p;
 end$$;
 
+-- Metadata responses share the same durable Retry-After gate as every NGX job.
+alter function public.market_ngx_throttle(uuid,integer)rename to market_ngx_throttle_before_publication;
+revoke all on function public.market_ngx_throttle_before_publication(uuid,integer) from public,anon,authenticated,service_role,ai_proposer,auto_approver;
+create function public.market_ngx_throttle(p_token uuid,p_seconds integer)returns boolean language plpgsql security definer set search_path=''as $$
+declare p public.market_ngx_request_permits;c public.market_publication_checks;rev bigint;
+begin
+ select *into p from public.market_ngx_request_permits where id=p_token;if not found then return false;end if;
+ if p.slot<>'publication'then return public.market_ngx_throttle_before_publication(p_token,p_seconds);end if;
+ if p_seconds is null or p_seconds not between 1 and 604800 then raise exception'Invalid throttle interval';end if;
+ select revision into rev from public.market_feature_flags where name='ngx_collection_enabled'and enabled for share;if not found then return false;end if;
+ perform 1 from public.market_ngx_request_clock where singleton for update;
+ select *into c from public.market_publication_checks where trade_date=p.trade_date and token=p.lease_token and(status='running'or(status='blocked_source'and error_category='throttled'and http_status=429))and collection_revision=rev and requests_used=1 and request_id=p_token and expires_at>clock_timestamp()for share;if not found then return false;end if;
+ perform 1 from public.market_ngx_request_permits where id=p_token and slot='publication'and requests_made=1 and request_started_at is not null and not stopping and expires_at>clock_timestamp()for share;
+ if not found or not exists(select 1 from public.market_ngx_request_history where id=p_token and trade_date=c.trade_date and kind='publication'and document='publication_index'and slot=c.slot)then return false;end if;
+ update public.market_ngx_request_clock set cooldown_until=greatest(coalesce(cooldown_until,clock_timestamp()),clock_timestamp()+make_interval(secs=>p_seconds))where singleton;
+ if least(p.expires_at,c.expires_at)<=clock_timestamp()then raise exception'Publication throttle fence expired';end if;return true;
+end$$;
+revoke all on function public.market_ngx_throttle(uuid,integer) from public,anon,authenticated,service_role,ai_proposer,auto_approver;
+grant execute on function public.market_ngx_throttle(uuid,integer) to service_role;
+
 -- Hash-checked current policy is independently parsed in SQL at binding/CAS.
 create function public.market_publication_policy(p_sha text)returns boolean language plpgsql security definer set search_path=''as $$
 declare c public.market_ngx_policy_cache;j public.market_ngx_policy_jobs;b bytea;
@@ -244,16 +264,22 @@ revoke all on function public.market_claim_daily_continuation_before_publication
 create function public.market_claim_daily_continuation()returns table(trade_date date,slot text,token uuid,publication_required boolean)language plpgsql security definer set search_path=''as $$
 declare r record;i public.market_publication_imports;rev bigint;
 begin
- for r in select c.*from public.market_claim_daily_continuation_before_publication()c loop
+ loop
+  select c.*into r from public.market_claim_daily_continuation_before_publication()c;
+  if not found then return;end if;
   select *into i from public.market_publication_imports x where x.trade_date=r.trade_date and x.slot=r.slot and x.active;
-  if found then
+  if not found then
+   -- Legacy work has no publication authority. Retire its exact rotated token
+   -- without changing retained documents, source counters or verified prices.
+   update public.market_scheduler_claims q set status='expired'where q.market='NGX'and q.trade_date=r.trade_date and q.slot=r.slot and q.lease_token=r.token and q.status='running';continue;
+  else
    select revision into rev from public.market_feature_flags where name='ngx_collection_enabled'and enabled for share;
    if not found or rev<>i.collection_revision or i.completion_deadline<=clock_timestamp()or(not i.coverpage_only and i.summary_deadline<=clock_timestamp()and not public.market_publication_retained_summary(i.trade_date))then
     -- Retire obsolete work; never renew a stopped worker's data authority.
     update public.market_scheduler_claims q set status='expired'where q.market='NGX'and q.trade_date=r.trade_date and q.slot=r.slot and q.lease_token=r.token and q.status='running';continue;
    end if;
   end if;
-  return query select r.trade_date,r.slot,r.token,i.trade_date is not null;
+  return query select r.trade_date,r.slot,r.token,true;return;
  end loop;
 end$$;
 revoke all on function public.market_claim_daily_continuation() from public,anon,authenticated,service_role,ai_proposer,auto_approver;
@@ -431,4 +457,48 @@ revoke all on function public.market_put_ngx_document(uuid,text,text,text,text,t
 grant execute on function public.market_put_ngx_document(uuid,text,text,text,text,text) to service_role;
 
 -- Standard API schema refresh; no operator-only post-deploy RPC fixup.
+-- Preserve the fixed missed-execution monitor: actual completed lookup proof
+-- counts only for its exact old monitored date/slot, never as verified prices.
+grant select(trade_date,slot,requests_used,request_id,status,observed_at,http_status,body_sha256,error_category) on public.market_publication_checks to ngx_missed_monitor;
+grant select(id,trade_date,slot,kind,document,started_at) on public.market_ngx_request_history to ngx_missed_monitor;
+create policy monitor_publication_execution on public.market_publication_checks for select to ngx_missed_monitor using(true);
+create policy monitor_publication_source_start on public.market_ngx_request_history for select to ngx_missed_monitor using(kind='publication'and document='publication_index');
+create or replace function public.market_detect_missed_runs(p_now timestamptz default clock_timestamp()) returns integer
+language plpgsql security invoker set search_path='' as $$
+declare start_time timestamptz; dayrow record; notice_date date; inserted integer:=0;
+begin
+ select enabled_changed_at into start_time from public.market_feature_flags
+  where name='ngx_collection_enabled' and enabled;
+ if start_time is null then return 0; end if;
+ for dayrow in
+  select c.calendar_date
+  from public.market_calendar c
+  where c.market='NGX' and c.is_trading_day
+    and c.calendar_date >= (start_time at time zone 'Africa/Lagos')::date
+    and c.calendar_date <= (p_now at time zone 'Africa/Lagos')::date
+    and (c.calendar_date < (p_now at time zone 'Africa/Lagos')::date or (p_now at time zone 'Africa/Lagos')::time >= time '19:10')
+    and exists (
+      select 1 from (values ('16:30',time '16:30'),('17:00',time '17:00'),('18:00',time '18:00')) as target(slot,slot_time)
+      where ((c.calendar_date + target.slot_time) at time zone 'Africa/Lagos') >= start_time
+        and not exists(select 1 from public.market_scheduler_claims k
+          where k.market='NGX' and k.trade_date=c.calendar_date and k.slot=target.slot
+            and (k.status in ('success','failed','no_session') or (k.status='running' and k.lease_expires_at>p_now)))
+        and not exists(select 1 from public.market_publication_checks q join public.market_ngx_request_history h on h.id=q.request_id
+          where q.trade_date=c.calendar_date and q.slot=target.slot and q.requests_used=1
+            and h.trade_date=q.trade_date and h.slot=q.slot and h.kind='publication'and h.document='publication_index'
+            and ((q.status in('awaiting_publication','published')and q.observed_at>=h.started_at and q.http_status in(200,304)and q.body_sha256 is not null)
+              or(q.status in('failed','blocked_source')and q.error_category is not null)))
+        and not exists(select 1 from public.market_scheduler_claims k where k.market='NGX' and k.trade_date=c.calendar_date and k.status='success' and k.slot<target.slot)
+    )
+ loop
+  notice_date:=null;
+  insert into public.market_missed_run_notices(trade_date) values(dayrow.calendar_date) on conflict do nothing returning trade_date into notice_date;
+  if notice_date is not null then
+   insert into public.app_operational_alerts(kind,detail) values('job_failed','A scheduled NGX price job did not run. Check scheduler logs.');
+   inserted:=inserted+1;
+  end if;
+ end loop;
+ return inserted;
+end $$;
+
 notify pgrst,'reload schema';

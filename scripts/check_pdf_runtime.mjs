@@ -27,7 +27,7 @@ const nbsReached=path.join(fixtureDirectory,'compiled-buffer-extraction-passed')
 writeFileSync(preload,`
 import fs from 'node:fs';
 const NativeDate=Date;
-const frozen=process.env.PDF_RUNTIME_MODE==='nbs'?'2026-11-27T17:15:00Z':'2026-11-27T15:30:00Z';
+const frozen=process.env.PDF_RUNTIME_MODE==='nbs'?'2026-11-27T17:15:00Z':'2026-11-27T15:45:00Z';
 globalThis.Date=class extends NativeDate {constructor(...args){super(...(args.length?args:[frozen]));}static now(){return new NativeDate(frozen).getTime();}static parse(value){return NativeDate.parse(value);}static UTC(...args){return NativeDate.UTC(...args);}};
 const json=(value,status=200,headers={})=>new Response(JSON.stringify(value),{status,headers:{'content-type':'application/json',...headers}});
 globalThis.fetch=async(input,init)=>{
@@ -62,6 +62,13 @@ globalThis.fetch=async(input,init)=>{
  }
 
  if(rpc==='app_check_rate_limit')return json([{allowed:true,retry_after:0}]);
+ // Synthetic sealed positive credit: the real stage5 continuation dispatches
+ // the compiled adapter; discovery and all grant boundaries have SQL coverage.
+ if(rpc==='market_claim_daily_continuation')return json([]);
+ if(rpc==='market_claim_published_import')return json([{trade_date:'2026-11-27',slot:'16:30',token:'10000000-0000-4000-8000-000000000001',recovery:false,coverpage_only:false}]);
+ if(rpc==='strip_claim')return json(null);
+ // The expected offline shares failure must return503 before any price import.
+ if(rpc==='market_finish_scheduler_slot')return json(false);
  if(['market_claim_scheduler_slot','market_begin_ngx_request','market_admit_ngx_request','market_admit_ngx_document'].includes(rpc))return json('10000000-0000-4000-8000-000000000001');
  if(['market_end_ngx_request','market_finish_scheduler_slot','market_checkpoint_daily'].includes(rpc))return json(true);
  if(rpc==='market_put_ngx_document')return json(null);
@@ -92,7 +99,7 @@ let logs='';server.stdout.on('data',data=>{logs+=data;});server.stderr.on('data'
 try {
  let response;
  for(let attempt=0;attempt<100;attempt++){
-  try {response=await fetch(`http://127.0.0.1:${port}/api/internal/ngx-eod`,{headers:{authorization:`Bearer ${secret}`,'x-vercel-forwarded-for':'127.0.0.1'},signal:AbortSignal.timeout(1000)});break;}
+  try {response=await fetch(`http://127.0.0.1:${port}/api/internal/stage5`,{headers:{authorization:`Bearer ${secret}`,'x-vercel-forwarded-for':'127.0.0.1'},signal:AbortSignal.timeout(1000)});break;}
   catch {if(server.exitCode!==null)break;await new Promise(resolve=>setTimeout(resolve,100));}
  }
  assert.ok(response,`Built server did not respond: ${logs}`);
@@ -100,7 +107,7 @@ try {
  assert.ok(existsSync(reached),`Actual compiled adapter never completed summary extraction: ${logs}`);
  assert.equal(response.status,503,'Offline test must stop before importing prices');
  assert.doesNotMatch(logs,/External network denied|Unexpected offline/);
- console.log('Actual compiled scheduler adapter: PDF extraction and date validation PASS (offline source/database stubs)');
+ console.log('Actual compiled published-credit scheduler adapter: PDF extraction and date validation PASS (offline source/database stubs)');
 } finally {
  server.kill('SIGTERM');
  await new Promise(resolve=>{if(server.exitCode!==null)return resolve();server.once('exit',resolve);setTimeout(()=>{server.kill('SIGKILL');resolve();},3000).unref();});
