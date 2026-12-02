@@ -96,3 +96,15 @@ test('field diagnostics settle atomically, identify their input and reconcile on
  assert.equal(run(['-At','-c',`select has_function_privilege('anon','public.forecast_settle_checked_field(uuid,integer,integer,integer,text,jsonb,text,text)','execute'),has_function_privilege('authenticated','public.forecast_settle_checked_field(uuid,integer,integer,integer,text,jsonb,text,text)','execute');`],env).trim(),'f|f');
  }finally{const r=spawnSync('dropdb',[name],{encoding:'utf8'});assert.equal(r.status,0,r.stderr);}
 });
+
+test('numeric diagnostics are bounded, atomic, idempotent and visible after a valid publication',{skip:!enabled},()=>{
+ const name=`report_numeric_${process.pid}_disposable`,env=fixture(name);try{
+  const id=run(['-At','-c',reserve()],env).trim(),source='50000000-0000-4000-8000-000000000001';
+  const content={headline:{text:'Supply uncertainty remains a research risk.',evidence:[source]},...Object.fromEntries(['whatChanged','buyNow','trim','sellWatch','hold','bull','base','bear','risks','calendar','scorecard'].map(s=>[s,[]]))};
+  const json="'"+JSON.stringify(content).replaceAll("'","''")+"'::jsonb";
+  const bad=spawnSync('psql',['-X','-v','ON_ERROR_STOP=1','-c',`select public.forecast_settle_checked_numeric('${id}',1000,100,0,'measured',${json},null,null,'[{"field":"bull[0].text","token":"unsafe text"}]')`],{env,encoding:'utf8'});assert.notEqual(bad.status,0);
+  assert.equal(run(['-At','-c',`select state from public.llm_reservations where id='${id}';select count(*) from public.llm_usage_ledger where reservation_id='${id}'`],env).trim(),'reserved\n0');
+  const call=`public.forecast_settle_checked_numeric('${id}',1000,100,0,'measured',${json},null,null,'[{"field":"bull[0].text","token":"777%"}]')`;
+  assert.equal(run(['-At','-c',`select ${call};select count(*) from public.forecast_reports where reservation_id='${id}';select count(*) from public.app_operational_alerts where detail like '%field=bull[0].text; token=777%; reservation=${id}%' and resolved_at is not null;select count(*) from public.llm_usage_ledger where reservation_id='${id}';select ${call};select count(*) from public.app_operational_alerts where detail like '%field=bull[0].text; token=777%; reservation=${id}%';`],env).trim(),'t\n1\n1\n1\nf\n1');
+ }finally{const r=spawnSync('dropdb',[name],{encoding:'utf8'});assert.equal(r.status,0,r.stderr);}
+});

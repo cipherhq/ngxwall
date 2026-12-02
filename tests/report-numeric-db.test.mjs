@@ -1,0 +1,11 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {spawnSync} from 'node:child_process';
+const enabled=process.env.REPORT_BUDGET_DISPOSABLE==='1';
+test('SQL independently checks frozen labeled prices, changes and cited numeric headlines',{skip:!enabled},()=>{
+ if(!process.env.PGDATABASE?.includes('disposable'))throw Error('Disposable database required');
+ const source={id:'news',headline:'ALPHA results',summary:'Research context'},signal={symbol:'ALPHA',eligible:true,evidence:['news'],price:100.124,changePct:2.51,levels:{entry:100.124,stop:90.11,target1:115,target2:130},allowedActions:['buyNow']};
+ const snapshot={sources:[source],signals:[signal],knownSymbols:['ALPHA']},sections=['whatChanged','buyNow','trim','sellWatch','hold','bull','base','bear','risks','calendar','scorecard'];
+ const mk=text=>({headline:{text,evidence:['news']},...Object.fromEntries(sections.map(s=>[s,[]]))});
+ const q=v=>"'"+JSON.stringify(v).replaceAll("'","''")+"'::jsonb";
+ const statements=['ALPHA rose 2.5%.','ALPHA fell 2.5%.','ALPHA price is 100.12.','ALPHA price is 777.','ALPHA change is NGN 2.5%.'].map(t=>`select public.forecast_validate(${q(mk(t))},${q(snapshot)});`).join('');
+ const r=spawnSync('psql',['-X','-At','-v','ON_ERROR_STOP=1','-c',statements],{encoding:'utf8'});assert.equal(r.status,0,r.stderr);assert.equal(r.stdout.trim(),'t\nf\nt\nf\nf');
+});
