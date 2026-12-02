@@ -2,8 +2,8 @@ export type ReportSource={id:string;headline:string;summary:string;url:string;so
 export type Claim={text:string;evidence:string[]};
 export type StockClaim=Claim&{symbol:string};
 export type ReportContent={headline:Claim;whatChanged:Claim[];buyNow:StockClaim[];trim:StockClaim[];sellWatch:StockClaim[];hold:StockClaim[];bull:Claim[];base:Claim[];bear:Claim[];risks:Claim[];calendar:Claim[];scorecard:Claim[]};
-export type FrozenSignal={symbol:string;eligible:boolean;evidence:string[];score:number|null;levels:{entry:number;stop:number;target1:number;target2:number;rulesRevision:number}|null;tradeDate:string;price:number|null;policyVersion:string;allowedActions:string[];positionContext:Array<{symbol:string;action:string;opportunityId:string;reason:string}>};
-export type ReportSnapshot={cutoff:string;sources:ReportSource[];signals:FrozenSignal[];knownSymbols:string[];gaps:string[];houseRevision:number};
+export type FrozenSignal={symbol:string;eligible:boolean;evidence:string[];score:number|null;levels:{entry:number;stop:number;target1:number;target2:number;rulesRevision:number}|null;tradeDate:string;price:number|null;changePct?:number|null;policyVersion:string;allowedActions:string[];positionContext:Array<{symbol:string;action:string;opportunityId:string;reason:string}>};
+export type ReportSnapshot={cutoff:string;sources:ReportSource[];signals:FrozenSignal[];movers?:Array<{symbol:string;tradeDate:string;price:number|null;changePct:number|null}>;knownSymbols:string[];gaps:string[];houseRevision:number};
 export const REPORT_POLICY_VERSION:string;
 export const SECTIONS:string[];
 export function fingerprint(snapshot:ReportSnapshot):string;
@@ -12,6 +12,8 @@ export function reportSlot(now:Date,calendar:Array<{calendar_date:string;is_trad
 export function material(snapshot:ReportSnapshot,previous:ReportSnapshot|null):boolean;
 export function normalizeReportTypography(value:unknown):unknown;
 export function reportFailureField(error:unknown):string|null;
+export type ReportNumericDiagnostic={field:string;token:string};
+export function sanitizeReportNumbers(value:unknown,snapshot:ReportSnapshot):{content:unknown;diagnostics:ReportNumericDiagnostic[]};
 export function validateReport(value:unknown,snapshot:ReportSnapshot):ReportContent;
 export type ReportRejection='provider_refusal'|'provider_limit'|'provider_shape'|'json'|'schema'|'text'|'citation'|'ticker'|'action'|'dataset';
 export function reportOutputSchema():Record<string,unknown>;
