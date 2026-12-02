@@ -15,6 +15,8 @@ test('reviewed one-word brand matches, longer issuer wins, and generic ticker ne
  const issuers=[{symbol:'TRANSCORP',name:'Transnational Corporation Plc'},{symbol:'TRANSPOWER',name:'Transcorp Power Plc'},{symbol:'TOTAL',name:'TotalEnergies Marketing Nigeria Plc'}];
  assert.deepEqual(matchArticleTickers({headline:'Transcorp earnings rise'},issuers),['TRANSCORP']);
  assert.deepEqual(matchArticleTickers({headline:'Transcorp Power earnings rise'},issuers),['TRANSPOWER']);
+ assert.deepEqual(matchArticleTickers({headline:'TRANSCORP POWER earnings rise'},issuers),['TRANSPOWER']);
+ assert.deepEqual(matchArticleTickers({headline:'$TRANSCORP and TRANSCORP POWER earnings rise'},issuers),['TRANSCORP','TRANSPOWER']);
  assert.deepEqual(matchArticleTickers({headline:'TOTAL spending rises'},issuers),[]);
  assert.deepEqual(matchArticleTickers({headline:'NGX:TOTAL earnings rise'},issuers),['TOTAL']);
 });
