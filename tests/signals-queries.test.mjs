@@ -20,10 +20,10 @@ test('server signals use stored bounded projections and preserve safe complete s
  const {state,queries}=fixture();const r=await queries.getSignals();assert.equal(r.unavailable,false);assert.equal(r.signals[0].score,100);assert.equal(r.signals[0].levels.rulesRevision,2);assert.equal(r.market.prices[0].symbol,'ALPHA');assert.equal((await queries.getSignal('ALPHA')).score,100);assert.equal(await queries.getSignal('bad symbol'),null);assert.ok(state.calls.includes('news_tags'));
 });
 test('anonymous access fails before any stored input read and backend failures are distinct from absent evidence',async()=>{
- const {state,queries}=fixture();state.authorized=false;await assert.rejects(queries.getSignals(),/redirect/);assert.deepEqual(state.calls,[]);state.authorized=true;state.fail='news_tags';let r=await queries.getSignals();assert.equal(r.unavailable,true);assert.equal(r.signals.length,0);assert.equal(r.market.prices.length,1);state.fail=null;state.rows.news_tags=[];r=await queries.getSignals();assert.equal(r.unavailable,false);assert.equal(r.signals[0].score,90);
+ const {state,queries}=fixture();state.authorized=false;await assert.rejects(queries.getSignals(),/redirect/);assert.deepEqual(state.calls,[]);state.authorized=true;state.fail='news_tags';let r=await queries.getSignals();assert.equal(r.unavailable,true);assert.equal(r.signals.length,0);assert.equal(r.market.prices.length,1);state.fail=null;state.rows.news_tags=[];r=await queries.getSignals();assert.equal(r.unavailable,false);assert.equal(r.signals[0].score,100);
 });
 test('query ticker indexing never resurrects older tag associations removed by a newer tag',async()=>{
- const {state,queries}=fixture();state.rows.news_tags.push({...state.rows.news_tags[0],id:'newer',created_at:new Date(Date.now()-1000).toISOString(),tickers:[]});const r=await queries.getSignals();assert.equal(r.unavailable,false);assert.equal(r.signals[0].score,90);assert.equal(r.signals[0].evidence.length,1);
+ const {state,queries}=fixture();state.rows.news_tags.push({...state.rows.news_tags[0],id:'newer',created_at:new Date(Date.now()-1000).toISOString(),tickers:[]});const r=await queries.getSignals();assert.equal(r.unavailable,false);assert.equal(r.signals[0].score,100);assert.equal(r.signals[0].evidence.length,1);
 });
 test('chart retains dated exact-ticker stories older than seven days without changing scoring eligibility',async()=>{
  const {state,queries}=fixture(),now=new Date(),old=new Date(now.getTime()-10*86400000).toISOString();
@@ -69,8 +69,8 @@ test('scoring cannot use raw unverified history or an unverified current quote',
  const {state,queries}=fixture();let result=await queries.getSignals();assert.equal(result.signals[0].score,100);assert.ok(state.calls.includes('market_verified_signal_history'));assert.ok(!state.calls.includes('market_eod_prices'));
  state.rows.market_verified_signal_history.pop();result=await queries.getSignals();assert.equal(result.unavailable,false);assert.equal(result.signals[0].score,null);assert.equal(result.signals[0].levels,null);
 });
-test('one absent manifest-backed prior session keeps momentum volume and liquidity unavailable',async()=>{
- const {state,queries}=fixture();state.rows.market_verified_signal_history.splice(5,1);const result=await queries.getSignals();assert.equal(result.signals[0].score,null);assert.equal(result.signals[0].levels,null);assert.equal(result.signals[0].components.filter(c=>c.value===null).length,3);
+test('one absent prior session is disclosed and remaining verified observations can score',async()=>{
+ const {state,queries}=fixture();state.rows.market_verified_signal_history.splice(5,1);const result=await queries.getSignals();assert.equal(result.signals[0].score,100);assert.equal(result.signals[0].historyObservations,19);assert.ok(result.signals[0].levels);assert.match(result.signals[0].components[1].reason,/19 observed of 20/);
 });
 
 test('signal history bounds use WAT midnight consistently with the capped database window',async()=>{
@@ -80,6 +80,6 @@ test('signal history bounds use WAT midnight consistently with the capped databa
 test('reads the current stored threshold configuration and fails closed on bad values',async()=>{
  const {state,queries}=fixture();state.rows.paper_execution_policies=[{policy:{signalThresholds:{minScore:95,minCoverage:80}}}];
  let result=await queries.getSignals();assert.equal(result.unavailable,false);assert.equal(result.signalThresholds.minScore,95);
- state.rows.news_tags=[];result=await queries.getSignals();assert.equal(result.signals[0].score,90);assert.equal(result.signals[0].levels,null);
+ state.rows.news_tags=[];for(const row of state.rows.market_verified_signal_history)row.volume=4000000;result=await queries.getSignals();assert.ok(result.signals[0].score<95);assert.equal(result.signals[0].levels,null);
  state.rows.paper_execution_policies=[{policy:{signalThresholds:{minScore:101,minCoverage:80}}}];result=await queries.getSignals();assert.equal(result.unavailable,true);
 });
