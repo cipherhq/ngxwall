@@ -19,13 +19,13 @@ function fixture(){
   if(name==='market_end_ngx_request'){state.events.push('release');return {data:true,error:null};}
   if(name==='market_claim_daily_continuation')return {data:state.resume?[state.resume]:[],error:null};
   if(name==='market_claim_published_import'){if(!state.positive||state.consumed)return {data:[],error:null};state.consumed=true;return {data:[{...claim,slot:state.recovery?'dec1-recovery':claim.slot,recovery:state.recovery}],error:null};}
-  if(name==='market_finish_scheduler_slot')return {data:true,error:null};throw Error('Unexpected RPC '+name);
+  if(name==='market_finish_scheduler_slot'||name==='market_finish_scheduler_slot_diagnosed')return {data:true,error:null};throw Error('Unexpected RPC '+name);
  }};
  const run=load('lib/market/publication-runner.ts',{'server-only':{},'node:crypto':{createHash},'@/lib/auth/supabase':{adminClient:()=>db},'./ngx-policy':{ensureNgxPolicy:async()=>({ready:state.policy,refreshed:state.refreshed}),authorizeNgxUrl:async(p,u)=>{assert.equal(p,'source-permit');assert.equal(u,index.NGX_PUBLICATION_INDEX_URL);state.events.push('policy');return state.allow;}},'./request-permit':{recordNgxSourceResponse:async error=>state.events.push(error.code||'source-failure')},'./publication-index.mjs':{...index,fetchPublicationIndex:async opts=>index.fetchPublicationIndex({...opts,fetcher:async(u,o)=>{
   state.events.push('fetch');assert.equal(u,index.NGX_PUBLICATION_INDEX_URL);assert.equal(o.redirect,'error');const rows=state.published?[{Title:'DAILY SUMMARY FOR 01-12-2026',EncodedAbsUrl:officialSummaryUrl('2026-12-01'),Expiry_Date:null}]:[];return new Response(JSON.stringify({d:{results:rows}}),{status:state.status,headers:{'Content-Type':'application/json'}});
  }})}});
  const call=async(kind,...args)=>{state.imports.push([kind,...args]);if(state.failure)throw state.failure;return 146;};
- const resume=load('lib/market/daily-continuation.ts',{'server-only':{},'@/lib/auth/supabase':{adminClient:()=>db},'./official':{NgxDeferredError:Deferred,importOfficialEod:(...args)=>call('price-only',...args)},'@/lib/market-strip/ngx-bundle':{importDailyBundle:(...args)=>call('bundle',...args)},'@/lib/alerts':{emitAlert:async a=>{state.alerts.push(a);}},'./official-parser.mjs':{officialSummaryUrl}});
+ const resume=load('lib/market/daily-continuation.ts',{'server-only':{},'@/lib/auth/supabase':{adminClient:()=>db},'./official':{NgxDeferredError:Deferred,importOfficialEod:(...args)=>call('price-only',...args)},'@/lib/market-strip/ngx-bundle':{importDailyBundle:(...args)=>call('bundle',...args)},'@/lib/alerts':{emitAlert:async a=>{state.alerts.push(a);}},'./official-parser.mjs':{officialSummaryUrl},'./failure-diagnostic.mjs':{ngxFailureDiagnostic:()=>({category:'unknown',httpStatus:null}),ngxFailureStage:()=> 'unknown'}});
  return {state,run:run.runPublicationCheck,resume:resume.resumeDailyNgx};
 }
 test('absent official listing stores its actual response but never dispatches the price importer',async()=>{
