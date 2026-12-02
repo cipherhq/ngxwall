@@ -1,4 +1,4 @@
-import test from 'node:test';import assert from 'node:assert/strict';import {validateReport} from '../lib/reports/policy.mjs';import {spawn,spawnSync} from 'node:child_process';
+import test from 'node:test';import assert from 'node:assert/strict';import {sanitizeReportNumbers,validateReport} from '../lib/reports/policy.mjs';import {spawn,spawnSync} from 'node:child_process';
 const enabled=process.env.REPORT_BUDGET_DISPOSABLE==='1';
 const run=(args,env=process.env)=>{const r=spawnSync('psql',['-X','-v','ON_ERROR_STOP=1',...args],{encoding:'utf8',env});assert.equal(r.status,0,r.stderr);return r.stdout;};
 function fixture(name){const base=process.env.PGDATABASE;if(!base?.includes('disposable'))throw Error('Disposable template required');let r=spawnSync('createdb',['-T',base,name],{encoding:'utf8'});assert.equal(r.status,0,r.stderr);const env={...process.env,PGDATABASE:name};
@@ -98,6 +98,32 @@ test('field diagnostics settle atomically, identify their input and reconcile on
  }finally{const r=spawnSync('dropdb',[name],{encoding:'utf8'});assert.equal(r.status,0,r.stderr);}
 });
 
+test('numeric diagnostics are bounded, atomic, idempotent and visible after a valid publication',{skip:!enabled},()=>{
+ const name=`report_numeric_${process.pid}_disposable`,env=fixture(name);try{
+  const id=run(['-At','-c',reserve()],env).trim(),source='50000000-0000-4000-8000-000000000001';
+  const content={headline:{text:'Supply, demand, and prices remain uncertain.',evidence:[source]},...Object.fromEntries(['whatChanged','buyNow','trim','sellWatch','hold','bull','base','bear','risks','calendar','scorecard'].map(s=>[s,[]]))};
+  const longToken='9'.repeat(450);
+  content.bull=[{text:'Research remains cautious. A value of 12.34567890123456789 appeared. Another value was 888.',evidence:[source]},{text:`Research remains cautious. A value of ${longToken} appeared.`,evidence:[source]},...Array.from({length:5},()=>({text:'Another supported claim.',evidence:[source]}))];
+  const sanitized=sanitizeReportNumbers(content,{signals:[],sources:[],knownSymbols:[]});assert.deepEqual(sanitized.diagnostics,[{field:'bull[0].text',token:'12.34567890123456789'},{field:'bull[0].text',token:'888'},{field:'bull[1].text',token:longToken}]);
+  const json="'"+JSON.stringify(sanitized.content).replaceAll("'","''")+"'::jsonb", diagnostics="'"+JSON.stringify(sanitized.diagnostics)+"'::jsonb";
+  const bad=spawnSync('psql',['-X','-v','ON_ERROR_STOP=1','-c',`select public.forecast_settle_checked_numeric('${id}',1000,100,0,'measured',${json},null,null,'[{"field":"bull[0].text","token":"unsafe text"}]')`],{env,encoding:'utf8'});assert.notEqual(bad.status,0);
+  assert.equal(run(['-At','-c',`select state from public.llm_reservations where id='${id}';select count(*) from public.llm_usage_ledger where reservation_id='${id}'`],env).trim(),'reserved\n0');
+  const call=`public.forecast_settle_checked_numeric('${id}',1000,100,0,'measured',${json},null,null,${diagnostics})`;
+  assert.equal(run(['-At','-c',`select ${call};select count(*) from public.forecast_reports where reservation_id='${id}';select count(*) from public.app_operational_alerts where detail like '%field=bull[0].text; token=12.34567890123456789; reservation=${id}%' and resolved_at is not null;select count(*) from public.app_operational_alerts where detail like '%field=bull[0].text; token=888; reservation=${id}%' and resolved_at is not null;select count(*) from public.app_operational_alerts where detail like '%field=bull[1].text; token-part=1/2; token=${longToken.slice(0,300)}; reservation=${id}%';select count(*) from public.app_operational_alerts where detail like '%field=bull[1].text; token-part=2/2; token=${longToken.slice(300)}; reservation=${id}%';select count(*) from public.llm_usage_ledger where reservation_id='${id}';select ${call};select count(*) from public.app_operational_alerts where detail like '%field=bull[0].text; token=12.34567890123456789; reservation=${id}%';`],env).trim(),'t\n1\n1\n1\n1\n1\n1\nf\n1');
+ }finally{const r=spawnSync('dropdb',[name],{encoding:'utf8'});assert.equal(r.status,0,r.stderr);}
+});
+
+test('many unsupported sentences settle measured usage and retain bounded claim diagnostics',{skip:!enabled},()=>{
+ const name=`report_numeric_many_${process.pid}_disposable`,env=fixture(name);try{
+  const id=run(['-At','-c',reserve()],env).trim(),source='50000000-0000-4000-8000-000000000001';
+  const content={headline:{text:'Supply remains uncertain.',evidence:[source]},...Object.fromEntries(['whatChanged','buyNow','trim','sellWatch','hold','bull','base','bear','risks','calendar','scorecard'].map(s=>[s,[]]))};
+  for(const section of ['whatChanged','bull','base','bear','risks'])content[section]=Array.from({length:8},()=>({text:'1. '.repeat(190),evidence:[source]}));
+  let error;try{sanitizeReportNumbers(content,{signals:[],sources:[],knownSymbols:[]})}catch(e){error=e;}assert.equal(error.numericDiagnostics.length,7600);
+  const diagnostics="'"+JSON.stringify(error.numericDiagnostics)+"'::jsonb";
+  assert.equal(run(['-At','-c',`select public.forecast_settle_checked_numeric('${id}',1000,100,0,'measured-many',null,'text','whatChanged[0].text',${diagnostics});select count(*) from public.llm_usage_ledger where reservation_id='${id}';select state from public.llm_reservations where id='${id}';with chunks as (select substring(detail from 'field=([^;]+)') as field,substring(detail from 'tokens-part=([0-9]+)/')::integer as part,substring(detail from '; data=(.*); reservation=') as data from public.app_operational_alerts where detail like '%tokens-part=%; data=%; reservation=${id}%'),lists as (select field,string_agg(data,'' order by part)::jsonb as tokens from chunks group by field) select count(*)||'|'||sum(jsonb_array_length(tokens))||'|'||bool_and(not exists(select 1 from jsonb_array_elements(tokens) t where t<>'"1"'::jsonb)) from lists;select count(*)<200 from public.app_operational_alerts where detail like '%tokens-part=%; data=%; reservation=${id}%';select safety_paused from public.llm_settings;`],env).trim(),'f\n1\nsettled\n40|7600|true\nt\nf');
+ }finally{const r=spawnSync('dropdb',[name],{encoding:'utf8'});assert.equal(r.status,0,r.stderr);}
+});
+
 test('bounded report reserves at most forty cents and rejects invented price changes',{skip:!enabled},()=>{
  const name=`report_bound_${process.pid}_disposable`,env=fixture(name);try{
   run(['-c',`insert into public.market_instruments(market,symbol,currency,name,sector)values('NGX','BOUND','NGN','Bounded test','Banking');insert into public.market_eod_prices(market,symbol,trade_date,currency,close,volume,change_pct,source_url)values('NGX','BOUND',(now() at time zone 'Africa/Lagos')::date,'NGN',100,1000,7.5,'https://example.test/source');`],env);
@@ -114,5 +140,16 @@ test('three separate scheduled windows can reserve once each under the shared ca
   assert.ok(ids.every(id=>/^[0-9a-f-]{36}$/.test(id)));
   assert.equal(run(['-At','-c',"select count(*)||'|'||sum(maximum_micro) from public.llm_reservations where purpose='report'"],env).trim(),'3|780000');
   assert.equal(run(['-At','-c',reserve('d','window-1')],env).trim(),'DENIED');
+ }finally{const r=spawnSync('dropdb',[name],{encoding:'utf8'});assert.equal(r.status,0,r.stderr);}
+});
+
+test('movers require a verified session and the exact stored close and change',{skip:!enabled},()=>{
+ const name=`report_mover_${process.pid}_disposable`,env=fixture(name);try{
+  run(['-c',`insert into public.market_instruments(market,symbol,currency,name) values('NGX','MOVE','NGN','Mover Fixture');insert into public.market_eod_prices(market,symbol,trade_date,currency,close,volume,change_pct,source_url) values('NGX','MOVE',(now() at time zone 'Africa/Lagos')::date,'NGN',100,1000,7.5,'https://example.test/source');`],env);
+  const query=(price,change,cutoff='clock_timestamp()')=>`select public.forecast_reserve(repeat('f',64),'mover-check',jsonb_build_object('cutoff',${cutoff},'sources',(select jsonb_agg(jsonb_build_object('id',a.id,'headline',a.headline,'summary',t.summary,'impact',t.impact,'url',a.url,'sourceName',s.name,'publishedAt',a.published_at)) from public.news_articles a join public.news_tags t on t.article_id=a.id join public.news_sources s on s.id=a.source_id),'signals','[]'::jsonb,'movers',jsonb_build_array(jsonb_build_object('symbol','MOVE','tradeDate',(now() at time zone 'Africa/Lagos')::date,'price',${price},'changePct',${change})),'knownSymbols',jsonb_build_array('MOVE'),'gaps','[]'::jsonb,'houseRevision',0),'anthropic','claude-sonnet-5-5','2026-11-29-claude55');`;
+  const denied=(price,change,cutoff)=>{const r=spawnSync('psql',['-X','-v','ON_ERROR_STOP=1','-c',query(price,change,cutoff)],{env,encoding:'utf8'});assert.notEqual(r.status,0);assert.match(r.stderr,/Unverified mover/);};
+  denied(100,7.5);
+  run(['-c',`insert into public.market_verified_sessions(trade_date,source_url,body_sha256,row_count,verified_at,identities) values((now() at time zone 'Africa/Lagos')::date,'https://doclib.ngxgroup.com/DownloadsContent/DAILY%20SUMMARY%20FOR%20'||to_char((now() at time zone 'Africa/Lagos')::date,'DD-MM-YYYY')||'.pdf',repeat('c',64),1,(select imported_at-interval '1 second' from public.market_eod_prices where market='NGX' and symbol='MOVE'),'[{"symbol":"MOVE","name":"Mover Fixture"}]');`],env);
+  denied(101,7.5);denied(100,8.5);denied(100,7.5,"(select imported_at-interval '1 millisecond' from public.market_eod_prices where market='NGX' and symbol='MOVE')");assert.match(run(['-At','-c',query(100,7.5)],env).trim(),/^[0-9a-f-]{36}$/);
  }finally{const r=spawnSync('dropdb',[name],{encoding:'utf8'});assert.equal(r.status,0,r.stderr);}
 });

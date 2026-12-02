@@ -12,6 +12,8 @@ export function reportSlot(now:Date,calendar:Array<{calendar_date:string;is_trad
 export function material(snapshot:ReportSnapshot,previous:ReportSnapshot|null):boolean;
 export function normalizeReportTypography(value:unknown):unknown;
 export function reportFailureField(error:unknown):string|null;
+export type ReportNumericDiagnostic={field:string;token:string};
+export function sanitizeReportNumbers(value:unknown,snapshot:ReportSnapshot):{content:unknown;diagnostics:ReportNumericDiagnostic[]};
 export function validateReport(value:unknown,snapshot:ReportSnapshot):ReportContent;
 export type ReportRejection='provider_refusal'|'provider_limit'|'provider_shape'|'json'|'schema'|'text'|'citation'|'ticker'|'action'|'dataset';
 export function reportOutputSchema():Record<string,unknown>;
