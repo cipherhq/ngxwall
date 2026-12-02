@@ -191,7 +191,7 @@ export async function importOfficialEod(date:string,slot:string,token:string,inc
     // credentials or the raw error, which may contain response data.
     let notAdmitted=false;try{notAdmitted=error instanceof Error&&error.message==='NGX request not admitted';}catch{}
     annotateNgxStage(error,stage);
-    console.error('NGX adapter failed at stage',stage,ngxFailureDiagnostic(error));
+    try{console.error('NGX adapter failed at stage',stage,ngxFailureDiagnostic(error));}catch{}
     if(notAdmitted) {
       const prior=await adminClient().from('market_ngx_request_history').select('id').eq('kind','daily').eq('trade_date',date).eq('slot',slot).eq('document',stage==='shares_download_or_pdf'?'shares':'summary').limit(1);
       if(prior.error || prior.data?.length) throw new Error('Daily document attempt unavailable or already consumed');
