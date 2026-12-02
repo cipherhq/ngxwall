@@ -10,6 +10,12 @@ import {fetchCompletePages} from '@/lib/market/pagination.mjs';
 import {watDate} from '@/lib/market/validation.mjs';
 import {computeSignal,newsContribution,isValidSignalTag,safeEvidenceUrl,type SignalEvidence,type StockSignal,type SignalArticle,type StoredSignalTag,type SignalSource,type FundamentalRow,type CalendarRow,type PriceHistory} from './policy.mjs';
 export type {StockSignal} from './policy.mjs';
+type CorrectedTag=StoredSignalTag&{deterministic_tickers?:StoredSignalTag['tickers']|null;deterministic_matched_at?:string|null;reviewed_ticker_additions?:StoredSignalTag['tickers']|null;reviewed_ticker_added_at?:string|null};
+function tagAt(tag:CorrectedTag,at:number):StoredSignalTag {
+ const base=tag.deterministic_matched_at&&Date.parse(tag.deterministic_matched_at)<=at&&Array.isArray(tag.deterministic_tickers)?tag.deterministic_tickers:tag.tickers;
+ const additions=tag.reviewed_ticker_added_at&&Date.parse(tag.reviewed_ticker_added_at)<=at&&Array.isArray(tag.reviewed_ticker_additions)?tag.reviewed_ticker_additions:[];
+ return {...tag,tickers:[...(Array.isArray(base)?base:[]),...additions]};
+}
 export type SignalResult={signals:StockSignal[];unavailable:boolean;market:PublicMarket;houseRevision?:number;signalThresholds?:{minScore:number;minCoverage:number}};
 /** Shared, server-only, request-scoped computation. No imports, model calls,
  * persistence or public cache occurs on a research read. */
@@ -40,8 +46,8 @@ export async function readSignalsForJob(now=new Date(),base?:PublicMarket):Promi
   const tags:StoredSignalTag[]=[];
   for(let offset=0;offset<articles.length;offset+=200){
    const ids=articles.slice(offset,offset+200).map(a=>a.id);
-   const batch=await fetchCompletePages((start,end)=>db.from('news_tags').select('id,article_id,created_at,sentiment,impact,horizon,confidence,tickers,deterministic_tickers,deterministic_matched_at',{count:'exact'}).in('article_id',ids).lte('created_at',now.toISOString()).order('created_at',{ascending:false}).order('id').range(start,end),{maxRows:10000});
-   if(!batch)throw Error('Signal analysis unavailable');tags.push(...(batch as (StoredSignalTag&{deterministic_tickers?:StoredSignalTag['tickers']|null;deterministic_matched_at?:string|null})[]).map(tag=>({...tag,tickers:tag.deterministic_matched_at&&Date.parse(tag.deterministic_matched_at)<=now.getTime()&&Array.isArray(tag.deterministic_tickers)?tag.deterministic_tickers:tag.tickers})));
+   const batch=await fetchCompletePages((start,end)=>db.from('news_tags').select('id,article_id,created_at,sentiment,impact,horizon,confidence,tickers,deterministic_tickers,deterministic_matched_at,reviewed_ticker_additions,reviewed_ticker_added_at',{count:'exact'}).in('article_id',ids).lte('created_at',now.toISOString()).order('created_at',{ascending:false}).order('id').range(start,end),{maxRows:10000});
+   if(!batch)throw Error('Signal analysis unavailable');tags.push(...(batch as CorrectedTag[]).map(tag=>tagAt(tag,now.getTime())));
    if(tags.length>50000)throw Error('Signal analysis bound exceeded');
   }
   // Index once, instead of rescanning every historical/news row for every stock.
@@ -93,8 +99,8 @@ export async function getChartEvidence(symbol:string,fromDate:string,toDate:stri
   const tags:StoredSignalTag[]=[];
   for(let offset=0;offset<articles.length;offset+=200){
    const ids=articles.slice(offset,offset+200).map(a=>a.id);
-   const batch=await fetchCompletePages((start,end)=>db.from('news_tags').select('id,article_id,created_at,sentiment,impact,horizon,confidence,tickers,deterministic_tickers,deterministic_matched_at',{count:'exact'}).in('article_id',ids).lte('created_at',now.toISOString()).order('created_at',{ascending:false}).order('id').range(start,end),{maxRows:10000});
-   if(!batch)throw Error('Chart analysis unavailable');tags.push(...(batch as (StoredSignalTag&{deterministic_tickers?:StoredSignalTag['tickers']|null;deterministic_matched_at?:string|null})[]).map(tag=>({...tag,tickers:tag.deterministic_matched_at&&Date.parse(tag.deterministic_matched_at)<=nowMs&&Array.isArray(tag.deterministic_tickers)?tag.deterministic_tickers:tag.tickers})));
+   const batch=await fetchCompletePages((start,end)=>db.from('news_tags').select('id,article_id,created_at,sentiment,impact,horizon,confidence,tickers,deterministic_tickers,deterministic_matched_at,reviewed_ticker_additions,reviewed_ticker_added_at',{count:'exact'}).in('article_id',ids).lte('created_at',now.toISOString()).order('created_at',{ascending:false}).order('id').range(start,end),{maxRows:10000});
+   if(!batch)throw Error('Chart analysis unavailable');tags.push(...(batch as CorrectedTag[]).map(tag=>tagAt(tag,nowMs)));
    if(tags.length>50000)throw Error('Chart analysis bound exceeded');
   }
   const latest=new Map<string,StoredSignalTag>();
