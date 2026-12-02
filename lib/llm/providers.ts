@@ -33,6 +33,17 @@ function requestTimeout(r:ModelRequest){
  const remaining=Math.floor(r.deadlineAt-Date.now());if(!Number.isFinite(remaining)||remaining<=0)throw new ProviderFailure('timeout');
  return Math.min(maximum,remaining);
 }
+// Count the full report request, including its output schema, before reserving
+// or generating. A generous margin covers provider counting differences.
+export async function countReportInput(provider:'openai'|'anthropic',r:ModelRequest):Promise<number>{
+ const text=JSON.stringify({system:r.system,user:r.user,schema:r.outputSchema??null});
+ if(new TextEncoder().encode(text).byteLength>50000)throw new ProviderFailure('response_limit');
+ const format=r.outputSchema?{type:'json_schema',schema:r.outputSchema}:undefined;
+ const result=provider==='anthropic'
+  ?await response('https://api.anthropic.com/v1/messages/count_tokens',{'x-api-key':r.key,'anthropic-version':'2023-06-01'},{model:r.model,system:r.system,messages:[{role:'user',content:r.user}],...(format?{output_config:{format}}:{})},requestTimeout(r))
+  :await response('https://api.openai.com/v1/responses/input_tokens',{'authorization':`Bearer ${r.key}`},{model:r.model,instructions:r.system,input:r.user,...(format?{text:{format:{...format,name:'ngxwall_forecast',strict:true}}}:{})},requestTimeout(r));
+ const n=count(result.input_tokens);if(n>80000)throw new ProviderFailure('response_limit');return n;
+}
 export const openaiProvider:TagProvider={async tag(r){
  const d=await response('https://api.openai.com/v1/chat/completions',{'authorization':`Bearer ${r.key}`,'X-Client-Request-Id':r.requestId},{model:r.model,messages:[{role:'system',content:r.system},{role:'user',content:r.user}],response_format:r.outputSchema?{type:'json_schema',json_schema:{name:'ngxwall_forecast',strict:true,schema:r.outputSchema}}:{type:'json_object'},max_completion_tokens:outputBound(r),temperature:0,store:false,service_tier:'default'},requestTimeout(r));
  const u=object(d.usage,'usage_missing');

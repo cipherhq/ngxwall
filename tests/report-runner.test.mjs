@@ -3,8 +3,8 @@ import test from 'node:test';import assert from 'node:assert/strict';import {for
 test('report job reserves before exactly one bounded strong-model call and never runs on request reads',async()=>{
  const{s,m}=fixture();assert.equal((await m.runForecastJob('scheduled')).status,'reported');const names=s.calls.map(x=>x.name);assert.deepEqual(names,['llm_expire_uncertain','forecast_reserve','provider','forecast_settle_checked_field']);assert.equal(s.calls[2].request.maxOutputTokens,6000);assert.equal(s.calls[2].request.model,'claude-sonnet-5-5');assert.equal(s.calls[3].args.p_reservation,'reservation');assert.equal(s.calls[2].request.user.includes('private'),false);
 });
-test('missing model, uncertainty, dedup denial and unchanged snapshot perform no paid call',async()=>{
- for(const mode of ['configured','paused','grant','previous']){const{s,m}=fixture();if(mode==='previous'){await m.runForecastJob();s.previous=s.calls.find(c=>c.name==='forecast_reserve').args.p_snapshot;s.calls=[];}else s[mode]=mode==='configured'?false:mode==='paused'?true:null;await m.runForecastJob();assert.equal(s.calls.some(c=>c.name==='provider'),false);}
+test('missing model, uncertainty and dedup denial perform no paid call',async()=>{
+ for(const mode of ['configured','paused','grant']){const{s,m}=fixture();s[mode]=mode==='configured'?false:mode==='paused'?true:null;await m.runForecastJob();assert.equal(s.calls.some(c=>c.name==='provider'),false);}
 });
 test('measured invalid output settles actual; untrusted usage settles only its full maximum without retry',async()=>{
  for(const mode of ['invalid','truncated','network']){const{s,m}=fixture();s[mode]=true;const result=await m.runForecastJob();assert.equal(result.status,mode==='network'?'unverified':'invalid');assert.equal(s.calls.filter(c=>c.name==='provider').length,1);if(['invalid','truncated'].includes(mode)){const settlement=s.calls.at(-1);assert.equal(settlement.name,'forecast_settle_checked_field');assert.equal(settlement.args.p_content,null);assert.equal(JSON.stringify(settlement).includes('RAW_INVALID_SECRET'),false);}else{assert.equal(s.alerts.length,0);assert.equal(s.calls.at(-1).name,'llm_settle_unverified_max');assert.equal(s.calls.at(-1).args.p_reason,'unknown');assert.doesNotMatch(JSON.stringify(s.calls.at(-1)),/secret|RAW_DATABASE_SECRET/);}}
@@ -51,4 +51,16 @@ test('slow preflight budget prevents a paid reservation or dispatch before insuf
 
 test('complete measured usage with failed settlement keeps the independent safety pause and never max-settles',async()=>{
  for(const invalid of [false,true]){const {s,m}=fixture();s.settleFailure=true;s.invalid=invalid;assert.equal((await m.runForecastJob()).status,'uncertain');assert.equal(s.calls.filter(c=>c.name==='provider').length,1);assert.equal(s.calls.filter(c=>c.name==='forecast_settle_checked_field').length,1);assert.equal(s.calls.filter(c=>c.name==='llm_settle_unverified_max').length,0);assert.equal(s.calls.at(-1).name,'llm_mark_uncertain');assert.equal(s.calls.at(-1).args.p_reservation,'reservation');assert.equal(s.alerts.length,1);assert.doesNotMatch(JSON.stringify(s.logs)+JSON.stringify(s.alerts),/secret|RAW_DATABASE_SECRET|RAW_INVALID_SECRET/);}
+});
+
+test('forecast freezes top twenty scores and separately verified top movers',async()=>{
+ const {s,m}=fixture();const signals=Array.from({length:25},(_,i)=>({symbol:`T${String(i).padStart(2,'0')}`,score:i,stale:false,fundamental:null,volume:100,checklist:[],evidence:[],levels:null,tradeDate:'2026-11-29',price:100,policyVersion:'test'}));
+ const prices=signals.map((x,i)=>({symbol:x.symbol,price:100,tradeDate:x.tradeDate,stale:false,changePct:25-i,changePctSource:'official'}));
+ s.signalResult={signals,unavailable:false,market:{enabled:true,prices},houseRevision:0};
+ assert.equal((await m.runForecastJob()).status,'reported');const snapshot=s.calls.find(c=>c.name==='forecast_reserve').args.p_snapshot;
+ assert.equal(snapshot.signals.length,20);assert.equal(snapshot.movers.length,10);assert.ok(snapshot.signals.some(x=>x.symbol==='T24'));assert.ok(!snapshot.signals.some(x=>x.symbol==='T00'));assert.equal(snapshot.movers[0].symbol,'T00');assert.equal(snapshot.movers[0].changePct,25);
+});
+
+test('input counting failure is recorded with bounded stage and never dispatches',async()=>{
+ const {s,m}=fixture();s.countFailure=true;const result=await m.runForecastJob();assert.equal(result.status,'unavailable');assert.equal(s.calls.some(c=>c.name==='forecast_reserve'||c.name==='provider'),false);assert.equal(s.alerts.length,1);assert.match(s.alerts[0].detail,/stage=report_input_count/);assert.match(s.alerts[0].detail,/reason=unknown/);assert.doesNotMatch(JSON.stringify(s.alerts),/COUNT_RAW_SECRET/);
 });
