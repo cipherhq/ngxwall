@@ -3,6 +3,10 @@ import test from 'node:test';import assert from 'node:assert/strict';import {for
 test('report job reserves before exactly one bounded strong-model call and never runs on request reads',async()=>{
  const{s,m}=fixture();assert.equal((await m.runForecastJob('scheduled')).status,'reported');const names=s.calls.map(x=>x.name);assert.deepEqual(names,['llm_expire_uncertain','forecast_reserve','provider','forecast_settle_checked_numeric']);assert.equal(s.calls[2].request.maxOutputTokens,6000);assert.equal(s.calls[2].request.model,'claude-sonnet-5-5');assert.equal(s.calls[3].args.p_reservation,'reservation');assert.equal(s.calls[2].request.user.includes('private'),false);
 });
+test('stale signals cannot put historical numeric prices or levels in the frozen report snapshot',async()=>{
+ const {s,m}=fixture(),signal={symbol:'OLD',stale:true,score:null,fundamental:null,volume:0,checklist:[],evidence:[],levels:{entry:100,stop:90,target1:110,target2:120,rulesRevision:0},tradeDate:'2020-01-01',price:100,policyVersion:'fixture'};s.signals=[signal,{...signal,symbol:'PREVIOUS',stale:false,tradeDate:'2026-11-26'},{...signal,symbol:'FRESH',stale:false,tradeDate:'2026-11-27'}];
+ assert.equal((await m.runForecastJob()).status,'reported');const signals=s.calls.find(c=>c.name==='forecast_reserve').args.p_snapshot.signals;assert.equal(signals.find(x=>x.symbol==='OLD').price,null);assert.equal(signals.find(x=>x.symbol==='OLD').levels,null);assert.equal(signals.find(x=>x.symbol==='PREVIOUS').price,null);assert.equal(signals.find(x=>x.symbol==='FRESH').price,100);
+});
 test('missing model, uncertainty, dedup denial and unchanged snapshot perform no paid call',async()=>{
  for(const mode of ['configured','paused','grant','previous']){const{s,m}=fixture();if(mode==='previous'){await m.runForecastJob();s.previous=s.calls.find(c=>c.name==='forecast_reserve').args.p_snapshot;s.calls=[];}else s[mode]=mode==='configured'?false:mode==='paused'?true:null;await m.runForecastJob();assert.equal(s.calls.some(c=>c.name==='provider'),false);}
 });

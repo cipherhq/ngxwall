@@ -24,15 +24,16 @@ export async function runForecastJob(trigger:'manual'|'scheduled'='scheduled',re
  const calendar=await db.from('market_calendar').select('calendar_date,is_trading_day').eq('market','NGX').eq('calendar_date',watDate(now));if(calendar.error)throw Error('Calendar unavailable');
  const slot=trigger==='manual'?`${watDate(now)}:manual:${Math.floor(now.getTime()/900000)}`:reportSlot(now,calendar.data??[]);if(!slot)return {status:'skipped',count:0};
  const setup=reportConfig(process.env,now);if(!setup){await status('Report model configuration or verified pricing is unavailable.');return {status:'unavailable',count:0};}
- const [signals,articles,sources,previous,positions,house]=await Promise.all([
+ const [signals,articles,sources,previous,positions,house,verified]=await Promise.all([
  readSignalsForJob(now),
  fetchCompletePages((a,b)=>db.from('news_articles').select('id,headline,url,source_id,published_at',{count:'exact'}).eq('market','NGX').eq('currency','NGN').gte('published_at',new Date(now.getTime()-7*86400000).toISOString()).lte('published_at',now.toISOString()).order('published_at',{ascending:false}).order('id').range(a,b),{maxRows:10000}),
  db.from('news_sources').select('id,name'),
  db.from('forecast_reports').select('snapshot').order('created_at',{ascending:false}).limit(1),
  readSharedReportPositionsForJob(),
  db.from('strategy_rule_versions').select('revision').eq('scope','house').is('user_id',null).lte('created_at',now.toISOString()).order('revision',{ascending:false}).limit(1),
+ db.from('market_verified_sessions').select('trade_date').lte('trade_date',watDate(now)).lte('verified_at',now.toISOString()).order('trade_date',{ascending:false}).limit(1),
  ]);
- if(!articles||sources.error||previous.error||house.error)throw Error('Report evidence unavailable');
+ if(!articles||sources.error||previous.error||house.error||verified.error)throw Error('Report evidence unavailable');
  // The view is lifetime-wide. Restrict every complete page/count to the bounded
  // selected article IDs, so historical tags cannot exhaust this report's bound.
  const tags:Array<{article_id:string;summary:string;impact:number}>=[];
@@ -51,7 +52,8 @@ export async function runForecastJob(trigger:'manual'|'scheduled'='scheduled',re
  const positionContext=complete?positions.filter(p=>p.symbol===s.symbol):[];
  const allowedActions:string[]=complete&&s.score!==null&&s.score>=70&&s.levels!==null&&s.checklist.slice(0,5).every(c=>c.status==='pass')?['buyNow']:[];
  if(positionContext.some(p=>p.action==='sellWatch'))allowedActions.push('sellWatch');else if(positionContext.some(p=>p.action==='trim'))allowedActions.push('trim');else if(positionContext.some(p=>p.action==='hold'))allowedActions.push('hold');
- return {symbol:s.symbol,eligible:allowedActions.length>0,evidence:signalEvidence,score:s.score,levels:s.levels,tradeDate:s.tradeDate,price:s.price,policyVersion:s.policyVersion,allowedActions,positionContext};
+ const freshQuote=s.stale===false&&s.tradeDate===verified.data?.[0]?.trade_date;
+ return {symbol:s.symbol,eligible:allowedActions.length>0&&freshQuote,evidence:signalEvidence,score:s.score,levels:freshQuote?s.levels:null,tradeDate:s.tradeDate,price:freshQuote?s.price:null,policyVersion:s.policyVersion,allowedActions:freshQuote?allowedActions:[],positionContext:freshQuote?positionContext:[]};
  }).sort((a,b)=>a.symbol.localeCompare(b.symbol)),knownSymbols:signals.market.prices.map(p=>p.symbol).sort(),gaps:signals.unavailable?['Stored signal inputs are unavailable.']:signals.signals.some(s=>s.score!==null)?[]:['Complete verified stock signal inputs are unavailable.'],houseRevision:house.data?.[0]?.revision??0};
  if(!material(snapshot,(previous.data?.[0]?.snapshot??null) as ReportSnapshot|null)){await status('Skipped: stored inputs are unchanged or not material.');return {status:'skipped',count:0};}
  if(evidence.length===0){await status('Material data gap: no validated cited news is available; stock actions remain unavailable.');return {status:'unavailable',count:0};}
