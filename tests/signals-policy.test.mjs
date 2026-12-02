@@ -15,9 +15,9 @@ test('fully qualified deterministic synthetic signal uses all five weights and h
  const s=computeSignal(stock,input());assert.equal(s.score,100);assert.equal(s.coverage,100);assert.deepEqual(s.components.map(x=>[x.max,x.value]),[[10,10],[37.5,37.5],[30,30],[15,15],[7.5,7.5]]);assert.deepEqual(s.levels,{entry:120,stop:108,target1:138,target2:156,rulesRevision:2});assert.ok(s.evidence.every(e=>e.eligible));assert.equal(s.sentiment,'positive');
  assert.equal(s.avgDailyValue,119000000);assert.equal(s.liquid,true);
 });
-test('missing component is null, not zero or a normalized score; missing data never ranks',()=>{
- const s=computeSignal(stock,{...input(),fundamentals:[]});assert.equal(s.score,null);assert.equal(s.coverage,67);assert.equal(s.components[2].value,null);assert.equal(s.levels,null);assert.deepEqual(rankIdeas([s]),[]);
- const incomplete=computeSignal(stock,{...input(),articles:[],tags:[]});assert.equal(incomplete.score,90);assert.equal(incomplete.coverage,100);assert.ok(incomplete.levels);assert.match(incomplete.reasons.join(' '),/Two independent sources/);
+test('optional fundamentals and news stay null but available inputs are normalized',()=>{
+ const s=computeSignal(stock,{...input(),fundamentals:[],articles:[],tags:[]});assert.equal(s.score,100);assert.equal(s.coverage,100);assert.equal(s.components[2].value,null);assert.ok(s.levels);assert.equal(rankIdeas([s]).length,1);
+ const incomplete=computeSignal(stock,{...input(),articles:[],tags:[]});assert.equal(incomplete.score,100);assert.equal(incomplete.coverage,100);assert.ok(incomplete.levels);
 });
 test('neutral and conflicting news cancel to exactly5/10; zero contribution remains real data',()=>{
  const neutral=computeSignal(stock,{...input(),tags:tags.map(t=>({...t,sentiment:0}))});assert.equal(neutral.components[0].value,5);assert.equal(neutral.sentiment,'neutral');
@@ -65,8 +65,10 @@ test('twenty-session traded value uses actual mean(close*volume), not current cl
  assert.equal(averageDailyValue20(stock.tradeDate,calendar,history.map((h,i)=>i===3?{...h,volume:null}:h)),null);
  assert.equal(averageDailyValue20(stock.tradeDate,calendar,history.map(h=>({...h,volume:0}))),0);
 });
-test('missing intermediate closing price suppresses momentum even when oldest price exists',()=>{
- const broken=history.filter((_,i)=>i!==5),s=computeSignal(stock,{...input(),history:broken});assert.equal(s.components[1].value,null);assert.equal(s.components[3].value,null);assert.equal(s.components[4].value,null);assert.equal(s.score,null);
+test('missing sessions are disclosed and a minimum of 15 observations is required',()=>{
+ const gaps=history.filter((_,i)=>i!==5&&i!==8),s=computeSignal(stock,{...input(),history:gaps,fundamentals:[],articles:[],tags:[]});assert.equal(s.historyObservations,18);assert.ok(s.score!==null);assert.match(s.components[1].reason,/18 observed of 20/);assert.equal(s.momentumStartDate,prior[0].calendar_date);
+ const short=computeSignal(stock,{...input(),history:history.slice(6)});assert.equal(short.score,null);assert.equal(short.levels,null);assert.equal(short.components[1].value,null);
+ const badCalendar=computeSignal(stock,{...input(),calendar:calendar.filter(x=>x.calendar_date!==prior[5].calendar_date)});assert.equal(badCalendar.score,null);
 });
 test('stale, missing calendar, unsupported currency and future prices never create score/levels',()=>{
  for(const changed of [{stale:true},{tradeDate:'2026-12-01'},{currency:'USD'},{price:NaN},{price:0}]){const s=computeSignal({...stock,...changed},input());assert.equal(s.score,null);assert.equal(s.levels,null);assert.equal(s.avgDailyValue,null);}
@@ -97,10 +99,8 @@ test('unsupported article market/currency never corroborates this NGX ticker',()
  const a=[articles[0],{...articles[1],market:'US',currency:'USD'}];assert.equal(newsContribution('ALPHA',a,tags,sources,now).normalized,null);
 });
 
-test('configured thresholds gate factual coverage and non-news base without requiring news',()=>{
+test('configured thresholds apply to normalized available inputs without mandatory news',()=>{
  const noNews={...input(),articles:[],tags:[]};
- assert.equal(computeSignal(stock,{...noNews,signalThresholds:{minScore:91,minCoverage:80}}).levels,null);
- assert.ok(computeSignal(stock,{...noNews,signalThresholds:{minScore:90,minCoverage:80}}).levels);
- const partial=computeSignal(stock,{...noNews,fundamentals:[],signalThresholds:{minScore:0,minCoverage:80}});
- assert.equal(partial.coverage,67);assert.equal(partial.score,null);assert.equal(partial.components[2].value,null);
+ const incomplete=computeSignal({...stock,volume:100000},{...noNews,fundamentals:[],signalThresholds:{minScore:100,minCoverage:80}});assert.ok(incomplete.score<100);assert.equal(incomplete.levels,null);assert.equal(incomplete.coverage,100);assert.equal(incomplete.components[2].value,null);
+ const missing=computeSignal(stock,{...noNews,history:history.slice(6),signalThresholds:{minScore:0,minCoverage:0}});assert.equal(missing.score,null);assert.equal(missing.levels,null);
 });

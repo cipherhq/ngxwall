@@ -20,3 +20,17 @@ test('reviewed one-word brand matches, longer issuer wins, and generic ticker ne
  assert.deepEqual(matchArticleTickers({headline:'TOTAL spending rises'},issuers),[]);
  assert.deepEqual(matchArticleTickers({headline:'NGX:TOTAL earnings rise'},issuers),['TOTAL']);
 });
+
+test('duplicate issuer names are omitted without losing unique symbols and foreign names are not mapped to Nigeria',()=>{
+ const duplicates=[{symbol:'UHOMREIT',name:'UH Real Estate Investment Trust'},{symbol:'UHREIT',name:'UH Real Estate Investment Trust'},{symbol:'FIDELITYBK',name:'Fidelity Bank PLC'}];
+ assert.deepEqual(matchArticleTickers({headline:'UH Real Estate Investment Trust reported earnings'},duplicates),[]);
+ assert.deepEqual(matchArticleTickers({headline:'UHOMREIT reported earnings'},duplicates),['UHOMREIT']);
+ assert.deepEqual(matchArticleTickers({headline:'Fidelity Bank Ghana opens an IPO'},duplicates),[]);
+ assert.deepEqual(matchArticleTickers({headline:'$FIDELITYBK and Fidelity Bank Ghana'},duplicates),['FIDELITYBK']);
+});
+
+test('a reviewed alias colliding with another issuer name is never assigned by that name',()=>{
+ const two=[{symbol:'GTCO',name:'Guaranty Trust Holdings Plc'},{symbol:'OTHER',name:'Guaranty Trust Holding Company'}];
+ assert.deepEqual(matchArticleTickers({headline:'Guaranty Trust Holding Company announced results'},two),[]);
+ assert.deepEqual(matchArticleTickers({headline:'GTCO announced results'},two),['GTCO']);
+});
