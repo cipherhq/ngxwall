@@ -28,7 +28,7 @@ export async function getNews(options:Options={}):Promise<NewsResult>{
   const clusterRows=(clusters.data??[]) as Array<{id:string;headline:string;latest_published_at:string;held_symbols?:string[]}>;
   if(page===9998&&clusterRows.length>limit)return {...empty,unavailable:true};
   const selected=clusterRows.slice(0,limit);if(!selected.length)return empty;
-  const articles=await fetchCompletePages((start,end)=>db.from('news_articles').select('id,source_id,cluster_id,headline,url,published_at,deterministic_tickers',{count:'exact'}).in('cluster_id',selected.map(c=>c.id)).order('published_at',{ascending:false}).order('id').range(start,end),{maxRows:10000});
+  const articles=await fetchCompletePages((start,end)=>db.from('news_articles').select('id,source_id,cluster_id,headline,url,published_at,deterministic_tickers,reviewed_ticker_additions',{count:'exact'}).in('cluster_id',selected.map(c=>c.id)).order('published_at',{ascending:false}).order('id').range(start,end),{maxRows:10000});
   if(!articles)throw Error('News provenance unavailable');
   const tags=await fetchCompletePages((start,end)=>db.from('news_latest_tags').select('article_id,summary,impact,why,sentiment,sectors,event_type,tickers,created_at',{count:'exact'}).in('article_id',articles.map(a=>a.id)).order('created_at',{ascending:false}).order('id').range(start,end),{maxRows:10000});
   const analysisUnavailable=!tags;
@@ -57,7 +57,7 @@ export async function getNews(options:Options={}):Promise<NewsResult>{
    // permits symbol/holdings filtering without inventing a model analysis.
    const untaggedMatch=impact===null&&members.some(article=>{
     if(storyTags.has(article.id)||(type&&sourceMap.get(article.source_id)?.source_type!==type)||!Array.isArray(article.deterministic_tickers))return false;
-    return article.deterministic_tickers.some((ticker:{symbol:string})=>symbol?ticker.symbol===symbol:holdings&&held.has(ticker.symbol));
+    return [...article.deterministic_tickers,...(Array.isArray(article.reviewed_ticker_additions)?article.reviewed_ticker_additions:[])].some((ticker:{symbol:string})=>symbol?ticker.symbol===symbol:holdings&&held.has(ticker.symbol));
    });
    if((impact!==null||symbol||holdings)&&!tagRow&&!untaggedMatch)return [];
    const tag:NewsTag|null=tagRow?{summary:tagRow.summary,impact:tagRow.impact,why:tagRow.why,sentiment:Number(tagRow.sentiment),sectors:tagRow.sectors??[],eventType:tagRow.event_type??'other',tickers:tagRow.tickers}:null;
