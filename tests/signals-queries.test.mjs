@@ -83,3 +83,10 @@ test('reads the current stored threshold configuration and fails closed on bad v
  state.rows.news_tags=[];result=await queries.getSignals();assert.equal(result.signals[0].score,90);assert.equal(result.signals[0].levels,null);
  state.rows.paper_execution_policies=[{policy:{signalThresholds:{minScore:101,minCoverage:80}}}];result=await queries.getSignals();assert.equal(result.unavailable,true);
 });
+test('derived backfill links take effect only after their recorded creation time',async()=>{
+ const {state,queries}=fixture();const now=Date.now();
+ state.rows.news_tags=state.rows.news_tags.map(tag=>({...tag,deterministic_tickers:[],deterministic_matched_at:new Date(now+60000).toISOString()}));
+ let result=await queries.readSignalsForJob(new Date(now));assert.equal(result.unavailable,false);assert.equal(result.signals[0].evidence.length,2);
+ state.rows.news_tags=state.rows.news_tags.map(tag=>({...tag,deterministic_matched_at:new Date(now-1000).toISOString()}));
+ result=await queries.readSignalsForJob(new Date(now));assert.equal(result.unavailable,false);assert.equal(result.signals[0].evidence.length,0);
+});
