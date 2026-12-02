@@ -70,3 +70,9 @@ test('stale and superseded quotes cannot enter the frozen forecast or mover cont
 test('input counting failure is recorded with bounded stage and never dispatches',async()=>{
  const {s,m}=fixture();s.countFailure=true;const result=await m.runForecastJob();assert.equal(result.status,'unavailable');assert.equal(s.calls.some(c=>c.name==='forecast_reserve'||c.name==='provider'),false);assert.equal(s.alerts.length,1);assert.match(s.alerts[0].detail,/stage=report_input_count/);assert.match(s.alerts[0].detail,/reason=unknown/);assert.doesNotMatch(JSON.stringify(s.alerts),/COUNT_RAW_SECRET/);
 });
+
+test('reservation failures persist a safe known category, stage and slot without raw error text',async()=>{
+ for(const [error,expected] of [[{message:'Unverified frozen price'},'Unverified frozen price'],[{message:'RAW_DATABASE_SECRET',details:'RAW_DETAIL_SECRET'},'database_error']]){
+  const {s,m}=fixture();s.reserveFailure=error;assert.equal((await m.runForecastJob()).status,'unavailable');assert.equal(s.calls.some(c=>c.name==='provider'),false);const detail=s.calls.find(c=>c.name==='forecast_record_status').args.p_reason;assert.match(detail,/stage=forecast_reserve; input=2026-11-29:weekly/);assert.ok(detail.includes('reason='+expected));assert.equal(s.alerts[0].detail,detail);assert.doesNotMatch(JSON.stringify(s.alerts)+detail,/RAW_/);
+ }
+});
