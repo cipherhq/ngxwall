@@ -60,7 +60,7 @@ end $$;
 
 -- Measured settlement and safe numeric diagnostics are committed together.
 create function public.forecast_settle_checked_numeric(p_reservation uuid,p_input integer,p_output integer,p_cached integer,p_request text,p_content jsonb,p_rejection text,p_field text,p_numeric_diagnostics jsonb) returns boolean language plpgsql security definer set search_path='' as $$
-declare result boolean; d jsonb; was_settled boolean;
+declare result boolean; d jsonb; was_settled boolean; part integer; total integer;
 begin
  if jsonb_typeof(p_numeric_diagnostics) is distinct from 'array' or jsonb_array_length(p_numeric_diagnostics)>2000 or octet_length(p_numeric_diagnostics::text)>80000 then raise exception 'Invalid numeric diagnostics';end if;
  for d in select value from jsonb_array_elements(p_numeric_diagnostics) loop
@@ -71,7 +71,14 @@ begin
  result:=public.forecast_settle_checked_field(p_reservation,p_input,p_output,p_cached,p_request,p_content,p_rejection,p_field);
  if not coalesce(was_settled,false) then
   for d in select value from jsonb_array_elements(p_numeric_diagnostics) loop
-   insert into public.app_operational_alerts(kind,detail,resolved_at) values('job_failed','Forecast numeric claim removed; stage=validation; field='||(d->>'field')||'; token='||(d->>'token')||'; reservation='||p_reservation::text,clock_timestamp());
+   if length(d->>'token')<=300 then
+    insert into public.app_operational_alerts(kind,detail,resolved_at) values('job_failed','Forecast numeric claim removed; stage=validation; field='||(d->>'field')||'; token='||(d->>'token')||'; reservation='||p_reservation::text,clock_timestamp());
+   else
+    total:=ceil(length(d->>'token')::numeric/300)::integer;
+    for part in 1..total loop
+     insert into public.app_operational_alerts(kind,detail,resolved_at) values('job_failed','Forecast numeric claim removed; stage=validation; field='||(d->>'field')||'; token-part='||part||'/'||total||'; token='||substr(d->>'token',1+(part-1)*300,300)||'; reservation='||p_reservation::text,clock_timestamp());
+    end loop;
+   end if;
   end loop;
  end if;
  return result;
