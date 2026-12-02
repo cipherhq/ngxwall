@@ -6,6 +6,10 @@ insert into public.llm_usage_ledger(reservation_id,cost_micro,input_tokens,outpu
 insert into public.news_tags(id,article_id,reservation_id,summary,why,tickers,sectors,event_type,sentiment,impact,horizon,confidence) values ('c1000000-0000-4000-8000-000000000001','c1000000-0000-4000-8000-000000000002','c1000000-0000-4000-8000-000000000003','summary','why','[]','[]','other',0,1,0,0.5);
 set local session_replication_role=origin;
 set local role service_role;
+do $$ begin
+ begin perform public.news_backfill_deterministic_tickers('[{"id":"c1000000-0000-4000-8000-000000000001","tickers":[{"symbol":"TESTBACK","direction":null}]}]');raise exception 'invalid direction accepted';exception when raise_exception then if sqlerrm <> 'Invalid backfill ticker' then raise;end if;end;
+ begin perform public.news_backfill_deterministic_tickers('[{"id":null,"tickers":[]}]');raise exception 'invalid id accepted';exception when raise_exception then if sqlerrm <> 'Invalid ticker backfill row' then raise;end if;end;
+end $$;
 select public.news_backfill_deterministic_tickers('[{"id":"c1000000-0000-4000-8000-000000000001","tickers":[{"symbol":"TESTBACK","direction":"neutral"}]}]');
 select public.news_backfill_deterministic_tickers('[{"id":"c1000000-0000-4000-8000-000000000001","tickers":[{"symbol":"TESTBACK","direction":"neutral"}]}]');
 select tickers,deterministic_tickers from public.news_tags where id='c1000000-0000-4000-8000-000000000001';

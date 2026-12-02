@@ -24,11 +24,12 @@ begin
  if jsonb_typeof(p_rows) is distinct from 'array' or jsonb_array_length(p_rows)>1000 then raise exception 'Invalid ticker backfill batch'; end if;
  for row_item in select value from jsonb_array_elements(p_rows) loop
   if jsonb_typeof(row_item) is distinct from 'object' or (select count(*) from jsonb_object_keys(row_item))<>2 or not(row_item ?& array['id','tickers'])
-     or jsonb_typeof(row_item->'tickers') is distinct from 'array' or jsonb_array_length(row_item->'tickers')>12 then raise exception 'Invalid ticker backfill row';end if;
+     or jsonb_typeof(row_item->'id') is distinct from 'string' or jsonb_typeof(row_item->'tickers') is distinct from 'array' or jsonb_array_length(row_item->'tickers')>12 then raise exception 'Invalid ticker backfill row';end if;
   tag:=(row_item->>'id')::uuid; v_tickers:=row_item->'tickers';
   if (select count(distinct x->>'symbol') from jsonb_array_elements(v_tickers)x)<>jsonb_array_length(v_tickers) then raise exception 'Duplicate backfill symbol';end if;
   for entry in select value from jsonb_array_elements(v_tickers) loop
    if jsonb_typeof(entry) is distinct from 'object' or (select count(*) from jsonb_object_keys(entry))<>2 or not(entry ?& array['symbol','direction'])
+    or jsonb_typeof(entry->'symbol') is distinct from 'string' or jsonb_typeof(entry->'direction') is distinct from 'string'
     or entry->>'direction' not in ('up','down','neutral') or not exists(select 1 from public.market_instruments where market='NGX' and symbol=entry->>'symbol') then
     raise exception 'Invalid backfill ticker';end if;
   end loop;
