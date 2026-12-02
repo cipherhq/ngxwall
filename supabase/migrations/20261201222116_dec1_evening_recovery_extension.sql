@@ -171,4 +171,15 @@ begin
 end$$;
 revoke all on function public.market_claim_dec1_crossday_import() from public,anon,authenticated,service_role,ai_proposer,auto_approver;
 
+-- A blocked policy admission cannot start after the fixed index cutoff.
+create function public.market_admit_dec1_crossday_policy_document(p_token uuid)returns uuid language plpgsql security definer set search_path=''as $$
+declare result uuid;cutoff timestamptz:=timestamptz'2026-12-02 16:00 Africa/Lagos';
+begin
+ if clock_timestamp()>=cutoff or (clock_timestamp() at time zone'Africa/Lagos')::date<>date'2026-12-02' or not exists(select 1 from public.market_publication_recovery where singleton and crossday_authorized_at is not null)then return null;end if;
+ result:=public.market_admit_ngx_policy_document(p_token);
+ if result is not null and (clock_timestamp()>=cutoff or not exists(select 1 from public.market_ngx_request_permits where id=result and request_started_at<cutoff))then raise exception'Cross-day policy admission expired';end if;
+ return result;
+end$$;
+revoke all on function public.market_admit_dec1_crossday_policy_document(uuid) from public,anon,authenticated,service_role,ai_proposer,auto_approver;
+grant execute on function public.market_admit_dec1_crossday_policy_document(uuid) to service_role;
 notify pgrst,'reload schema';

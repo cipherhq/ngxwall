@@ -1,3 +1,4 @@
+import {dec1EveningSource} from './dec1-evening.mjs';
 import 'server-only';
 import {ensureNgxPolicy} from './ngx-policy';
 import { adminClient } from '@/lib/auth/supabase';
@@ -6,7 +7,7 @@ import { adminClient } from '@/lib/auth/supabase';
  * invocation is ignored after the owner-approved lease-start + 90s bound. */
 export async function withNgxRequestPermit<T>(date:string,slot:string,leaseToken:string,work:(token:string)=>Promise<T>,phaseDeadlineAt?:number):Promise<T> {
   if(phaseDeadlineAt!==undefined&&Date.now()+30000>=phaseDeadlineAt)throw new Error('NGX request not admitted');
-  const policy=await ensureNgxPolicy(phaseDeadlineAt===undefined&&!(date==='2026-12-01'&&slot==='dec1-recovery'&&Date.now()>=Date.parse('2026-12-01T22:25:00Z')&&Date.now()<Date.parse('2026-12-01T22:59:30Z')));
+  const policy=await ensureNgxPolicy(phaseDeadlineAt===undefined&&!dec1EveningSource(date,slot));
   if(phaseDeadlineAt!==undefined&&Date.now()+30000>=phaseDeadlineAt)throw new Error('NGX request not admitted');
   if(!policy.ready)throw new Error('NGX policy unavailable');
   if(policy.refreshed)throw new Error('NGX request not admitted');

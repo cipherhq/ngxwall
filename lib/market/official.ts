@@ -1,5 +1,6 @@
 import 'server-only';
 import {emitAlert} from '@/lib/alerts';
+import {dec1EveningSource} from './dec1-evening.mjs';
 import {applyLatestCachedSectors} from './sector-provenance';
 import { adminClient } from '@/lib/auth/supabase';
 import { officialSummaryUrl, officialSharesUrl, summaryReportDate, UnknownNgxInstrumentError } from './official-parser.mjs';
@@ -60,7 +61,7 @@ export async function importOfficialEod(date:string,slot:string,token:string,inc
   let stage='preconditions';
   try {
   const url=officialSummaryUrl(date), db=adminClient();
-  const evening=(date==='2026-12-01'&&slot==='dec1-recovery'&&Date.now()>=Date.parse('2026-12-01T22:25:00Z')&&Date.now()<Date.parse('2026-12-01T22:59:30Z'));
+  const evening=dec1EveningSource(date,slot);
   const phaseBudget=()=>{if(evening&&(!phaseDeadlineAt||Date.now()+30000>=phaseDeadlineAt))throw new NgxDeferredError('Evening phase deferred');};
   const [flag,calendar]=await Promise.all([
     db.from('market_feature_flags').select('enabled').eq('name','ngx_collection_enabled').maybeSingle(),

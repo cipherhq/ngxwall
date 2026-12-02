@@ -10,7 +10,7 @@ export async function runDec1EveningRecovery(deadlineAt:number):Promise<boolean>
  const auth=await adminClient().from('market_publication_recovery').select('crossday_authorized_at').eq('singleton',true).maybeSingle();
  if(auth.error)throw Error('Recovery authorization unavailable');
  if(!auth.data?.crossday_authorized_at)return true;
- const policy=await ensureNgxPolicy(Date.now()<Date.parse('2026-12-02T15:00:00Z'));if(!policy.ready||policy.refreshed)return true;
+ const policy=await ensureNgxPolicy(Date.now()<Date.parse('2026-12-02T15:00:00Z'),true);if(!policy.ready||policy.refreshed)return true;
  const state=await adminClient().rpc('market_dec1_evening_live');
  if(state.error)throw Error('Evening recovery state unavailable');
  // Handle this fixed late window without falling into ordinary slot replay.
