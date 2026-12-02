@@ -30,8 +30,8 @@ function fixture(preludeMs=0){
 test('combined scheduled route and real runner publish a cited news-only synthetic report without inventing stock actions',async()=>{
  const f=fixture();const response=await f.GET();assert.equal(response.body.forecast.status,'reported');
  const calls=f.runner.s.calls;
- assert.deepEqual(calls.filter(c=>['forecast_reserve','provider','forecast_settle_checked'].includes(c.name)).map(c=>c.name),['forecast_reserve','provider','forecast_settle_checked']);
- const settlement=calls.find(c=>c.name==='forecast_settle_checked');
+ assert.deepEqual(calls.filter(c=>['forecast_reserve','provider','forecast_settle_checked_field'].includes(c.name)).map(c=>c.name),['forecast_reserve','provider','forecast_settle_checked_field']);
+ const settlement=calls.find(c=>c.name==='forecast_settle_checked_field');
  for(const section of ['buyNow','trim','sellWatch','hold'])assert.equal(settlement.args.p_content[section].length,0);
  assert.equal(f.runner.s.alerts.length,0);
 });
@@ -40,7 +40,7 @@ test('due report bypasses a slow maintenance prelude without renewing its origin
  const f=fixture(30000),startedAt=f.clock.now;const response=await f.GET();assert.equal(response.body.forecast.status,'reported');
  assert.deepEqual(f.events,[]);assert.equal(f.clock.now,startedAt);
  const dispatched=f.runner.s.calls.find(c=>c.name==='provider');assert.equal(dispatched.request.deadlineAt,startedAt+55000);
- assert.equal(f.runner.s.calls.filter(c=>c.name==='forecast_reserve').length,1);assert.equal(f.runner.s.calls.filter(c=>c.name==='forecast_settle_checked').length,1);assert.equal(f.runner.s.alerts.length,0);
+ assert.equal(f.runner.s.calls.filter(c=>c.name==='forecast_reserve').length,1);assert.equal(f.runner.s.calls.filter(c=>c.name==='forecast_settle_checked_field').length,1);assert.equal(f.runner.s.alerts.length,0);
 });
 
 test('genuinely slow report preflight retains the unchanged admission guard without paid dispatch',async()=>{

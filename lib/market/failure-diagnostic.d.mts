@@ -4,3 +4,6 @@ export function annotateNgxFailure<T>(error:T,category:NgxFailureCategory,httpSt
 export function ngxFailureDiagnostic(error:unknown):NgxFailureDiagnostic;
 export function observeNgxFailure<T>(category:NgxFailureCategory,work:()=>Promise<T>):Promise<T>;
 export function annotateNgxTransportFailure<T>(error:T,signal:AbortSignal):T;
+
+export function annotateNgxStage<T>(error:T,stage:string):T;
+export function ngxFailureStage(error:unknown):string;

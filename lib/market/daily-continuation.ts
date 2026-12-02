@@ -4,6 +4,7 @@ import {NgxDeferredError,importOfficialEod} from './official';
 import {importDailyBundle} from '@/lib/market-strip/ngx-bundle';
 import {emitAlert} from '@/lib/alerts';
 import {officialSummaryUrl} from './official-parser.mjs';
+import {ngxFailureDiagnostic,ngxFailureStage} from './failure-diagnostic.mjs';
 
 /** Trusted dispatch may resume due daily work without consuming another slot.
  * Database time and rotating fences ensure the original invocation has ended. */
@@ -21,7 +22,9 @@ export async function resumeDailyNgx(deadlineAt?:number):Promise<boolean> {
   }
  } catch(error) {
   if(error instanceof NgxDeferredError) return true;
-  const done=await db.rpc('market_finish_scheduler_slot',{p_trade_date:row.trade_date,p_slot:row.slot,p_token:row.token,p_status:'failed',p_source_url:officialSummaryUrl(row.trade_date)});
+  const diagnostic=ngxFailureDiagnostic(error);
+  const reason=diagnostic.httpStatus===null?diagnostic.category:`${diagnostic.category} ${diagnostic.httpStatus}`;
+  const done=await db.rpc('market_finish_scheduler_slot_diagnosed',{p_trade_date:row.trade_date,p_slot:row.slot,p_token:row.token,p_source_url:officialSummaryUrl(row.trade_date),p_stage:ngxFailureStage(error),p_reason:reason});
   if(done.error || done.data!==true) throw new Error('Daily completion unavailable');
   await emitAlert({kind:'price_import_failed',detail:'The latest NGX price import failed.'});
  }
@@ -43,7 +46,9 @@ async function startPublishedImport(deadlineAt?:number):Promise<boolean>{
   }
  }catch(error){
   if(error instanceof NgxDeferredError)return true;
-  const done=await db.rpc('market_finish_scheduler_slot',{p_trade_date:row.trade_date,p_slot:row.slot,p_token:row.token,p_status:'failed',p_source_url:officialSummaryUrl(row.trade_date)});
+  const diagnostic=ngxFailureDiagnostic(error);
+  const reason=diagnostic.httpStatus===null?diagnostic.category:`${diagnostic.category} ${diagnostic.httpStatus}`;
+  const done=await db.rpc('market_finish_scheduler_slot_diagnosed',{p_trade_date:row.trade_date,p_slot:row.slot,p_token:row.token,p_source_url:officialSummaryUrl(row.trade_date),p_stage:ngxFailureStage(error),p_reason:reason});
   if(done.error||done.data!==true)throw Error('Published failure completion unavailable');
   await emitAlert({kind:'price_import_failed',detail:'The latest NGX price import failed.'});
  }
