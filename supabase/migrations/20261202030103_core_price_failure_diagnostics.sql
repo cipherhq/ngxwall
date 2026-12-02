@@ -21,3 +21,14 @@ begin
 end $$;
 revoke all on function public.market_finish_scheduler_slot_diagnosed(date,text,uuid,text,text,text) from public,anon,authenticated,service_role;
 grant execute on function public.market_finish_scheduler_slot_diagnosed(date,text,uuid,text,text,text) to service_role;
+
+create function public.market_bundle_price_failed_diagnosed(p_date date,p_slot text,p_token uuid,p_stage text,p_reason text) returns boolean language plpgsql security definer set search_path='' as $$
+begin
+ if p_stage is null or p_stage !~ '^[a-z_]{1,64}$' or p_reason is null or p_reason !~ '^[a-z_0-9 :.-]{1,128}$' then raise exception 'Invalid failure diagnostic'; end if;
+ perform set_config('ngxwall.failure_stage',p_stage,true);
+ perform set_config('ngxwall.failure_reason',p_reason,true);
+ perform set_config('ngxwall.failure_input',p_date::text||':'||p_slot,true);
+ return public.market_bundle_price_failed(p_date,p_slot,p_token);
+end $$;
+revoke all on function public.market_bundle_price_failed_diagnosed(date,text,uuid,text,text) from public,anon,authenticated,service_role;
+grant execute on function public.market_bundle_price_failed_diagnosed(date,text,uuid,text,text) to service_role;
