@@ -7,14 +7,14 @@ import {officialSummaryUrl} from './official-parser.mjs';
 
 /** Trusted dispatch may resume due daily work without consuming another slot.
  * Database time and rotating fences ensure the original invocation has ended. */
-export async function resumeDailyNgx():Promise<boolean> {
+export async function resumeDailyNgx(deadlineAt?:number):Promise<boolean> {
  const db=adminClient();
  const claim=await db.rpc('market_claim_daily_continuation');
  if(claim.error) throw new Error('Daily continuation unavailable');
  const row=Array.isArray(claim.data)?claim.data[0]:null;
- if(!row) return startPublishedImport();
+ if(!row) return startPublishedImport(deadlineAt);
  try {
-  const result=row.slot==='dec1-recovery'?await importOfficialEod(row.trade_date,row.slot,row.token,false,false,true):row.publication_required?await importDailyBundle(row.trade_date,row.slot,row.token,true):await importDailyBundle(row.trade_date,row.slot,row.token);
+  const result=row.slot==='dec1-recovery'?await importOfficialEod(row.trade_date,row.slot,row.token,false,false,true,deadlineAt):row.publication_required?await importDailyBundle(row.trade_date,row.slot,row.token,true):await importDailyBundle(row.trade_date,row.slot,row.token);
   if(result==='no_session') {
    const done=await db.rpc('market_finish_scheduler_slot',{p_trade_date:row.trade_date,p_slot:row.slot,p_token:row.token,p_status:'no_session',p_source_url:officialSummaryUrl(row.trade_date)});
    if(done.error || done.data!==true) throw new Error('Daily completion rejected');
@@ -30,13 +30,13 @@ export async function resumeDailyNgx():Promise<boolean> {
 
 /** A sealed positive current-slot listing allocates one original PDF credit.
  * The fixed Dec1 exception is price-only; exhausted indices stay unavailable. */
-async function startPublishedImport():Promise<boolean>{
+async function startPublishedImport(deadlineAt?:number):Promise<boolean>{
  const db=adminClient(),claim=await db.rpc('market_claim_published_import');
  if(claim.error)throw Error('Published import claim unavailable');
  const row=Array.isArray(claim.data)&&claim.data.length===1?claim.data[0]:null;
  if(!row)return false;
  try{
-  const result=row.recovery?await importOfficialEod(row.trade_date,row.slot,row.token,false,false,true):await importDailyBundle(row.trade_date,row.slot,row.token,true);
+  const result=row.recovery?await importOfficialEod(row.trade_date,row.slot,row.token,false,false,true,deadlineAt):await importDailyBundle(row.trade_date,row.slot,row.token,true);
   if(result==='no_session'){
    const done=await db.rpc('market_finish_scheduler_slot',{p_trade_date:row.trade_date,p_slot:row.slot,p_token:row.token,p_status:'no_session',p_source_url:officialSummaryUrl(row.trade_date)});
    if(done.error||done.data!==true)throw Error('Published completion unavailable');
