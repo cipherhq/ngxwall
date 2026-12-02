@@ -11,3 +11,10 @@ test('finds explicit name alias and ticker without matching substrings',()=>{
 test('drops unsupported model links and preserves grounded sentiment',()=>{
  assert.deepEqual(reconcileArticleTickers({headline:'Zenith Bank results'},instruments,[{symbol:'TOTAL',direction:'up'},{symbol:'ZENITHBANK',direction:'down'}]),[{symbol:'ZENITHBANK',direction:'down'}]);
 });
+test('reviewed one-word brand matches, longer issuer wins, and generic ticker needs context',()=>{
+ const issuers=[{symbol:'TRANSCORP',name:'Transnational Corporation Plc'},{symbol:'TRANSPOWER',name:'Transcorp Power Plc'},{symbol:'TOTAL',name:'TotalEnergies Marketing Nigeria Plc'}];
+ assert.deepEqual(matchArticleTickers({headline:'Transcorp earnings rise'},issuers),['TRANSCORP']);
+ assert.deepEqual(matchArticleTickers({headline:'Transcorp Power earnings rise'},issuers),['TRANSPOWER']);
+ assert.deepEqual(matchArticleTickers({headline:'TOTAL spending rises'},issuers),[]);
+ assert.deepEqual(matchArticleTickers({headline:'NGX:TOTAL earnings rise'},issuers),['TOTAL']);
+});
