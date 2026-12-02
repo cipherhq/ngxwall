@@ -1,0 +1,7 @@
+# December 1 cross-day recovery
+
+Owner requested backfill of December 1 and December 2. This fixed December 1 recovery uses the previously approved one additional summary attempt, after an exact fresh official index listing, without resetting any existing source budget. December 2 request and robots-policy dates are accounted as December 2 WAT; imported trade date remains December 1. Current source Stop, revision, shared pacing, one-flight, policy binding, strict document date, token and writer fences remain in effect.
+
+The existing recovery record carries the new authorization timestamp and revision. No table is added. A fixed December 2 schedule advances one phase per invocation, first preparing current-day robots evidence where necessary. Index admission ends 16:00 WAT, summary 16:10, necessary unspent shares 16:20 and persistence 16:25. The operation expires before the regular December 2 16:30 publication slot. Future-year extra schedule invocations are inert. A missing listing or failed request consumes no PDF allowance. Only a validated imported session constitutes success.
+
+Tests use synthetic source evidence and disposable databases: validate exact owner identity and baseline; current-day policy and collection Stop; one concurrent index winner; current-day metadata ceiling; negative listing; one permitted summary; necessary shares and validated price session; fixed deadlines; and private role grants. No source or production calls occur before deployment.

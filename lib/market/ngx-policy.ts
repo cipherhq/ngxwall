@@ -12,16 +12,16 @@ async function currentPolicy(){
 }
 /** Trusted source jobs only. A refreshed metadata request ends this invocation's
  * network stage; callers defer their data request to a later fenced invocation. */
-export async function ensureNgxPolicy():Promise<{ready:boolean;refreshed:boolean}>{
+export async function ensureNgxPolicy(allowRefresh=true,crossdayRecovery=false):Promise<{ready:boolean;refreshed:boolean}>{
  const db=adminClient();let permit:string|null=null,day:string|null=null,token:string|null=null,admitted=false;
  try{
-  const prior=await currentPolicy();if(prior.ready)return{ready:true,refreshed:false};
+  const prior=await currentPolicy();if(prior.ready)return{ready:true,refreshed:false};if(!allowRefresh)return{ready:false,refreshed:false};
   const claim=await db.rpc('market_claim_ngx_policy');if(claim.error)throw Error('NGX policy claim unavailable');
   const row=Array.isArray(claim.data)&&claim.data.length===1?claim.data[0]:null;
   if(!row||typeof row.policy_date!=='string'||typeof row.token!=='string')return{ready:false,refreshed:false};
   day=row.policy_date;token=row.token;
   const begun=await db.rpc('market_begin_ngx_policy',{p_date:day,p_token:token});if(begun.error||typeof begun.data!=='string')return{ready:false,refreshed:false};permit=begun.data;
-  const result=await fetchNgxPolicy({cached:prior.cache,admit:async()=>{const grant=await db.rpc('market_admit_ngx_policy_document',{p_token:permit});admitted=!grant.error&&grant.data===permit;return admitted;}});
+  const result=await fetchNgxPolicy({cached:prior.cache,admit:async()=>{const grant=await db.rpc(crossdayRecovery?'market_admit_dec1_crossday_policy_document':'market_admit_ngx_policy_document',{p_token:permit});admitted=!grant.error&&grant.data===permit;return admitted;}});
   const saved=await db.rpc('market_finish_ngx_policy',{p_date:day,p_token:token,p_body:Buffer.from(result.body).toString('base64'),p_sha256:result.sha,p_etag:result.etag,p_last_modified:result.lastModified,p_not_published:result.notPublished});
   if(saved.error||saved.data!==true)throw new NgxPolicyError('invalid_document');
   return{ready:true,refreshed:true};
