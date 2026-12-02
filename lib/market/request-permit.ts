@@ -4,8 +4,10 @@ import { adminClient } from '@/lib/auth/supabase';
 
 /** Stops drain admitted work. A permit abandoned by a terminated Vercel
  * invocation is ignored after the owner-approved lease-start + 90s bound. */
-export async function withNgxRequestPermit<T>(date:string,slot:string,leaseToken:string,work:(token:string)=>Promise<T>):Promise<T> {
-  const policy=await ensureNgxPolicy();
+export async function withNgxRequestPermit<T>(date:string,slot:string,leaseToken:string,work:(token:string)=>Promise<T>,phaseDeadlineAt?:number):Promise<T> {
+  if(phaseDeadlineAt!==undefined&&Date.now()+30000>=phaseDeadlineAt)throw new Error('NGX request not admitted');
+  const policy=await ensureNgxPolicy(phaseDeadlineAt===undefined&&!(date==='2026-12-01'&&slot==='dec1-recovery'&&Date.now()>=Date.parse('2026-12-01T22:25:00Z')&&Date.now()<Date.parse('2026-12-01T22:59:30Z')));
+  if(phaseDeadlineAt!==undefined&&Date.now()+30000>=phaseDeadlineAt)throw new Error('NGX request not admitted');
   if(!policy.ready)throw new Error('NGX policy unavailable');
   if(policy.refreshed)throw new Error('NGX request not admitted');
   const db=adminClient();

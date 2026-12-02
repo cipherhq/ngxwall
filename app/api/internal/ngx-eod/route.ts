@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { adminClient } from '@/lib/auth/supabase';
 import { isSchedulerAuthorized } from '@/lib/market/scheduler-auth.mjs';
 import { runScheduledImport } from '@/lib/market/scheduler-runner.mjs';
+import {runDec1EveningRecovery,dec1EveningInertTick} from '@/lib/market/dec1-evening-runner';
 import {runPublicationCheck} from '@/lib/market/publication-runner';
 import { officialSummaryUrl } from '@/lib/market/official-parser.mjs';
 import { emitAlert } from '@/lib/alerts';
@@ -16,6 +17,8 @@ export const dynamic = 'force-dynamic';
 export async function GET(request:NextRequest) {
   if (!isSchedulerAuthorized(request.headers.get('authorization'),process.env.CRON_SECRET)) return new NextResponse('Unauthorized',{status:401,headers:{'Cache-Control':'no-store'}});
   if(request.nextUrl.search)return new NextResponse('Invalid request',{status:400,headers:{'Cache-Control':'no-store'}});
+  if(dec1EveningInertTick())return new NextResponse(null,{status:204,headers:{'Cache-Control':'no-store'}});
+  const deadlineAt=Date.now()+55000;
   const db=adminClient();
   const collection=await db.from('market_feature_flags').select('enabled').eq('name','ngx_collection_enabled').maybeSingle();
   if (collection.error || !collection.data) {
@@ -23,6 +26,8 @@ export async function GET(request:NextRequest) {
     return new NextResponse('Temporarily unavailable',{status:503,headers:{'Cache-Control':'no-store'}});
   }
   if (!collection.data.enabled) return new NextResponse(null,{status:204,headers:{'Cache-Control':'no-store'}});
+  try{if(await runDec1EveningRecovery(deadlineAt))return new NextResponse(null,{status:204,headers:{'Cache-Control':'no-store'}});}
+  catch{await emitAlert({kind:'job_failed',detail:'The scheduled NGX price job failed. Check market setup and import status.'});return new NextResponse('Temporarily unavailable',{status:503,headers:{'Cache-Control':'no-store'}});}
   const date=new Date(Date.now()+3600000).toISOString().slice(0,10);
   const calendar=await db.from('market_calendar').select('is_trading_day').eq('market','NGX').eq('calendar_date',date).maybeSingle();
   if(calendar.error||!calendar.data)return new NextResponse('Temporarily unavailable',{status:503,headers:{'Cache-Control':'no-store'}});
