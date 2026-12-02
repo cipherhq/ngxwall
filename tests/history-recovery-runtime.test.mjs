@@ -27,6 +27,7 @@ function fixture(options={}){
   }})},
   '@/lib/alerts':{emitAlert:async event=>{calls.alerts.push(event);return true;}},
   './document-cache':{documentCacheReader:{get:async(url)=>{if(options.cacheError)throw Error(options.cacheError);return options.cacheByUrl?.[url]??options.cache??null;}},documentCacheForPermit:()=>({synthetic:true,get:async()=>null,admit:async()=>{calls.admitted++;return true;},put:async()=>assert.fail('HTTP failure must not write a document')})},
+  './dec1-evening.mjs':{dec1EveningSource:(date,slot)=>date==='2026-12-01'&&slot==='dec1-recovery'},
   './ngx-policy':{ensureNgxPolicy:async()=>{calls.policy++;if(options.policyThrow)throw Error('Synthetic policy release failure');return options.policy??{ready:true,refreshed:false};}},
   './download.mjs':{downloadNgxPdf:async(url,fetcher,_delay,cache)=>{calls.download++;assert.equal(url,policy.recoveryDocumentUrl(target.trade_date,target.step));assert.equal(fetcher,policy.recoveryPdfFetch);assert.equal(cache.synthetic,true);if(options.httpStatus)return actualDownload(url,(u,o)=>fetcher(u,o,async()=>new Response('',{status:options.httpStatus,headers:options.retryAfter?{'Retry-After':options.retryAfter}:{}})),undefined,cache);if(options.responseError)throw Object.assign(Error('Synthetic source response'),options.responseError);if(options.downloadError)throw Error(options.downloadError);return body;}},
   './request-permit':{recordNgxSourceResponse:async()=>{}},
