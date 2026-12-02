@@ -34,3 +34,10 @@ test('a reviewed alias colliding with another issuer name is never assigned by t
  assert.deepEqual(matchArticleTickers({headline:'Guaranty Trust Holding Company announced results'},two),[]);
  assert.deepEqual(matchArticleTickers({headline:'GTCO announced results'},two),['GTCO']);
 });
+
+test('matches reviewed Oando and Cornerstone insurer context without generic cornerstone false positives',()=>{
+ const issuers=[{symbol:'OANDO',name:'OANDO PLC'},{symbol:'CORNERST',name:'CORNERSTONE PLC'},{symbol:'AIICO',name:'AIICO INSURANCE PLC'}];
+ assert.deepEqual(matchArticleTickers({headline:'Oando sets terms for rights issue'},issuers),['OANDO']);
+ assert.deepEqual(matchArticleTickers({headline:'AIICO-Cornerstone merger raises stakes for insurers'},issuers),['AIICO','CORNERST']);
+ assert.deepEqual(matchArticleTickers({headline:'Trust is the cornerstone of economic reform'},issuers),[]);
+});

@@ -90,3 +90,10 @@ test('derived backfill links take effect only after their recorded creation time
  state.rows.news_tags=state.rows.news_tags.map(tag=>({...tag,deterministic_matched_at:new Date(now-1000).toISOString()}));
  result=await queries.readSignalsForJob(new Date(now));assert.equal(result.unavailable,false);assert.equal(result.signals[0].evidence.length,0);
 });
+test('reviewed ticker corrections take effect only at their own recorded time',async()=>{
+ const {state,queries}=fixture(),now=Date.now();
+ state.rows.news_tags=state.rows.news_tags.map(tag=>({...tag,deterministic_tickers:[],deterministic_matched_at:new Date(now-60000).toISOString(),reviewed_ticker_additions:[{symbol:'ALPHA',direction:'up'}],reviewed_ticker_added_at:new Date(now+60000).toISOString()}));
+ let result=await queries.readSignalsForJob(new Date(now));assert.equal(result.unavailable,false);assert.equal(result.signals[0].evidence.length,0);
+ state.rows.news_tags=state.rows.news_tags.map(tag=>({...tag,reviewed_ticker_added_at:new Date(now-1000).toISOString()}));
+ result=await queries.readSignalsForJob(new Date(now));assert.equal(result.unavailable,false);assert.equal(result.signals[0].evidence.length,2);
+});
