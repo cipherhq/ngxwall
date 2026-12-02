@@ -1,7 +1,11 @@
 begin;
 set local session_replication_role=replica;
+insert into public.news_sources(id,name,feed_url,feed_hosts,article_hosts,source_type,publisher_group,readiness,readiness_note) values('synthetic','Synthetic','https://synthetic.test/feed',array['synthetic.test'],array['synthetic.test'],'news','synthetic','ready','synthetic');
+insert into public.news_clusters(id,headline,normalized_headline,first_published_at,latest_published_at) values('c1000000-0000-4000-8000-000000000004','Synthetic','synthetic',clock_timestamp(),clock_timestamp());
+insert into public.news_clusters(id,headline,normalized_headline,first_published_at,latest_published_at) values('c1000000-0000-4000-8000-000000000006','Untagged','untagged',clock_timestamp(),clock_timestamp());
 insert into public.market_instruments(market,symbol,currency,name) values('NGX','TESTBACK','NGN','Test Bank PLC') on conflict do nothing;
 insert into public.news_articles(id,source_id,cluster_id,headline,url,published_at,item_key) values('c1000000-0000-4000-8000-000000000002','synthetic','c1000000-0000-4000-8000-000000000004','Test Bank announces earnings','https://synthetic.test/article',clock_timestamp(),repeat('a',64));
+insert into public.news_articles(id,source_id,cluster_id,headline,url,published_at,item_key) values('c1000000-0000-4000-8000-000000000005','synthetic','c1000000-0000-4000-8000-000000000006','TESTBACK announced earnings','https://synthetic.test/untagged',clock_timestamp(),repeat('b',64));
 insert into public.llm_usage_ledger(reservation_id,cost_micro,input_tokens,output_tokens,cached_tokens,provider_request_id) values('c1000000-0000-4000-8000-000000000003',0,1,1,0,'synthetic');
 insert into public.news_tags(id,article_id,reservation_id,summary,why,tickers,sectors,event_type,sentiment,impact,horizon,confidence) values ('c1000000-0000-4000-8000-000000000001','c1000000-0000-4000-8000-000000000002','c1000000-0000-4000-8000-000000000003','summary','why','[]','[]','other',0,1,0,0.5);
 set local session_replication_role=origin;
@@ -14,9 +18,15 @@ select public.news_backfill_deterministic_tickers('[{"id":"c1000000-0000-4000-80
 select public.news_backfill_deterministic_tickers('[{"id":"c1000000-0000-4000-8000-000000000001","tickers":[{"symbol":"TESTBACK","direction":"neutral"}]}]');
 select tickers,deterministic_tickers from public.news_tags where id='c1000000-0000-4000-8000-000000000001';
 select tickers from public.news_latest_tags where id='c1000000-0000-4000-8000-000000000001';
+select public.news_backfill_deterministic_articles('[{"id":"c1000000-0000-4000-8000-000000000005","tickers":[{"symbol":"TESTBACK","direction":"neutral"}]}]');
+select public.news_backfill_deterministic_articles('[{"id":"c1000000-0000-4000-8000-000000000005","tickers":[{"symbol":"TESTBACK","direction":"neutral"}]}]');
+select deterministic_tickers from public.news_articles where id='c1000000-0000-4000-8000-000000000005';
+do $$ begin if not exists(select 1 from public.news_filtered_clusters(null,null,'TESTBACK',0,50) where id='c1000000-0000-4000-8000-000000000006') then raise exception 'Untagged article filter missing';end if;end $$;
 reset role;
 do $$ begin
- if has_function_privilege('anon','public.news_backfill_deterministic_tickers(jsonb)','execute') or has_table_privilege('service_role','public.news_tags','update') then raise exception 'role escape'; end if;
+ if has_function_privilege('anon','public.news_backfill_deterministic_articles(jsonb)','execute') or has_table_privilege('service_role','public.news_articles','update') or has_function_privilege('anon','public.news_backfill_deterministic_tickers(jsonb)','execute') or has_table_privilege('service_role','public.news_tags','update') then raise exception 'role escape'; end if;
  begin update public.news_tags set summary='changed' where id='c1000000-0000-4000-8000-000000000001'; raise exception 'immutability missing'; exception when raise_exception then if sqlerrm <> 'Append-only record' then raise; end if;end;
+ begin insert into public.news_articles(id,source_id,cluster_id,headline,url,published_at,item_key,deterministic_tickers,deterministic_matched_at) values('c1000000-0000-4000-8000-000000000007','synthetic','c1000000-0000-4000-8000-000000000006','Spoof','https://synthetic.test/spoof',clock_timestamp(),repeat('c',64),'[]',clock_timestamp());raise exception 'derived insert accepted';exception when raise_exception then if sqlerrm <> 'Derived values require backfill' then raise;end if;end;
+ begin update public.news_articles set headline='changed' where id='c1000000-0000-4000-8000-000000000005'; raise exception 'article immutability missing'; exception when raise_exception then if sqlerrm <> 'News provenance is append only' then raise; end if;end;
 end $$;
 rollback;

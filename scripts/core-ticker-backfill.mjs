@@ -19,7 +19,8 @@ export function makeBackfillPlan(snapshot){
   }
   if(corrected.length&&sample.length<10)sample.push({article_id:row.article_id,headline:row.headline,url:row.url,tickers:corrected.map(x=>x.symbol)});
  }
- return {asOf:snapshot.asOf,metrics:{all:{total:totalAll,before:beforeAll,after:afterAll},companyRelevant:{total:totalRelevant,before:beforeRelevant,after:afterRelevant}},samples:sample,rows};
+ const articleRows=(snapshot.articles??[]).map(article=>{if(!article||typeof article.id!=='string'||typeof article.headline!=='string')throw Error('Invalid article snapshot');return {id:article.id,tickers:matchArticleTickers(article,snapshot.instruments).map(symbol=>({symbol,direction:'neutral'}))};});
+ return {articleRows,asOf:snapshot.asOf,metrics:{all:{total:totalAll,before:beforeAll,after:afterAll},companyRelevant:{total:totalRelevant,before:beforeRelevant,after:afterRelevant}},samples:sample,rows};
 }
 if(process.argv[1]&&import.meta.url===new URL('file://'+process.argv[1]).href){
  if(process.argv.length!==4)throw Error('Usage: node scripts/core-ticker-backfill.mjs input.json plan.json');
