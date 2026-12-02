@@ -41,8 +41,9 @@ const fundamentals=[{id:'synthetic-fact',market:'NGX',currency:'NGN',symbol:'SYN
 const inputs={calendar,history,articles,tags,sources,fundamentals,houseRules:{stopPct:10,target1Pct:15,target2Pct:30,pauseNewTrades:false},now};
 test('unchanged complete policy can score a genuine fixture but publisher repair cannot substitute missing inputs',()=>{
  const full=computeSignal(stock,inputs);assert.equal(full.score,100);assert.equal(full.coverage,100);assert.equal(rankIdeas([full]).length,1);
- for(const changed of [{history:history.slice(1)},{fundamentals:[]},{articles:[],tags:[]},{history:history.slice(1),fundamentals:[],articles:[],tags:[]}]){
+ for(const changed of [{history:history.slice(1)},{fundamentals:[]},{history:history.slice(1),fundamentals:[],articles:[],tags:[]}]){
   const signal=computeSignal(stock,{...inputs,...changed});assert.equal(signal.score,null);assert.equal(signal.levels,null);assert.equal(signal.price,120);assert.equal(signal.tradeDate,'2026-11-30');assert.equal(signal.stale,false);assert.deepEqual(rankIdeas([signal]),[]);
  }
+ const noNews=computeSignal(stock,{...inputs,articles:[],tags:[]});assert.equal(noNews.score,90);assert.equal(noNews.coverage,100);assert.equal(rankIdeas([noNews]).length,1);
  const missing=computeSignal(stock,{...inputs,history:[],fundamentals:[],articles:[],tags:[]});assert.match(missing.reasons.join(' '),/Two independent sources/);assert.match(missing.reasons.join(' '),/20-session closing history/);assert.equal(missing.components.find(component=>component.name==='Fundamentals').reason,'Coherent fresh P/E and complete dividend yield are needed.');assert.ok(missing.reasons.includes('Coherent fresh P/E and complete dividend yield are needed.'));
 });

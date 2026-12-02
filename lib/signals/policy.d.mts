@@ -21,5 +21,5 @@ export function safeEvidenceUrl(value:unknown):string|null;
 export function averageDailyValue20(tradeDate:string,calendar:CalendarRow[],rows:PriceHistory[]):number|null;
 export function latestFundamental(symbol:string,snapshots:FundamentalRow[],now?:Date):Fundamental|null;
 export function newsContribution(symbol:string,articles:SignalArticle[],tags:StoredSignalTag[],sources:SignalSource[],now?:Date):{normalized:number|null;sentiment:StockSignal['sentiment'];evidence:SignalEvidence[];eligibleClusters:number};
-export function computeSignal(stock:SignalInput,inputs:{calendar?:CalendarRow[];history?:PriceHistory[];articles?:SignalArticle[];tags?:StoredSignalTag[];sources?:SignalSource[];fundamentals?:FundamentalRow[];primaryFundamentals?:unknown[];houseRules?:StrategyRules;houseRevision?:number;now?:Date}):StockSignal;
+export function computeSignal(stock:SignalInput,inputs:{calendar?:CalendarRow[];history?:PriceHistory[];articles?:SignalArticle[];tags?:StoredSignalTag[];sources?:SignalSource[];fundamentals?:FundamentalRow[];primaryFundamentals?:unknown[];houseRules?:StrategyRules;houseRevision?:number;signalThresholds?:{minScore:number;minCoverage:number};now?:Date}):StockSignal;
 export function rankIdeas(signals:StockSignal[]):StockSignal[];
