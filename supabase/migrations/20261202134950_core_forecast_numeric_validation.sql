@@ -64,7 +64,7 @@ declare result boolean; d jsonb; was_settled boolean;
 begin
  if jsonb_typeof(p_numeric_diagnostics) is distinct from 'array' or jsonb_array_length(p_numeric_diagnostics)>2000 or octet_length(p_numeric_diagnostics::text)>80000 then raise exception 'Invalid numeric diagnostics';end if;
  for d in select value from jsonb_array_elements(p_numeric_diagnostics) loop
-  if jsonb_typeof(d)<>'object' or (select count(*) from jsonb_object_keys(d))<>2 or d- array['field','token']<>'{}'::jsonb or coalesce(d->>'field','') !~ '^(headline[.]text|(whatChanged|buyNow|trim|sellWatch|hold|bull|base|bear|risks|calendar|scorecard)\[[0-7]\][.]text)$' or coalesce(d->>'token','') !~ '^(-?[0-9,]{1,20}([.][0-9]{1,4})?%?|[$%])$' then raise exception 'Invalid numeric diagnostic';end if;
+  if jsonb_typeof(d)<>'object' or (select count(*) from jsonb_object_keys(d))<>2 or d- array['field','token']<>'{}'::jsonb or coalesce(d->>'field','') !~ '^(headline[.]text|(whatChanged|buyNow|trim|sellWatch|hold|bull|base|bear|risks|calendar|scorecard)\[[0-7]\][.]text)$' or length(coalesce(d->>'token',''))>600 or coalesce(d->>'token','') !~ '^(-?[0-9][0-9,]*([.][0-9]+)?%?|[$%])$' then raise exception 'Invalid numeric diagnostic';end if;
  end loop;
  perform 1 from public.llm_settings where id for update;
  select state='settled' into was_settled from public.llm_reservations where id=p_reservation for update;

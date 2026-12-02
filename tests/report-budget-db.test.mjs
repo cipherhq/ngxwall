@@ -1,4 +1,4 @@
-import test from 'node:test';import assert from 'node:assert/strict';import {validateReport} from '../lib/reports/policy.mjs';import {spawn,spawnSync} from 'node:child_process';
+import test from 'node:test';import assert from 'node:assert/strict';import {sanitizeReportNumbers,validateReport} from '../lib/reports/policy.mjs';import {spawn,spawnSync} from 'node:child_process';
 const enabled=process.env.REPORT_BUDGET_DISPOSABLE==='1';
 const run=(args,env=process.env)=>{const r=spawnSync('psql',['-X','-v','ON_ERROR_STOP=1',...args],{encoding:'utf8',env});assert.equal(r.status,0,r.stderr);return r.stdout;};
 function fixture(name){const base=process.env.PGDATABASE;if(!base?.includes('disposable'))throw Error('Disposable template required');let r=spawnSync('createdb',['-T',base,name],{encoding:'utf8'});assert.equal(r.status,0,r.stderr);const env={...process.env,PGDATABASE:name};
@@ -100,11 +100,13 @@ test('field diagnostics settle atomically, identify their input and reconcile on
 test('numeric diagnostics are bounded, atomic, idempotent and visible after a valid publication',{skip:!enabled},()=>{
  const name=`report_numeric_${process.pid}_disposable`,env=fixture(name);try{
   const id=run(['-At','-c',reserve()],env).trim(),source='50000000-0000-4000-8000-000000000001';
-  const content={headline:{text:'Supply uncertainty remains a research risk.',evidence:[source]},...Object.fromEntries(['whatChanged','buyNow','trim','sellWatch','hold','bull','base','bear','risks','calendar','scorecard'].map(s=>[s,[]]))};
-  const json="'"+JSON.stringify(content).replaceAll("'","''")+"'::jsonb";
+  const content={headline:{text:'Supply, demand, and prices remain uncertain.',evidence:[source]},...Object.fromEntries(['whatChanged','buyNow','trim','sellWatch','hold','bull','base','bear','risks','calendar','scorecard'].map(s=>[s,[]]))};
+  content.bull=[{text:'Research remains cautious. A value of 12.34567890123456789 appeared.',evidence:[source]},{text:'First supported claim.',evidence:[source]},{text:'Second supported claim.',evidence:[source]},{text:'Third supported claim.',evidence:[source]}];
+  const sanitized=sanitizeReportNumbers(content,{signals:[],sources:[],knownSymbols:[]});assert.deepEqual(sanitized.diagnostics,[{field:'bull[0].text',token:'12.34567890123456789'}]);
+  const json="'"+JSON.stringify(sanitized.content).replaceAll("'","''")+"'::jsonb", diagnostics="'"+JSON.stringify(sanitized.diagnostics)+"'::jsonb";
   const bad=spawnSync('psql',['-X','-v','ON_ERROR_STOP=1','-c',`select public.forecast_settle_checked_numeric('${id}',1000,100,0,'measured',${json},null,null,'[{"field":"bull[0].text","token":"unsafe text"}]')`],{env,encoding:'utf8'});assert.notEqual(bad.status,0);
   assert.equal(run(['-At','-c',`select state from public.llm_reservations where id='${id}';select count(*) from public.llm_usage_ledger where reservation_id='${id}'`],env).trim(),'reserved\n0');
-  const call=`public.forecast_settle_checked_numeric('${id}',1000,100,0,'measured',${json},null,null,'[{"field":"bull[0].text","token":"777%"}]')`;
-  assert.equal(run(['-At','-c',`select ${call};select count(*) from public.forecast_reports where reservation_id='${id}';select count(*) from public.app_operational_alerts where detail like '%field=bull[0].text; token=777%; reservation=${id}%' and resolved_at is not null;select count(*) from public.llm_usage_ledger where reservation_id='${id}';select ${call};select count(*) from public.app_operational_alerts where detail like '%field=bull[0].text; token=777%; reservation=${id}%';`],env).trim(),'t\n1\n1\n1\nf\n1');
+  const call=`public.forecast_settle_checked_numeric('${id}',1000,100,0,'measured',${json},null,null,${diagnostics})`;
+  assert.equal(run(['-At','-c',`select ${call};select count(*) from public.forecast_reports where reservation_id='${id}';select count(*) from public.app_operational_alerts where detail like '%field=bull[0].text; token=12.34567890123456789; reservation=${id}%' and resolved_at is not null;select count(*) from public.llm_usage_ledger where reservation_id='${id}';select ${call};select count(*) from public.app_operational_alerts where detail like '%field=bull[0].text; token=12.34567890123456789; reservation=${id}%';`],env).trim(),'t\n1\n1\n1\nf\n1');
  }finally{const r=spawnSync('dropdb',[name],{encoding:'utf8'});assert.equal(r.status,0,r.stderr);}
 });
