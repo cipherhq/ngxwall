@@ -1,3 +1,4 @@
+import {ngxFailureDiagnostic,ngxFailureStage} from '@/lib/market/failure-diagnostic.mjs';
 import 'server-only';
 import {adminClient} from '@/lib/auth/supabase';
 import {importOfficialEod,NgxDeferredError} from '@/lib/market/official';
@@ -20,7 +21,7 @@ export async function importDailyBundle(date:string,slot:string,token:string,pub
  let count=0,pricesComplete=bundle.data?.prices_complete===true;
  if(!bundle.data?.prices_complete){
   try{const result=await importOfficialEod(date,slot,token,false,true,publicationRequired);if(result==='no_session')return result;count=result;pricesComplete=true;}
-  catch(error){if(!enabled||error instanceof NgxDeferredError)throw error;const failed=await db.rpc('market_bundle_price_failed',{p_date:date,p_slot:slot,p_token:token});if(failed.error||failed.data!==true)throw Error('Price failure state unavailable');}
+  catch(error){if(!enabled||error instanceof NgxDeferredError)throw error;const d=ngxFailureDiagnostic(error);const failed=await db.rpc('market_bundle_price_failed_diagnosed',{p_date:date,p_slot:slot,p_token:token,p_stage:ngxFailureStage(error),p_reason:d.httpStatus===null?d.category:`${d.category} ${d.httpStatus}`});if(failed.error||failed.data!==true)throw Error('Price failure state unavailable');}
  }
  try{
  const collection=await db.from('market_feature_flags').select('enabled').eq('name','ngx_collection_enabled').maybeSingle();

@@ -1,11 +1,12 @@
 import 'server-only';
 import {emitAlert} from '@/lib/alerts';
+import {dec1EveningSource} from './dec1-evening.mjs';
 import {applyLatestCachedSectors} from './sector-provenance';
 import { adminClient } from '@/lib/auth/supabase';
 import { officialSummaryUrl, officialSharesUrl, summaryReportDate, UnknownNgxInstrumentError } from './official-parser.mjs';
 import { isEodDateReady } from './validation.mjs';
 
-import {annotateNgxFailure,ngxFailureDiagnostic,observeNgxFailure} from './failure-diagnostic.mjs';
+import {annotateNgxFailure,ngxFailureDiagnostic,observeNgxFailure,annotateNgxStage} from './failure-diagnostic.mjs';
 import { downloadNgxPdf } from './download.mjs';
 import { parseOfficialShares, type SharesItem } from './official-shares-parser.mjs';
 import { fetchCompletePages } from './pagination.mjs';
@@ -54,12 +55,14 @@ function summaryText(pages:SharesItem[][]):string {
 export type OfficialImportResult = {count:number;tradeDate:string;mutualFundsSkipped:number};
 export function importOfficialEod(date:string,slot:string,token:string):Promise<number | 'no_session'>;
 export function importOfficialEod(date:string,slot:string,token:string,includeMetadata:false,bundle:true,publicationRequired?:boolean):Promise<number | 'no_session'>;
-export function importOfficialEod(date:string,slot:string,token:string,includeMetadata:false,bundle:false,publicationRequired:true):Promise<number | 'no_session'>;
+export function importOfficialEod(date:string,slot:string,token:string,includeMetadata:false,bundle:false,publicationRequired:true,phaseDeadlineAt?:number):Promise<number | 'no_session'>;
 export function importOfficialEod(date:string,slot:string,token:string,includeMetadata:true):Promise<OfficialImportResult | 'no_session'>;
-export async function importOfficialEod(date:string,slot:string,token:string,includeMetadata=false,bundle=false,publicationRequired=false):Promise<number | OfficialImportResult | 'no_session'> {
+export async function importOfficialEod(date:string,slot:string,token:string,includeMetadata=false,bundle=false,publicationRequired=false,phaseDeadlineAt?:number):Promise<number | OfficialImportResult | 'no_session'> {
   let stage='preconditions';
   try {
   const url=officialSummaryUrl(date), db=adminClient();
+  const evening=dec1EveningSource(date,slot);
+  const phaseBudget=()=>{if(evening&&(!phaseDeadlineAt||Date.now()+30000>=phaseDeadlineAt))throw new NgxDeferredError('Evening phase deferred');};
   const [flag,calendar]=await Promise.all([
     db.from('market_feature_flags').select('enabled').eq('name','ngx_collection_enabled').maybeSingle(),
     db.from('market_calendar').select('is_trading_day').eq('market','NGX').eq('calendar_date',date).maybeSingle(),
@@ -78,9 +81,10 @@ export async function importOfficialEod(date:string,slot:string,token:string,inc
     if(continuation.error) throw new Error('Daily continuation unavailable');
     const downloadSummary=async()=>{
       stage='summary_download';
+      phaseBudget();
       const due=await db.rpc('market_checkpoint_daily',{p_date:date,p_slot:slot,p_token:token,p_sha:null});
       if(due.error || due.data!==true) throw annotateNgxFailure(new Error('Daily checkpoint rejected'),'persistence');
-      return withNgxRequestPermit(date,slot,token,permit=>downloadNgxPdf(url,undefined,undefined,documentCacheForPermit(permit)));
+      return withNgxRequestPermit(date,slot,token,permit=>downloadNgxPdf(url,undefined,undefined,documentCacheForPermit(permit,evening?phaseDeadlineAt:undefined)),evening?phaseDeadlineAt:undefined);
     };
     let summaryBytes:Uint8Array,reusedSummary=false;
     if(downloadedSummary){
@@ -140,9 +144,12 @@ export async function importOfficialEod(date:string,slot:string,token:string,inc
     }
     const fetchUniverse=async()=>{
       stage='shares_download_or_pdf';
+      // Preserve the successful summary and defer the next actual source phase.
+      if(evening&&!reusedSummary)throw new NgxDeferredError('Evening shares phase deferred');
+      phaseBudget();
       await assertEnabled();
       const existingDownload=await loadDailyDocument(date,'shares');
-      const body=existingDownload?.body??await withNgxRequestPermit(date,slot,token,permit=>downloadNgxPdf(officialSharesUrl(date),undefined,undefined,documentCacheForPermit(permit)));
+      const body=existingDownload?.body??await withNgxRequestPermit(date,slot,token,permit=>downloadNgxPdf(officialSharesUrl(date),undefined,undefined,documentCacheForPermit(permit,evening?phaseDeadlineAt:undefined)),evening?phaseDeadlineAt:undefined);
       let universe;
       try{universe=await loadUniverse(body,date);}
       catch(error){await markDailyDocument(date,slot,token,'shares','failed');throw error;}
@@ -190,6 +197,7 @@ export async function importOfficialEod(date:string,slot:string,token:string,inc
     // Stages are fixed internal labels. Never log document contents, headers,
     // credentials or the raw error, which may contain response data.
     let notAdmitted=false;try{notAdmitted=error instanceof Error&&error.message==='NGX request not admitted';}catch{}
+    annotateNgxStage(error,stage);
     try{console.error('NGX adapter failed at stage',stage,ngxFailureDiagnostic(error));}catch{}
     if(notAdmitted) {
       const prior=await adminClient().from('market_ngx_request_history').select('id').eq('kind','daily').eq('trade_date',date).eq('slot',slot).eq('document',stage==='shares_download_or_pdf'?'shares':'summary').limit(1);

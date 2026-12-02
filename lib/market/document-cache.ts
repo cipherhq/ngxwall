@@ -18,9 +18,11 @@ export const documentCacheReader = {
   },
 };
 
-export function documentCacheForPermit(token:string):NgxDocumentCache {
+export function documentCacheForPermit(token:string,phaseDeadlineAt?:number):NgxDocumentCache {
   return { ...documentCacheReader, async admit(url:string) {
+    if(phaseDeadlineAt!==undefined&&Date.now()+30000>=phaseDeadlineAt)return false;
     if(!await authorizeNgxUrl(token,url))return false;
+    if(phaseDeadlineAt!==undefined&&Date.now()+30000>=phaseDeadlineAt)return false;
     const {data,error} = await adminClient().rpc('market_admit_ngx_document',{p_token:token,p_url:url});
     return !error && data===token;
   }, async put(url:string,entry:NgxDocument) {

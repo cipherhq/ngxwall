@@ -109,7 +109,7 @@ function continuationFixture() {
  const state={claim:[{trade_date:'2026-11-27',slot:'16:30',token:'fenced-token'}],outcome:146,error:null,rpcs:[],imports:[],alerts:[],finish:true};
  const db={rpc:async(name,args)=>{state.rpcs.push([name,args]);return name==='market_claim_daily_continuation'?{data:state.claim,error:null}:{data:state.finish,error:null};}};
  const loaded=load('lib/market/daily-continuation.ts',{
-  'server-only':{},'./ngx-policy':{ensureNgxPolicy:async()=>({ready:true,refreshed:false})},'@/lib/alerts':{emitAlert:async event=>{state.alerts.push(event);return true;}},'@/lib/auth/supabase':{adminClient:()=>db},'./official':{NgxDeferredError:Deferred},'@/lib/market-strip/ngx-bundle':{importDailyBundle:async(...args)=>{state.imports.push(args);if(state.error)throw state.error;return state.outcome;}},'./official-parser.mjs':{officialSummaryUrl},
+  'server-only':{},'./ngx-policy':{ensureNgxPolicy:async()=>({ready:true,refreshed:false})},'@/lib/alerts':{emitAlert:async event=>{state.alerts.push(event);return true;}},'@/lib/auth/supabase':{adminClient:()=>db},'./official':{NgxDeferredError:Deferred},'@/lib/market-strip/ngx-bundle':{importDailyBundle:async(...args)=>{state.imports.push(args);if(state.error)throw state.error;return state.outcome;}},'./official-parser.mjs':{officialSummaryUrl},'./failure-diagnostic.mjs':{ngxFailureDiagnostic:()=>({category:'unknown',httpStatus:null}),ngxFailureStage:()=> 'unknown'},
  });
  return {state,resume:loaded.resumeDailyNgx};
 }
@@ -125,7 +125,7 @@ test('daily admission deferral preserves attempt checkpoint and does not mark a 
 test('daily no-session and actual failures retain separate fenced completion statuses',async()=>{
  const {state,resume}=continuationFixture();state.outcome='no_session';assert.equal(await resume(),true);
  assert.equal(state.rpcs[1][1].p_status,'no_session');assert.equal(state.rpcs[1][1].p_token,'fenced-token');
- state.rpcs=[];state.error=Error('network');assert.equal(await resume(),true);assert.equal(state.rpcs[1][1].p_status,'failed');assert.equal(state.imports.length,2);
+ state.rpcs=[];state.error=Error('network');assert.equal(await resume(),true);assert.equal(state.rpcs[1][0],'market_finish_scheduler_slot_diagnosed');assert.equal(state.rpcs[1][1].p_reason,'unknown');assert.equal(state.imports.length,2);
 });
 test('daily scheduler also preserves deferred work without failed completion',async()=>{
  const completed=[];let calls=0;
