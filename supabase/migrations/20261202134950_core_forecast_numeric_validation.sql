@@ -1,7 +1,7 @@
 -- Numeric amounts must be labeled, stock-specific and supported by a frozen
 -- already-verified price or rules-derived level. Rounding follows display digits.
 create function public.forecast_numeric_facts_valid(p_text text,p_signal jsonb) returns boolean language plpgsql immutable set search_path='' as $$
-declare m text[]; n numeric; actual numeric; precision integer; remaining text; pat constant text := '(price|entry|stop|target1|target2|change|rose|fell|gained|lost)[[:space:]]*(is|at|of|was|:|=)?[[:space:]]*(NGN[[:space:]]*)?(-?(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)([.][0-9]{1,4})?)(%)?';
+declare m text[]; n numeric; actual numeric; precision integer; remaining text; pat constant text := '\m(price|entry|stop|target1|target2|change|rose|fell|gained|lost)[[:space:]]*(is|at|of|was|:|=)?[[:space:]]*(NGN[[:space:]]*)?(-?(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)([.][0-9]{1,4})?)(%)?(?![[:alnum:]_,]|[.][0-9])';
 begin
  for m in select regexp_matches(p_text,pat,'gi') loop
   if p_signal is null then return false;end if;

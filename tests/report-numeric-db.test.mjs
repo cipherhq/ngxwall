@@ -6,6 +6,6 @@ test('SQL independently checks frozen labeled prices, changes and cited numeric 
  const snapshot={sources:[source],signals:[signal],knownSymbols:['ALPHA']},sections=['whatChanged','buyNow','trim','sellWatch','hold','bull','base','bear','risks','calendar','scorecard'];
  const mk=text=>({headline:{text,evidence:['news']},...Object.fromEntries(sections.map(s=>[s,[]]))});
  const q=v=>"'"+JSON.stringify(v).replaceAll("'","''")+"'::jsonb";
- const statements=['ALPHA rose 2.5%.','ALPHA fell 2.5%.','ALPHA price is 100.12.','ALPHA price is 777.','ALPHA change is NGN 2.5%.'].map(t=>`select public.forecast_validate(${q(mk(t))},${q(snapshot)});`).join('');
- const r=spawnSync('psql',['-X','-At','-v','ON_ERROR_STOP=1','-c',statements],{encoding:'utf8'});assert.equal(r.status,0,r.stderr);assert.equal(r.stdout.trim(),'t\nf\nt\nf\nf');
+ const statements=['ALPHA rose 2.5%.','ALPHA fell 2.5%.','ALPHA price is 100.12.','ALPHA price is 777.','ALPHA change is NGN 2.5%.','ALPHA price is 100m.','ALPHA price is 100.12409.','ALPHA purchaseprice is 100.'].map(t=>`select public.forecast_validate(${q(mk(t))},${q(snapshot)});`).join('');
+ const r=spawnSync('psql',['-X','-At','-v','ON_ERROR_STOP=1','-c',statements],{encoding:'utf8'});assert.equal(r.status,0,r.stderr);assert.equal(r.stdout.trim(),'t\nf\nt\nf\nf\nf\nf\nf');
 });
