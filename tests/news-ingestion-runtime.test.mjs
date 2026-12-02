@@ -14,7 +14,7 @@ function newsFixture(){
   if(tagError&&(args.p_min_impact!==null||args.p_symbol))return {data:null,error:Error('tags unavailable')};
   const matching=tables.news_clusters.filter(c=>tables.news_articles.some(a=>{
    if(a.cluster_id!==c.id)return false;const source=tables.news_sources.find(s=>s.id===a.source_id);const tag=tables.news_latest_tags.find(t=>t.article_id===a.id);
-   return (name!=='portfolio_news_clusters'||tag?.tickers.some(t=>held.includes(t.symbol)))&&(!args.p_type||source?.source_type===args.p_type)&&(args.p_min_impact===null||tag?.impact>=args.p_min_impact)&&(!args.p_symbol||tag?.tickers.some(t=>t.symbol===args.p_symbol));
+   const matches=tag?.tickers??a.deterministic_tickers??[];return (name!=='portfolio_news_clusters'||matches.some(t=>held.includes(t.symbol)))&&(!args.p_type||source?.source_type===args.p_type)&&(args.p_min_impact===null||tag?.impact>=args.p_min_impact)&&(!args.p_symbol||matches.some(t=>t.symbol===args.p_symbol));
   })).sort((a,b)=>b.latest_published_at.localeCompare(a.latest_published_at)||a.id.localeCompare(b.id));
   const start=args.p_page*args.p_limit;return {data:matching.slice(start,start+args.p_limit+1).map(row=>name==='portfolio_news_clusters'?{...row,held_symbols:held}:row),error:null};
  };
@@ -83,3 +83,5 @@ test('ingestion uses claim-returned validators after the one-time format transit
 });
 
 test('held-news projection uses authenticated held symbols and validated matching tags',async()=>{const f=newsFixture();f.held.push('ZENITHBANK');f.tables.news_latest_tags.push({id:'held-tag',article_id:'article',summary:'Held evidence',impact:4,why:'Why',sentiment:0,sectors:[],event_type:'other',tickers:[{symbol:'ZENITHBANK',direction:'neutral'}],created_at:'2026-11-29T12:00Z'});const r=await f.query.getNews({type:'holdings'});assert.equal(r.stories.length,1);assert.equal(r.stories[0].tag.summary,'Held evidence');assert.ok(f.reads.includes('rpc:portfolio_news_clusters'));f.held.length=0;assert.equal((await f.query.getNews({type:'holdings'})).stories.length,0);});
+
+test('untagged articles can be found by deterministic issuer without fabricating analysis',async()=>{const f=newsFixture();f.tables.news_articles[0].deterministic_tickers=[{symbol:'ZENITHBANK',direction:'neutral'}];const found=await f.query.getNews({symbol:'ZENITHBANK'});assert.equal(found.stories.length,1);assert.equal(found.stories[0].tag,null);assert.equal((await f.query.getNews({symbol:'ZENITHBANK',minImpact:3})).stories.length,0);f.held.push('ZENITHBANK');const held=await f.query.getNews({type:'holdings'});assert.equal(held.stories.length,1);assert.equal(held.stories[0].tag,null);});

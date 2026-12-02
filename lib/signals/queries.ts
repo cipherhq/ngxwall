@@ -40,8 +40,8 @@ export async function readSignalsForJob(now=new Date(),base?:PublicMarket):Promi
   const tags:StoredSignalTag[]=[];
   for(let offset=0;offset<articles.length;offset+=200){
    const ids=articles.slice(offset,offset+200).map(a=>a.id);
-   const batch=await fetchCompletePages((start,end)=>db.from('news_tags').select('id,article_id,created_at,sentiment,impact,horizon,confidence,tickers',{count:'exact'}).in('article_id',ids).lte('created_at',now.toISOString()).order('created_at',{ascending:false}).order('id').range(start,end),{maxRows:10000});
-   if(!batch)throw Error('Signal analysis unavailable');tags.push(...batch as StoredSignalTag[]);
+   const batch=await fetchCompletePages((start,end)=>db.from('news_tags').select('id,article_id,created_at,sentiment,impact,horizon,confidence,tickers,deterministic_tickers,deterministic_matched_at',{count:'exact'}).in('article_id',ids).lte('created_at',now.toISOString()).order('created_at',{ascending:false}).order('id').range(start,end),{maxRows:10000});
+   if(!batch)throw Error('Signal analysis unavailable');tags.push(...(batch as (StoredSignalTag&{deterministic_tickers?:StoredSignalTag['tickers']|null;deterministic_matched_at?:string|null})[]).map(tag=>({...tag,tickers:tag.deterministic_matched_at&&Date.parse(tag.deterministic_matched_at)<=now.getTime()&&Array.isArray(tag.deterministic_tickers)?tag.deterministic_tickers:tag.tickers})));
    if(tags.length>50000)throw Error('Signal analysis bound exceeded');
   }
   // Index once, instead of rescanning every historical/news row for every stock.
@@ -93,8 +93,8 @@ export async function getChartEvidence(symbol:string,fromDate:string,toDate:stri
   const tags:StoredSignalTag[]=[];
   for(let offset=0;offset<articles.length;offset+=200){
    const ids=articles.slice(offset,offset+200).map(a=>a.id);
-   const batch=await fetchCompletePages((start,end)=>db.from('news_tags').select('id,article_id,created_at,sentiment,impact,horizon,confidence,tickers',{count:'exact'}).in('article_id',ids).lte('created_at',now.toISOString()).order('created_at',{ascending:false}).order('id').range(start,end),{maxRows:10000});
-   if(!batch)throw Error('Chart analysis unavailable');tags.push(...batch as StoredSignalTag[]);
+   const batch=await fetchCompletePages((start,end)=>db.from('news_tags').select('id,article_id,created_at,sentiment,impact,horizon,confidence,tickers,deterministic_tickers,deterministic_matched_at',{count:'exact'}).in('article_id',ids).lte('created_at',now.toISOString()).order('created_at',{ascending:false}).order('id').range(start,end),{maxRows:10000});
+   if(!batch)throw Error('Chart analysis unavailable');tags.push(...(batch as (StoredSignalTag&{deterministic_tickers?:StoredSignalTag['tickers']|null;deterministic_matched_at?:string|null})[]).map(tag=>({...tag,tickers:tag.deterministic_matched_at&&Date.parse(tag.deterministic_matched_at)<=nowMs&&Array.isArray(tag.deterministic_tickers)?tag.deterministic_tickers:tag.tickers})));
    if(tags.length>50000)throw Error('Chart analysis bound exceeded');
   }
   const latest=new Map<string,StoredSignalTag>();
