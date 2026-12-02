@@ -48,7 +48,7 @@ export async function configurePaper(form: FormData) { await requireOwner(); let
     await origin();
     const kind = field(form, 'kind');
     if (kind === 'execution')
-        await saveExecutionPolicy({ effectiveDate: field(form, 'effectiveDate'), slippageBps: numeric(form, 'slippageBps'), buy: fees(form, 'buy'), sell: fees(form, 'sell'), sourceUrl: field(form, 'sourceUrl', 2048), limitSourceUrl: field(form, 'limitSourceUrl', 2048), limitEffectiveDate: field(form, 'limitEffectiveDate'), lowerLimitPct: numeric(form, 'lowerLimitPct'), upperLimitPct: numeric(form, 'upperLimitPct'), exceptions: [] });
+        await saveExecutionPolicy({ effectiveDate: field(form, 'effectiveDate'), slippageBps: numeric(form, 'slippageBps'), buy: fees(form, 'buy'), sell: fees(form, 'sell'), sourceUrl: field(form, 'sourceUrl', 2048), limitSourceUrl: field(form, 'limitSourceUrl', 2048), limitEffectiveDate: field(form, 'limitEffectiveDate'), lowerLimitPct: numeric(form, 'lowerLimitPct'), upperLimitPct: numeric(form, 'upperLimitPct'), signalThresholds: { minScore: numeric(form, 'minScore'), minCoverage: numeric(form, 'minCoverage') }, exceptions: [] });
     else if (kind === 'dividend') {
         const correction = field(form, 'correctionOf');
         await saveCorporateCash({ symbol: field(form, 'symbol'), cutoffAt: field(form, 'cutoffAt'), paymentDate: field(form, 'paymentDate'), grossMinorPerShare: field(form, 'grossMinorPerShare'), withholdingPct: field(form, 'withholdingPct'), convention: field(form, 'convention'), sourceUrl: field(form, 'sourceUrl', 2048), ...(correction ? { correctionOf: correction } : {}), unsupported: form.get('convention') === 'unsupported' });
