@@ -32,10 +32,10 @@ export async function GET(request:NextRequest){
  }
  const stripPromise=runDailyStrip(Math.min(deadlineAt,Date.now()+45000));
  try{
-  const daily=await resumeDailyNgx();
+  const daily=await resumeDailyNgx(deadlineAt);
   // Only this non-report branch can coalesce the one current unspent lookup.
   // Existing positive/import work always gets the source clock first.
-  if(!daily)await runPublicationCheck();
+  if(!daily)await runPublicationCheck(deadlineAt);
   const paper=await runPaperJobs();
   const performance=await runPerformanceJobs();
   const strip=await stripPromise;
