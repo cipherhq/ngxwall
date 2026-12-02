@@ -81,3 +81,18 @@ test('checked settlement records finite reasons and success resolves only attrib
  assert.equal(run(['-At','-c',`select count(*) from public.forecast_attempt_diagnostics where reason not in ('json','published','publication_fence','sql_validation');select safety_paused from public.llm_settings;select reserved_micro from public.llm_days;`],env).trim(),'0\nf\n0');
  }finally{const r=spawnSync('dropdb',[name],{encoding:'utf8'});assert.equal(r.status,0,r.stderr);}
 });
+
+test('field diagnostics settle atomically, identify their input and reconcile on a later publication',{skip:!enabled},()=>{
+ const name=`report_field_${process.pid}_disposable`,env=fixture(name);try{
+ const id=run(['-At','-c',reserve()],env).trim();
+ const malicious=spawnSync('psql',['-X','-v','ON_ERROR_STOP=1','-c',`select public.forecast_settle_checked_field('${id}',1000,100,0,'measured-invalid',null,'text','bull[0].text;unsafe')`],{env,encoding:'utf8'});assert.notEqual(malicious.status,0);
+ assert.equal(run(['-At','-c',`select state from public.llm_reservations where id='${id}';select count(*) from public.llm_usage_ledger where reservation_id='${id}';`],env).trim(),'reserved\n0');
+ assert.equal(run(['-At','-c',`select public.forecast_settle_checked_field('${id}',1000,100,0,'measured-invalid',null,'text','bull[0].text');select count(*) from public.forecast_attempt_diagnostics d join public.app_operational_alerts a on a.id=d.alert_id where d.reservation_id='${id}' and a.detail like '%field=bull[0].text%' and a.detail like '%reservation=${id}%';select count(*) from public.llm_usage_ledger where reservation_id='${id}';`],env).trim(),'f\n1\n1');
+ assert.equal(run(['-At','-c',`select public.forecast_settle_checked_field('${id}',1000,100,0,'measured-invalid',null,'text','bull[0].text');select count(*) from public.llm_usage_ledger where reservation_id='${id}';`],env).trim(),'f\n1');
+ const next=run(['-At','-c',reserve('b','recovery')],env).trim(),source='50000000-0000-4000-8000-000000000001';
+ const content={headline:{text:'Supply uncertainty remains a research risk.',evidence:[source]},...Object.fromEntries(['whatChanged','buyNow','trim','sellWatch','hold','bull','base','bear','risks','calendar','scorecard'].map(s=>[s,[]]))};
+ const json="'"+JSON.stringify(content).replaceAll("'","''")+"'::jsonb";
+ assert.equal(run(['-At','-c',`select public.forecast_settle_checked_field('${next}',1000,100,0,'measured-publish',${json},null,null);select count(*) from public.forecast_attempt_diagnostics d join public.app_operational_alerts a on a.id=d.alert_id where d.reservation_id='${id}' and a.resolved_at is not null;`],env).trim(),'t\n1');
+ assert.equal(run(['-At','-c',`select has_function_privilege('anon','public.forecast_settle_checked_field(uuid,integer,integer,integer,text,jsonb,text,text)','execute'),has_function_privilege('authenticated','public.forecast_settle_checked_field(uuid,integer,integer,integer,text,jsonb,text,text)','execute');`],env).trim(),'f|f');
+ }finally{const r=spawnSync('dropdb',[name],{encoding:'utf8'});assert.equal(r.status,0,r.stderr);}
+});

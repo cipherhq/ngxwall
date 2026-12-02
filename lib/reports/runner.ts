@@ -9,7 +9,7 @@ import {safeEvidenceUrl} from '@/lib/signals/policy.mjs';
 import {watDate} from '@/lib/market/validation.mjs';
 import {reportConfig,costMicro,MAX_REPORT_OUTPUT_TOKENS,PRICING_VERSION} from '@/lib/llm/policy.mjs';
 import {anthropicProvider,openaiProvider,providerFailureReason} from '@/lib/llm/providers';
-import {fingerprint,material,reportSlot,makeReportPrompt,validateReport,reportRejection,type ReportSnapshot,type ReportSource,type ReportContent,type ReportRejection} from './policy.mjs';
+import {fingerprint,material,reportSlot,makeReportPrompt,normalizeReportTypography,validateReport,reportRejection,reportFailureField,type ReportSnapshot,type ReportSource,type ReportContent,type ReportRejection} from './policy.mjs';
 export type ForecastRun={status:'skipped'|'unavailable'|'paused'|'reported'|'invalid'|'unverified'|'uncertain';count:number};
 /** Only the CRON_SECRET-protected internal route may invoke scheduled mode.
  * Manual identity is re-derived here; reads never invoke this runner. */
@@ -62,9 +62,10 @@ export async function runForecastJob(trigger:'manual'|'scheduled'='scheduled',re
  const result=await (setup.provider==='openai'?openaiProvider:anthropicProvider).tag({...setup,...prompt,deadlineAt,requestId:reservation!,maxOutputTokens:MAX_REPORT_OUTPUT_TOKENS});
  if(costMicro(setup.price,result.input,result.output,result.cached,MAX_REPORT_OUTPUT_TOKENS)>maximum)throw Error('Usage exceeds reservation');
  trustedUsage=true;
+ let failureField:string|null=null;
  let content:ReportContent|null=null,rejection:ReportRejection|null=result.text===null?(result.rejection??'provider_shape'):null;
- if(result.text!==null){let parsed:unknown;try{parsed=JSON.parse(result.text);}catch{rejection='json';}if(rejection===null)try{content=validateReport(parsed,snapshot);}catch(error){rejection=reportRejection(error);}}
- const settle=await db.rpc('forecast_settle_checked',{p_reservation:reservation,p_input:result.input,p_output:result.output,p_cached:result.cached,p_request:result.requestId,p_content:content,p_rejection:rejection});if(settle.error)throw Error('Report settlement unavailable');return {status:settle.data?'reported':'invalid',count:settle.data?1:0};
+ if(result.text!==null){let parsed:unknown;try{parsed=JSON.parse(result.text);}catch{rejection='json';}if(rejection===null)try{content=validateReport(normalizeReportTypography(parsed),snapshot);}catch(error){rejection=reportRejection(error);failureField=reportFailureField(error);}}
+ const settle=await db.rpc('forecast_settle_checked_field',{p_reservation:reservation,p_input:result.input,p_output:result.output,p_cached:result.cached,p_request:result.requestId,p_content:content,p_rejection:rejection,p_field:failureField});if(settle.error)throw Error('Report settlement unavailable');return {status:settle.data?'reported':'invalid',count:settle.data?1:0};
  }catch(error){
   if(reservation){
    // A complete measured response is not missing usage. Failed accounting must
