@@ -32,7 +32,12 @@ begin
    if section in ('buyNow','trim','sellWatch','hold') then
     select s into numeric_signal from jsonb_array_elements(p_snapshot->'signals') s where s->>'symbol'=row->>'symbol' and s->'eligible'='true'::jsonb limit 1;
    elsif jsonb_typeof(row->'evidence')='array' then
-    select case when count(*)=1 then (jsonb_agg(s)->0) else null end into numeric_signal from jsonb_array_elements(p_snapshot->'signals') s where (s->'evidence') @> (row->'evidence') and jsonb_array_length(row->'evidence')>0 and exists(select 1 from regexp_split_to_table(row->>'text','[^A-Za-z0-9.-]+') word where word=(s->>'symbol'));
+    select case when count(*)=1 then (jsonb_agg(candidate)->0) else null end into numeric_signal from (
+     select distinct on (candidate->>'symbol') candidate from (
+      select s as candidate,1 as priority from jsonb_array_elements(p_snapshot->'signals') s where (s->'evidence') @> (row->'evidence')
+      union all select m as candidate,2 as priority from jsonb_array_elements(coalesce(p_snapshot->'movers','[]'::jsonb)) m
+     ) facts where jsonb_array_length(row->'evidence')>0 and exists(select 1 from regexp_split_to_table(row->>'text','[^A-Za-z0-9.-]+') word where word=(candidate->>'symbol')) order by candidate->>'symbol',priority
+    ) unique_facts;
    end if;
    if not public.forecast_numeric_facts_valid(row->>'text',numeric_signal) then return false;end if;
    if jsonb_typeof(row->'evidence')<>'array' or jsonb_array_length(row->'evidence') not between 1 and 8 or (select count(*) from jsonb_array_elements(row->'evidence'))<>(select count(distinct value) from jsonb_array_elements(row->'evidence')) then return false;end if;
