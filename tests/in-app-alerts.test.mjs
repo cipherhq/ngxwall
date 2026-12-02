@@ -35,7 +35,7 @@ test('detailed alert reads require owner; member indicator selects id only',asyn
  const alerts=load('lib/alerts/index.ts',{'server-only':{},'@/lib/auth/supabase':{adminClient:admin},'@/lib/auth/session':session});
  await assert.rejects(alerts.getOwnerAlerts(),/redirect/);assert.equal(await alerts.hasOperationalAlert(),true);assert.deepEqual(selected,['id']);
  role='anonymous';await assert.rejects(alerts.hasOperationalAlert(),/redirect/);await assert.rejects(alerts.getOwnerAlerts(),/redirect/);
- role='owner';assert.equal((await alerts.getOwnerAlerts())[0].detail,'sensitive detail');assert.equal(selected[1],'id,kind,detail,created_at,acknowledged_at,resolved_at');assert.deepEqual(orders.map(x=>x.name),['resolved_at','created_at']);assert.equal(orders[0].opts.nullsFirst,true);assert.ok(filtersSeen.includes('resolved_at'));
+ role='owner';assert.equal((await alerts.getOwnerAlerts())[0].detail,'sensitive detail');assert.equal(selected[1],'id,kind,detail,created_at,acknowledged_at,resolved_at,paper_summary');assert.deepEqual(orders.map(x=>x.name),['resolved_at','created_at']);assert.equal(orders[0].opts.nullsFirst,true);assert.ok(filtersSeen.includes('resolved_at'));
  acknowledged=true;assert.equal(await alerts.hasOperationalAlert(),false);
 });
 
