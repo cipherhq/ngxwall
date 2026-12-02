@@ -46,6 +46,11 @@ test('report prompt supplies the exact strict JSON contract without changing pol
  assert.throws(()=>validateReport(example,frozen));assert.equal(JSON.parse(prompt.user).policy,'cited-report-v1');assert.equal(fingerprint(frozen),before);
 });
 
+test('provider prompt contains up to 20 ranked non-actionable signals even when none is eligible',()=>{
+ const frozen=snapshot();frozen.signals=Array.from({length:25},(_,i)=>({symbol:`S${String(i).padStart(2,'0')}`,score:i,price:i+1,changePct:i/10,eligible:false,evidence:[],allowedActions:[],levels:null}));
+ const input=JSON.parse(makeReportPrompt(frozen).user);assert.equal(input.ranked_signal_context.length,20);assert.equal(input.ranked_signal_context[0].symbol,'S24');assert.equal(input.ranked_signal_context.at(-1).symbol,'S05');assert.deepEqual(Object.keys(input.ranked_signal_context[0]),['symbol','score','price','changePct']);assert.deepEqual(input.eligible_signals,[]);
+});
+
 test('stable provider grammar leaves snapshot semantics to unchanged validators without compiling source-specific enums',async()=>{
  const {reportOutputSchema,reportRejection}=await import('../lib/reports/policy.mjs');const frozen={...snapshot(),signals:[{symbol:'ALPHA',eligible:true,allowedActions:['buyNow'],evidence:['news']}]},before=fingerprint(frozen),schema=reportOutputSchema(frozen);
  assert.deepEqual(schema.required,['headline',...SECTIONS]);assert.equal(schema.additionalProperties,false);assert.equal(schema.properties.headline.properties.evidence.items.enum,undefined);assert.equal(schema.properties.buyNow.items.properties.symbol.enum,undefined);assert.deepEqual(schema,reportOutputSchema({...frozen,sources:[{...source,id:'different-id'}],signals:[]}));
