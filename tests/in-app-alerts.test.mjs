@@ -27,15 +27,15 @@ test('alert sink records supported events, logs failures, and never sends email'
 });
 
 test('detailed alert reads require owner; member indicator selects id only',async()=>{
- let role='member',selected=[];
+ let role='member',selected=[],orders=[],filtersSeen=[];
  const rows=[{id:'1',kind:'job_failed',detail:'sensitive detail',created_at:'2026-11-29T00:00:00Z'}];
  let acknowledged=false;
- const admin=()=>({from:()=>({select:fields=>{selected.push(fields);return {is:(name,value)=>{assert.equal(name,'acknowledged_at');assert.equal(value,null);return {limit:async()=>({data:acknowledged?[]:rows,error:null})}},order:()=>({limit:async()=>({data:rows,error:null})})}}})});
+ const admin=()=>({from:()=>({select:fields=>{selected.push(fields);const filters=[];const q={is:(name,value)=>{assert.ok(['acknowledged_at','resolved_at'].includes(name));assert.equal(value,null);filters.push(name);filtersSeen.push(name);return q},order:(name,opts)=>{orders.push({name,opts});return q},limit:async()=>({data:acknowledged?[]:rows,error:null})};return q;}})});
  const session={requireUser:async()=>{if(role==='anonymous')throw Error('redirect')},requireOwner:async()=>{if(role!=='owner')throw Error('redirect')}};
  const alerts=load('lib/alerts/index.ts',{'server-only':{},'@/lib/auth/supabase':{adminClient:admin},'@/lib/auth/session':session});
  await assert.rejects(alerts.getOwnerAlerts(),/redirect/);assert.equal(await alerts.hasOperationalAlert(),true);assert.deepEqual(selected,['id']);
  role='anonymous';await assert.rejects(alerts.hasOperationalAlert(),/redirect/);await assert.rejects(alerts.getOwnerAlerts(),/redirect/);
- role='owner';assert.equal((await alerts.getOwnerAlerts())[0].detail,'sensitive detail');assert.equal(selected[1],'id,kind,detail,created_at,acknowledged_at,resolved_at');
+ role='owner';assert.equal((await alerts.getOwnerAlerts())[0].detail,'sensitive detail');assert.equal(selected[1],'id,kind,detail,created_at,acknowledged_at,resolved_at');assert.deepEqual(orders.map(x=>x.name),['resolved_at','created_at']);assert.equal(orders[0].opts.nullsFirst,true);assert.ok(filtersSeen.includes('resolved_at'));
  acknowledged=true;assert.equal(await alerts.hasOperationalAlert(),false);
 });
 
