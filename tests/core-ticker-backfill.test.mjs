@@ -1,0 +1,13 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {makeBackfillPlan} from '../scripts/core-ticker-backfill.mjs';
+
+test('offline backfill reports all and company relevant shares without LLM calls',()=>{
+ const instruments=[{symbol:'TESTBANK',name:'Test Bank PLC'}];
+ const common={article_id:'a',created_at:'2026-12-02T12:00:00Z',url:'https://example.test',excerpt:null};
+ const tags=[{...common,id:'1',headline:'Test Bank PLC results',event_type:'other',tickers:[]},{...common,id:'2',headline:'Inflation increases',event_type:'macro',tickers:[]},{...common,id:'3',headline:'General earnings',event_type:'earnings',tickers:[{symbol:'TESTBANK',direction:'up'}]}];
+ const p=makeBackfillPlan({asOf:'2026-12-02T13:00:00Z',instruments,tags});
+ assert.deepEqual(p.metrics.all,{total:3,before:1,after:1});
+ assert.deepEqual(p.metrics.companyRelevant,{total:2,before:1,after:1});
+ assert.deepEqual(p.rows.map(x=>x.tickers),[[{symbol:'TESTBANK',direction:'neutral'}],[],[]]);
+});

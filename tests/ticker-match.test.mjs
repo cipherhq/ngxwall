@@ -20,3 +20,11 @@ test('reviewed one-word brand matches, longer issuer wins, and generic ticker ne
  assert.deepEqual(matchArticleTickers({headline:'TOTAL spending rises'},issuers),[]);
  assert.deepEqual(matchArticleTickers({headline:'NGX:TOTAL earnings rise'},issuers),['TOTAL']);
 });
+
+test('duplicate issuer names are omitted without losing unique symbols and foreign names are not mapped to Nigeria',()=>{
+ const duplicates=[{symbol:'UHOMREIT',name:'UH Real Estate Investment Trust'},{symbol:'UHREIT',name:'UH Real Estate Investment Trust'},{symbol:'FIDELITYBK',name:'Fidelity Bank PLC'}];
+ assert.deepEqual(matchArticleTickers({headline:'UH Real Estate Investment Trust reported earnings'},duplicates),[]);
+ assert.deepEqual(matchArticleTickers({headline:'UHOMREIT reported earnings'},duplicates),['UHOMREIT']);
+ assert.deepEqual(matchArticleTickers({headline:'Fidelity Bank Ghana opens an IPO'},duplicates),[]);
+ assert.deepEqual(matchArticleTickers({headline:'$FIDELITYBK and Fidelity Bank Ghana'},duplicates),['FIDELITYBK']);
+});

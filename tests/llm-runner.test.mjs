@@ -52,9 +52,9 @@ test('unavailable evidence or oversized complete reference fails before reservat
  }
 });
 
-test('full current-session list is frozen for prompt output and admission while historical ambiguity remains rejected',async()=>{
+test('full current-session list is frozen while ambiguous names remain unlinked',async()=>{
  const{s,m}=fixture();s.instruments=[{symbol:'NEWBANK',name:'Synthetic Shared Bank PLC'}];assert.equal((await m.runPendingNewsTags()).status,'tagged');const p=JSON.parse(s.request.user),reserve=s.calls.find(c=>c.name==='llm_reserve_quality_deadline');assert.deepEqual(p.known_symbols,['NEWBANK']);assert.equal(reserve.args.p_reference.instruments.length,1);assert.equal(p.reference_provenance.fingerprint,reserve.args.p_reference.fingerprint);
- const bad=fixture();bad.s.instruments=[{symbol:'A',name:'Shared Name PLC'},{symbol:'B',name:'Shared Name PLC'}];assert.equal((await bad.m.runPendingNewsTags()).status,'unavailable');assert.equal(bad.s.providerCalls,0);assert.equal(bad.s.calls.some(c=>c.name==='llm_reserve_quality_deadline'),false);assert.equal(bad.s.readiness.at(-1).reason,'reference_ambiguous');assert.doesNotMatch(JSON.stringify(bad.s.logs),/Shared Name/);
+ const duplicate=fixture();duplicate.s.instruments=[{symbol:'A',name:'Shared Name PLC'},{symbol:'B',name:'Shared Name PLC'}];assert.equal((await duplicate.m.runPendingNewsTags()).status,'tagged');assert.equal(duplicate.s.providerCalls,1);assert.deepEqual(JSON.parse(duplicate.s.request.user).known_symbols,['A','B']);
 });
 
 test('changed admission reference is visible without calling provider or clearing unrelated safety state',async()=>{
