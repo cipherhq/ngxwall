@@ -18,3 +18,13 @@ test('admission/cache/body/persistence boundaries classify without hidden retry 
  const c=cache();let calls=0;c.get=async()=>({body:pdf,etag:'"synthetic"',lastModified:null});c.put=async(_,entry)=>assert.equal(entry.body,pdf);const body=await downloadNgxPdf(url,async()=>{calls++;return new Response(null,{status:304});},undefined,c);assert.equal(body,pdf);assert.equal(calls,1);
  for(const invalid of[NaN,Infinity,99,600,404.1,'404',{},null])assert.equal(ngxFailureDiagnostic(annotateNgxFailure(Error('private'),'source_http',invalid)).httpStatus,null);
 });
+
+test('failure stage remains attached to the same error without exposing its contents', async()=>{
+ const {annotateNgxStage,ngxFailureStage}=await import('../lib/market/failure-diagnostic.mjs');
+ const err=new Error('private source data');
+ annotateNgxFailure(err,'source_http',404);
+ assert.equal(annotateNgxStage(err,'summary_download'),err);
+ assert.equal(ngxFailureStage(err),'summary_download');
+ assert.deepEqual(ngxFailureDiagnostic(err),{category:'source_http',httpStatus:404});
+ assert.equal(ngxFailureStage(new Error('other')),'unknown');
+});
