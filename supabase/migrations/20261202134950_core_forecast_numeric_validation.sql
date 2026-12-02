@@ -1,11 +1,11 @@
 -- Numeric amounts must be labeled, stock-specific and supported by a frozen
 -- already-verified price or rules-derived level. Rounding follows display digits.
 create function public.forecast_numeric_facts_valid(p_text text,p_signal jsonb) returns boolean language plpgsql immutable set search_path='' as $$
-declare m text[]; n numeric; actual numeric; precision integer; remaining text; pat constant text := '(price|entry|stop|target1|target2|change|rose|fell|gained|lost)[[:space:]]*(is|at|of|was|:|=)?[[:space:]]*(NGN[[:space:]]*)?(-?[0-9]+([.][0-9]{1,4})?)(%)?';
+declare m text[]; n numeric; actual numeric; precision integer; remaining text; pat constant text := '(price|entry|stop|target1|target2|change|rose|fell|gained|lost)[[:space:]]*(is|at|of|was|:|=)?[[:space:]]*(NGN[[:space:]]*)?(-?(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)([.][0-9]{1,4})?)(%)?';
 begin
  for m in select regexp_matches(p_text,pat,'gi') loop
   if p_signal is null then return false;end if;
-  n:=m[4]::numeric;precision:=case when position('.' in m[4])>0 then length(split_part(m[4],'.',2)) else 0 end;
+  n:=replace(m[4],',','')::numeric;precision:=case when position('.' in m[4])>0 then length(split_part(m[4],'.',2)) else 0 end;
   actual:=case lower(m[1]) when 'price' then (p_signal->>'price')::numeric when 'entry' then (p_signal->'levels'->>'entry')::numeric when 'stop' then (p_signal->'levels'->>'stop')::numeric when 'target1' then (p_signal->'levels'->>'target1')::numeric when 'target2' then (p_signal->'levels'->>'target2')::numeric when 'change' then (p_signal->>'changePct')::numeric when 'rose' then (p_signal->>'changePct')::numeric when 'fell' then (p_signal->>'changePct')::numeric when 'gained' then (p_signal->>'changePct')::numeric when 'lost' then (p_signal->>'changePct')::numeric end;
   if lower(m[1]) in ('fell','lost') then if n<0 then return false;end if;n:=-n;elsif lower(m[1]) in ('rose','gained') and n<0 then return false;end if;
   if (lower(m[1]) in ('change','rose','fell','gained','lost')) is distinct from coalesce(m[6]='%',false) or (lower(m[1]) in ('change','rose','fell','gained','lost') and m[3] is not null) then return false;end if;
@@ -59,7 +59,7 @@ declare result boolean; d jsonb; was_settled boolean;
 begin
  if jsonb_typeof(p_numeric_diagnostics) is distinct from 'array' or jsonb_array_length(p_numeric_diagnostics)>2000 or octet_length(p_numeric_diagnostics::text)>80000 then raise exception 'Invalid numeric diagnostics';end if;
  for d in select value from jsonb_array_elements(p_numeric_diagnostics) loop
-  if jsonb_typeof(d)<>'object' or (select count(*) from jsonb_object_keys(d))<>2 or d- array['field','token']<>'{}'::jsonb or coalesce(d->>'field','') !~ '^(headline[.]text|(whatChanged|buyNow|trim|sellWatch|hold|bull|base|bear|risks|calendar|scorecard)\[[0-7]\][.]text)$' or coalesce(d->>'token','') !~ '^(-?[0-9]{1,20}([.][0-9]{1,4})?%?|[$%])$' then raise exception 'Invalid numeric diagnostic';end if;
+  if jsonb_typeof(d)<>'object' or (select count(*) from jsonb_object_keys(d))<>2 or d- array['field','token']<>'{}'::jsonb or coalesce(d->>'field','') !~ '^(headline[.]text|(whatChanged|buyNow|trim|sellWatch|hold|bull|base|bear|risks|calendar|scorecard)\[[0-7]\][.]text)$' or coalesce(d->>'token','') !~ '^(-?[0-9,]{1,20}([.][0-9]{1,4})?%?|[$%])$' then raise exception 'Invalid numeric diagnostic';end if;
  end loop;
  perform 1 from public.llm_settings where id for update;
  select state='settled' into was_settled from public.llm_reservations where id=p_reservation for update;
