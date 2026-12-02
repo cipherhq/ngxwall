@@ -28,3 +28,9 @@ test('duplicate issuer names are omitted without losing unique symbols and forei
  assert.deepEqual(matchArticleTickers({headline:'Fidelity Bank Ghana opens an IPO'},duplicates),[]);
  assert.deepEqual(matchArticleTickers({headline:'$FIDELITYBK and Fidelity Bank Ghana'},duplicates),['FIDELITYBK']);
 });
+
+test('a reviewed alias colliding with another issuer name is never assigned by that name',()=>{
+ const two=[{symbol:'GTCO',name:'Guaranty Trust Holdings Plc'},{symbol:'OTHER',name:'Guaranty Trust Holding Company'}];
+ assert.deepEqual(matchArticleTickers({headline:'Guaranty Trust Holding Company announced results'},two),[]);
+ assert.deepEqual(matchArticleTickers({headline:'GTCO announced results'},two),['GTCO']);
+});
