@@ -1,7 +1,7 @@
 -- Numeric amounts must be labeled, stock-specific and supported by a frozen
 -- already-verified price or rules-derived level. Rounding follows display digits.
 create function public.forecast_numeric_facts_valid(p_text text,p_signal jsonb) returns boolean language plpgsql immutable set search_path='' as $$
-declare m text[]; n numeric; actual numeric; precision integer; remaining text; pat constant text := '\m(price|entry|stop|target1|target2|change|rose|fell|gained|lost)[[:space:]]*(is|at|of|was|:|=)?[[:space:]]*(NGN[[:space:]]*)?(-?(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)([.][0-9]{1,4})?)(%)?(?![[:alnum:]_,]|[.][0-9])';
+declare m text[]; n numeric; actual numeric; precision integer; remaining text; pat constant text := '\m(price|entry|stop|target1|target2|change|rose|fell|gained|lost)[[:space:]]*(is|at|of|was|:|=)?[[:space:]]*(NGN[[:space:]]*)?(-?(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)([.][0-9]{1,4})?)(%)?(?![[:alnum:]_]|[.][0-9]|,[0-9])';
 begin
  for m in select regexp_matches(p_text,pat,'gi') loop
   if p_signal is null then return false;end if;
@@ -36,7 +36,7 @@ begin
      select distinct on (candidate->>'symbol') candidate from (
       select s as candidate,1 as priority from jsonb_array_elements(p_snapshot->'signals') s where (s->'evidence') @> (row->'evidence')
       union all select m as candidate,2 as priority from jsonb_array_elements(coalesce(p_snapshot->'movers','[]'::jsonb)) m
-     ) facts where jsonb_array_length(row->'evidence')>0 and exists(select 1 from regexp_split_to_table(row->>'text','[^A-Za-z0-9.-]+') word where word=(candidate->>'symbol')) order by candidate->>'symbol',priority
+     ) facts where jsonb_array_length(row->'evidence')>0 and exists(select 1 from regexp_matches(row->>'text','\m[A-Z][A-Z0-9.-]{1,19}\M','g') word where word[1]=(candidate->>'symbol')) order by candidate->>'symbol',priority
     ) unique_facts;
    end if;
    if not public.forecast_numeric_facts_valid(row->>'text',numeric_signal) then return false;end if;

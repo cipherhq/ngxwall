@@ -11,4 +11,6 @@ test('SQL independently checks frozen labeled prices, changes and cited numeric 
  const r=spawnSync('psql',['-X','-At','-v','ON_ERROR_STOP=1','-c',statements],{encoding:'utf8'});assert.equal(r.status,0,r.stderr);assert.equal(r.stdout.trim(),'t\nf\nt\nf\nf\nf\nf\nf\nt\nf\nf');
  const parity=['Supply, demand, and prices remain uncertain.','Price rises, then settles.'].map(t=>`select public.forecast_validate(${q(mk(t))},${q(snapshot)});`).join('')+[100.125,100.12500000001,100.115,100.11499999999].map(price=>`select public.forecast_validate(${q(mk('ALPHA price is 100.12.'))},${q({...snapshot,signals:[{...signal,price}]})});`).join('');
  const p=spawnSync('psql',['-X','-At','-v','ON_ERROR_STOP=1','-c',parity],{encoding:'utf8'});assert.equal(p.status,0,p.stderr);assert.equal(p.stdout.trim(),'t\nt\nt\nf\nt\nf');
+ const punctuation=['ALPHA. Price is 100.12.','ALPHA, price is 100.12.','ALPHA: price is 100.12.','BETA. Price is 9.25.','ALPHA price is 100.12, with demand steady.','ALPHA price is 100.12,5.'].map(t=>`select public.forecast_validate(${q(mk(t))},${q(withMover)});`).join('');
+ const w=spawnSync('psql',['-X','-At','-v','ON_ERROR_STOP=1','-c',punctuation],{encoding:'utf8'});assert.equal(w.status,0,w.stderr);assert.equal(w.stdout.trim(),'t\nt\nt\nt\nt\nf');
 });
