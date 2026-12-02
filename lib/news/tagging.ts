@@ -3,7 +3,8 @@ import {adminClient} from '@/lib/auth/supabase';
 import {config,costMicro,makePrompt,validateTag,MAX_OUTPUT_TOKENS,PRICING_VERSION,TAGGING_POLICY_VERSION,TAG_SECTORS,type PromptArticle,type Tag} from '@/lib/llm/policy.mjs';
 import {openaiProvider,anthropicProvider,providerFailureReason} from '@/lib/llm/providers';
 import {freezeCurrentReference,type CurrentTagReference} from '@/lib/llm/current-reference.mjs';
-import {recordTagReferenceReadiness,type TagReferenceReason} from '@/lib/alerts';
+import {reconcileArticleTickers} from '@/lib/llm/ticker-match.mjs';
+import {emitAlert,recordTagReferenceReadiness,type TagReferenceReason} from '@/lib/alerts';
 export type TagRun={status:'paused'|'idle'|'tagged'|'invalid'|'uncertain'|'unverified_max'|'unavailable'|'deadline'|'selection_conflict';count:number;admitted:number;dispatched:number;measured:boolean};
 /** Background entry only. Reader queries never invoke tagging. At most one paid call. */
 export async function runPendingNewsTags(jobDeadlineAt=Date.now()+55_000,options:{now?:()=>number;seen?:Set<string>}={}):Promise<TagRun>{
@@ -47,12 +48,13 @@ export async function runPendingNewsTags(jobDeadlineAt=Date.now()+55_000,options
   const actual=costMicro(setup.price,result.input,result.output,result.cached);
   if(actual>maximum)throw Error('Usage exceeds reserved maximum');
   trustedUsage=true;
-  let tag:Tag|null=null;
-  if(!late&&result.text!==null)try{tag=validateTag(JSON.parse(result.text),article.id,symbols,sectors);}catch{/* Invalid model text is never persisted. Billing still settles. */}
+  let tag:Tag|null=null, invalidReason:string|null=null;
+  if(!late&&result.text!==null)try{tag=validateTag(JSON.parse(result.text),article.id,symbols,sectors);tag.tickers=reconcileArticleTickers(article,reference.instruments,tag.tickers);}catch(error){invalidReason=error instanceof SyntaxError?'invalid_json':'invalid_tag_schema';}
   late=late||now()>=jobDeadlineAt-5_000;
   if(late)tag=null;
   const settled=await db.rpc('llm_settle',{p_reservation:reservation,p_input:result.input,p_output:result.output,p_cached:result.cached,p_request:result.requestId,p_tag:tag});
   if(settled.error||typeof settled.data!=='boolean')throw Error('Usage settlement unavailable');
+  if(invalidReason){const logged=await emitAlert({kind:'job_failed',detail:`News tagging validation failed: ${invalidReason}; article ${article.id}.`});if(!logged){console.error('Tagging failure diagnostic unavailable');return outcome('unavailable',0,true);}}
   return outcome(late?'deadline':settled.data===true?'tagged':'invalid',!late&&settled.data===true?1:0,true);
  }catch(error){
   if(!reservation&&referenceFailure){console.error('News tagging pre-admission failed: '+referenceFailure);await recordTagReferenceReadiness(referenceFailure);}
