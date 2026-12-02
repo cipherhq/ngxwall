@@ -120,7 +120,7 @@ export async function importOfficialEod(date:string,slot:string,token:string,inc
         const match=universe.names.get(item.name);
         if (match?.length===1 && match[0].symbol===item.symbol) match[0].sector=item.sector;
       }
-      return universe;
+      return {...universe,reportDate};
     };
     stage='shares_cache';
     const dailyShares=await loadDailyDocument(date,'shares');
@@ -164,6 +164,8 @@ export async function importOfficialEod(date:string,slot:string,token:string,inc
       // A missing/mismatched issuer mapping or shares request failure does not
       // establish that the already downloaded summary itself is malformed.
       const mappingFailure=error instanceof UnknownNgxInstrumentError||(error instanceof Error&&['Ambiguous NGX instrument','Incomplete or duplicate NGX report','Authoritative NGX universe is unavailable'].includes(error.message));
+      if(error instanceof UnknownNgxInstrumentError)annotateNgxFailure(error,'unmapped_instrument');
+      else if(error instanceof Error&&error.message==='Ambiguous NGX instrument')annotateNgxFailure(error,'ambiguous_instrument');
       if(stage==='summary_validation'&&!mappingFailure)await markDailyDocument(date,slot,token,'summary','failed');
       throw error;
     }
