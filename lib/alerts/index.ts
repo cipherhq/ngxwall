@@ -4,7 +4,7 @@ import { requireOwner, requireUser } from '@/lib/auth/session';
 
 export type AlertKind = 'price_import_failed' | 'llm_cap' | 'auth_anomaly' | 'job_failed' | 'protection_unavailable';
 export type AlertEvent = { kind: AlertKind; detail: string; dedupeKey?:string };
-export type StoredAlert = AlertEvent & { id: string; created_at: string; acknowledged_at: string | null; resolved_at?: string | null };
+export type StoredAlert = AlertEvent & { id: string; created_at: string; acknowledged_at: string | null; resolved_at?: string | null; paper_summary?: {job:string;counts:Record<string,number>;top_symbols:string[]} | null };
 export interface AlertSink { send(event: AlertEvent): Promise<boolean> }
 
 const allowed = new Set<AlertKind>(['price_import_failed', 'llm_cap', 'auth_anomaly', 'job_failed', 'protection_unavailable']);
@@ -36,7 +36,7 @@ export async function emitAlert(event: AlertEvent): Promise<boolean> { return in
 export async function getOwnerAlerts(): Promise<StoredAlert[] | null> {
   await requireOwner();
   try {
-    const { data, error } = await adminClient().from('app_operational_alerts').select('id,kind,detail,created_at,acknowledged_at,resolved_at').order('resolved_at', { ascending: true, nullsFirst: true }).order('created_at', { ascending: false }).limit(100);
+    const { data, error } = await adminClient().from('app_operational_alerts').select('id,kind,detail,created_at,acknowledged_at,resolved_at,paper_summary').order('resolved_at', { ascending: true, nullsFirst: true }).order('created_at', { ascending: false }).limit(100);
     if (error) throw error;
     return data as StoredAlert[];
   } catch { console.error('Operational alerts unavailable'); return null; }
