@@ -32,12 +32,7 @@ begin
    if section in ('buyNow','trim','sellWatch','hold') then
     select s into numeric_signal from jsonb_array_elements(p_snapshot->'signals') s where s->>'symbol'=row->>'symbol' and s->'eligible'='true'::jsonb limit 1;
    elsif jsonb_typeof(row->'evidence')='array' then
-    select case when count(*)=1 then (jsonb_agg(candidate)->0) else null end into numeric_signal from (
-     select distinct on (candidate->>'symbol') candidate from (
-      select s as candidate,1 as priority from jsonb_array_elements(p_snapshot->'signals') s where (s->'evidence') @> (row->'evidence')
-      union all select m as candidate,2 as priority from jsonb_array_elements(coalesce(p_snapshot->'movers','[]'::jsonb)) m
-     ) facts where jsonb_array_length(row->'evidence')>0 and exists(select 1 from regexp_matches(row->>'text','\m[A-Z][A-Z0-9.-]{1,19}\M','g') word where word[1]=(candidate->>'symbol')) order by candidate->>'symbol',priority
-    ) unique_facts;
+    select case when count(*)=1 then (jsonb_agg(s)->0) else null end into numeric_signal from jsonb_array_elements(p_snapshot->'signals') s where (s->'evidence') @> (row->'evidence') and jsonb_array_length(row->'evidence')>0 and exists(select 1 from regexp_matches(row->>'text','\m[A-Z][A-Z0-9.-]{1,19}\M','g') word where word[1]=(s->>'symbol'));
    end if;
    if not public.forecast_numeric_facts_valid(row->>'text',numeric_signal) then return false;end if;
    if jsonb_typeof(row->'evidence')<>'array' or jsonb_array_length(row->'evidence') not between 1 and 8 or (select count(*) from jsonb_array_elements(row->'evidence'))<>(select count(distinct value) from jsonb_array_elements(row->'evidence')) then return false;end if;
@@ -60,9 +55,9 @@ end $$;
 
 -- Measured settlement and safe numeric diagnostics are committed together.
 create function public.forecast_settle_checked_numeric(p_reservation uuid,p_input integer,p_output integer,p_cached integer,p_request text,p_content jsonb,p_rejection text,p_field text,p_numeric_diagnostics jsonb) returns boolean language plpgsql security definer set search_path='' as $$
-declare result boolean; d jsonb; was_settled boolean; part integer; total integer;
+declare result boolean; d jsonb; was_settled boolean; part integer; total integer; claim record;
 begin
- if jsonb_typeof(p_numeric_diagnostics) is distinct from 'array' or jsonb_array_length(p_numeric_diagnostics)>2000 or octet_length(p_numeric_diagnostics::text)>80000 then raise exception 'Invalid numeric diagnostics';end if;
+ if jsonb_typeof(p_numeric_diagnostics) is distinct from 'array' or jsonb_array_length(p_numeric_diagnostics)>20000 or octet_length(p_numeric_diagnostics::text)>2000000 then raise exception 'Invalid numeric diagnostics';end if;
  for d in select value from jsonb_array_elements(p_numeric_diagnostics) loop
   if jsonb_typeof(d)<>'object' or (select count(*) from jsonb_object_keys(d))<>2 or d- array['field','token']<>'{}'::jsonb or coalesce(d->>'field','') !~ '^(headline[.]text|(whatChanged|buyNow|trim|sellWatch|hold|bull|base|bear|risks|calendar|scorecard)\[[0-7]\][.]text)$' or length(coalesce(d->>'token',''))>600 or coalesce(d->>'token','') !~ '^(-?[0-9][0-9,]*([.][0-9]+)?%?|[$%])$' then raise exception 'Invalid numeric diagnostic';end if;
  end loop;
@@ -70,7 +65,8 @@ begin
  select state='settled' into was_settled from public.llm_reservations where id=p_reservation for update;
  result:=public.forecast_settle_checked_field(p_reservation,p_input,p_output,p_cached,p_request,p_content,p_rejection,p_field);
  if not coalesce(was_settled,false) then
-  for d in select value from jsonb_array_elements(p_numeric_diagnostics) loop
+  if jsonb_array_length(p_numeric_diagnostics)<=100 then
+   for d in select value from jsonb_array_elements(p_numeric_diagnostics) loop
    if length(d->>'token')<=300 then
     insert into public.app_operational_alerts(kind,detail,resolved_at) values('job_failed','Forecast numeric claim removed; stage=validation; field='||(d->>'field')||'; token='||(d->>'token')||'; reservation='||p_reservation::text,clock_timestamp());
    else
@@ -79,7 +75,17 @@ begin
      insert into public.app_operational_alerts(kind,detail,resolved_at) values('job_failed','Forecast numeric claim removed; stage=validation; field='||(d->>'field')||'; token-part='||part||'/'||total||'; token='||substr(d->>'token',1+(part-1)*300,300)||'; reservation='||p_reservation::text,clock_timestamp());
     end loop;
    end if;
-  end loop;
+   end loop;
+  else
+   -- Compact pathological output by claim while preserving every token and
+   -- its order. Numbered 300-character parts reconstruct the exact JSON list.
+   for claim in select value->>'field' as field,jsonb_agg(value->'token' order by ordinal)::text as tokens from jsonb_array_elements(p_numeric_diagnostics) with ordinality t(value,ordinal) group by value->>'field' loop
+    total:=ceil(length(claim.tokens)::numeric/300)::integer;
+    for part in 1..total loop
+     insert into public.app_operational_alerts(kind,detail,resolved_at) values('job_failed','Forecast numeric claims removed; stage=validation; field='||claim.field||'; tokens-part='||part||'/'||total||'; data='||substr(claim.tokens,1+(part-1)*300,300)||'; reservation='||p_reservation::text,clock_timestamp());
+    end loop;
+   end loop;
+  end if;
  end if;
  return result;
 end $$;
