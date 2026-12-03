@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {officialSummaryUrl,officialSharesUrl,parseOfficialSummary,parseOfficialSummaryDetailed,summaryReportDate} from '../lib/market/official-parser.mjs';
 import {parseOfficialShares} from '../lib/market/official-shares-parser.mjs';
+import {resolveOfficialRecordsDetailed} from '../lib/market/official-universe.mjs';
 const header='Prices for Securities Traded as of 20/11/2026\nPrinted 20/11/2026 16:08:43.043\nPrice List (Equities)\nS/N BANKING MARKET CAP(Nm) PRICE %CHANGE TRADES VOLUME\n';
 const line='1 ALPHA PLC 1,690,503.71 38.25 -1.03 910 6,611,332';
 const emptyFunds='\nPRICES FOR MUTUAL FUND SECURITIES\nS/N MARKET CAP(Nm) PRICE %CHANGE TRADES VOLUME';
@@ -10,6 +11,26 @@ test('official EOD parser keeps units, null unavailable OHLC, and exact matching
   const rows=parseOfficialSummary(header+line+emptyFunds+'\nEQUITIES TOTALS 910 6,611,332','2026-11-20',names,new Set(['ALPHA']));
   assert.equal(rows[0].marketCap,1_690_503_710_000);assert.equal(rows[0].close,38.25);assert.equal(rows[0].volume,6_611_332);assert.equal(rows[0].open,null);
   assert.ok(officialSummaryUrl('2026-11-20').endsWith('20-11-2026.pdf'));
+});
+test('same-day official shares resolve the actual 30-character DANGREF truncation only when unique',async()=>{
+ const prefix='DANGOTE PETROLEUM REFINERY AND',full='DANGOTE PETROLEUM REFINERY AND PETROCHEMICALS FZE';
+ assert.equal(prefix.length,30);
+ const text=header+line.replace('ALPHA PLC',prefix)+emptyFunds+'\nEQUITIES TOTALS 910 6,611,332';
+ const current={names:new Map([[full,[{symbol:'DANGREF',sector:null}]]]),symbols:new Set(['DANGREF']),reportDate:'2026-11-20'};
+ let requests=0;const fetchUniverse=async()=>{requests++;return current;};
+ const result=await resolveOfficialRecordsDetailed({text,date:'2026-11-20',asOf:'2026-11-20',cachedUniverse:current,fetchUniverse});
+ assert.equal(result.records[0].symbol,'DANGREF');assert.equal(result.records[0].name,full);assert.equal(requests,0);
+ const stale={...current,reportDate:'2026-11-19'};
+ assert.equal((await resolveOfficialRecordsDetailed({text,date:'2026-11-20',asOf:'2026-11-20',cachedUniverse:stale,fetchUniverse})).records[0].name,full);assert.equal(requests,1);
+ await assert.rejects(()=>resolveOfficialRecordsDetailed({text,date:'2026-11-20',asOf:'2026-11-20',cachedUniverse:null,fetchUniverse:async()=>stale}),/Unmapped/);
+ const ambiguous={...current,names:new Map([...current.names,[prefix+' OTHER COMPANY',[{symbol:'OTHER',sector:null}]]]),symbols:new Set(['DANGREF','OTHER'])};
+ await assert.rejects(()=>resolveOfficialRecordsDetailed({text,date:'2026-11-20',asOf:'2026-11-20',cachedUniverse:ambiguous,fetchUniverse}),/Ambiguous/);
+ assert.equal(requests,1);
+ const short=text.replace(prefix,prefix.slice(0,29));
+ await assert.rejects(()=>resolveOfficialRecordsDetailed({text:short,date:'2026-11-20',asOf:'2026-11-20',cachedUniverse:null,fetchUniverse}),/Unmapped/);
+ const exact={names:new Map([[prefix,[{symbol:'DANGREF',sector:null}]],[full,[{symbol:'OTHER',sector:null}]]]),symbols:new Set(['DANGREF']),reportDate:'2026-11-20'};
+ assert.equal((await resolveOfficialRecordsDetailed({text,date:'2026-11-20',asOf:'2026-11-20',cachedUniverse:exact,fetchUniverse})).records[0].name,prefix);
+ await assert.rejects(()=>resolveOfficialRecordsDetailed({text:text.replace('EQUITIES TOTALS 910','EQUITIES TOTALS 911'),date:'2026-11-20',asOf:'2026-11-20',cachedUniverse:current,fetchUniverse}),/totals/);
 });
 test('validated skipped-fund count is separate from imported rows',()=>{
  const funds='\n2 ZERO FUND 100.00 10.00 - 0 0\n3 ACTIVE FUND 100.00 10.00 - 1 20';

@@ -23,6 +23,18 @@ test('full dated source and exact universe validation precedes classification',(
  assert.throws(()=>parseOfficialSectorEvidence(f.text,date,f.names,new Set(['OTHER'])),/Incomplete/);
 });
 
+test('sector evidence resolves the actual 30-character DANGREF name through unique verified canonical identity',()=>{
+ const prefix='DANGOTE PETROLEUM REFINERY AND',full='DANGOTE PETROLEUM REFINERY AND PETROCHEMICALS FZE';
+ const f=fixture([`OIL AND GAS\n${header('PETROLEUM AND PETROLEUM PRODUCTS')}`]);
+ f.text=f.text.replace('SYNTHETIC COMPANY A PLC',prefix);f.names=new Map([[full,[{symbol:'DANGREF',sector:null}]]]);f.symbols=new Set(['DANGREF']);
+ const [row]=parseOfficialSectorEvidence(f.text,date,f.names,f.symbols);
+ assert.deepEqual(row,{symbol:'DANGREF',name:full,parent:'OIL AND GAS',subsection:'PETROLEUM AND PETROLEUM PRODUCTS',sector:'Oil & gas'});
+ const ambiguous=new Map([...f.names,[prefix+' OTHER COMPANY',[{symbol:'OTHER',sector:null}]]]);
+ assert.throws(()=>parseOfficialSectorEvidence(f.text,date,ambiguous,new Set(['DANGREF','OTHER'])),/Ambiguous/);
+ assert.throws(()=>parseOfficialSectorEvidence(f.text.replace(prefix,prefix.slice(0,29)),date,f.names,f.symbols),/Unmapped/);
+ assert.throws(()=>parseOfficialSectorEvidence(f.text.replace('EQUITIES TOTALS 1 10','EQUITIES TOTALS 2 10'),date,f.names,f.symbols),/totals/);
+});
+
 test('subtotals close row admission but retain parent for a new exact subsection header',()=>{
  const rows=parse([`FINANCIAL SERVICES\n${header('BANKING')}`,`BANKING 1 10\n${header('OTHER FINANCIAL INSTITUTIONS')}`]);assert.equal(rows[1].sector,'Financial services');
  const missingHeader=parse([`FINANCIAL SERVICES\n${header('BANKING')}`,'BANKING 1 10']);assert.equal(missingHeader[1].sector,null);
