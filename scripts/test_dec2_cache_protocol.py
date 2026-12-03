@@ -32,8 +32,8 @@ class RecoveryProtocolTest(unittest.TestCase):
             with self.assertRaises(ValueError): p.failure_record_sql(invalid,'anything','rollback_confirmed')
 
     def test_timeouts_are_not_rollback_and_inconsistent_results_are_unknown(self):
-        empty={'price_count':0,'session_exists':False,'matching_session':False,'any_success':False,'matching_success':False}
-        complete={'price_count':147,'session_exists':True,'matching_session':True,'any_success':True,'matching_success':True}
+        empty={'price_count':0,'session_exists':False,'matching_session':False,'matching_rows':False,'any_success':False,'matching_success':False}
+        complete={'price_count':147,'session_exists':True,'matching_session':True,'matching_rows':True,'any_success':True,'matching_success':True}
         self.assertEqual(p.reconcile_execution('uncertain',empty),'outcome_unknown')
         self.assertEqual(p.reconcile_execution('uncertain',None),'outcome_unknown')
         self.assertEqual(p.reconcile_execution('uncertain',complete),'success_verified')
@@ -49,7 +49,7 @@ class RecoveryProtocolTest(unittest.TestCase):
     def test_reconciliation_is_read_only_and_binds_exact_owner_receipt(self):
         actor='12ad26b6-1c34-4b2c-9bc0-39fd694e1c6d'
         sql=p.reconciliation_sql(actor,'call_test')
-        self.assertTrue(sql.startswith('select '))
+        self.assertTrue(sql.startswith('with expected as (select '))
         self.assertIn('actor='+actor+':decision=call_test',sql)
         self.assertIn(p.SUMMARY_SHA,sql)
         self.assertIn(p.ROWS_SHA,sql)
