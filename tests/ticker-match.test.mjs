@@ -41,3 +41,16 @@ test('matches reviewed Oando and Cornerstone insurer context without generic cor
  assert.deepEqual(matchArticleTickers({headline:'AIICO-Cornerstone merger raises stakes for insurers'},issuers),['AIICO','CORNERST']);
  assert.deepEqual(matchArticleTickers({headline:'Trust is the cornerstone of economic reform'},issuers),[]);
 });
+
+test('distinguishes the listed Dangote refinery from its cement and sugar issuers',()=>{
+ const issuers=[
+  {symbol:'DANGREF',name:'DANGOTE PETROLEUM REFINERY AND PETROCHEMICALS FZE'},
+  {symbol:'DANGCEM',name:'DANGOTE CEMENT PLC'},
+  {symbol:'DANGSUGAR',name:'DANGOTE SUGAR REFINERY PLC'},
+ ];
+ assert.deepEqual(matchArticleTickers({headline:'Dangote Refinery posts earnings'},issuers),['DANGREF']);
+ assert.deepEqual(matchArticleTickers({headline:'Dangote Petroleum Refinery announces dividend'},issuers),['DANGREF']);
+ assert.deepEqual(matchArticleTickers({headline:'Dangote Sugar refinery announces dividend'},issuers),['DANGSUGAR']);
+ assert.deepEqual(matchArticleTickers({headline:'Dangote Cement reports results'},issuers),['DANGCEM']);
+ assert.deepEqual(matchArticleTickers({headline:'Aliko Dangote speaks on the economy'},issuers),[]);
+});
