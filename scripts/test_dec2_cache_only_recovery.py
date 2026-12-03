@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import subprocess
 import unittest
+import dec2_cache_protocol as protocol
 
 ROOT=Path(__file__).resolve().parent
 
@@ -39,7 +40,7 @@ create table public.market_document_cache(source_url text primary key,body_base6
 create table public.market_instruments(market text,symbol text,currency text,name text,sector text,primary key(market,symbol));
 create table public.market_eod_prices(market text,symbol text,trade_date date,currency text,close numeric,open numeric,high numeric,low numeric,volume bigint,change_pct numeric,market_cap numeric,source_url text,primary key(market,symbol,trade_date));
 create table public.market_verified_sessions(trade_date date primary key,source_url text,body_sha256 text,row_count int,identities jsonb);
-create table public.market_import_runs(market text,status text,source_url text,input_id text);
+create table public.market_import_runs(id uuid primary key default gen_random_uuid(),market text,status text,source_url text,failure_stage text,failure_reason text,input_id text);
 create function public.market_serialize_price_date() returns trigger language plpgsql security definer set search_path='' as $$ begin perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('ngx-price:'||new.trade_date::text,0)); if TG_OP='UPDATE' and exists(select 1 from public.market_verified_sessions where trade_date=old.trade_date) then raise exception 'Verified history is immutable'; end if; if TG_OP='INSERT' and exists(select 1 from public.market_verified_sessions where trade_date=new.trade_date) and not exists(select 1 from public.market_eod_prices where market=new.market and symbol=new.symbol and trade_date=new.trade_date) then raise exception 'Verified session is immutable'; end if; return new; end $$;
 create trigger market_price_date_serialization before insert or update on public.market_eod_prices for each row execute function public.market_serialize_price_date();
 insert into public.app_allowlist values('00000000-0000-0000-0000-000000000001','bajideace@gmail.com','owner','active');
@@ -66,6 +67,13 @@ insert into public.market_document_cache values
         _,error=query(self.ready.replace("clock_timestamp()+interval '10 minutes'","clock_timestamp()-interval '1 second'",1),False);self.assertIn('deadline',error)
         query("update public.market_feature_flags set enabled=false")
         _,error=query(self.ready,False);self.assertIn('collection disabled',error)
+        attempt='12ad26b6-1c34-4b2c-9bc0-39fd694e1c6d'
+        failure_sql=protocol.failure_record_sql(attempt,error.splitlines()[0])
+        inserted_id=query(failure_sql)[0]
+        self.assertEqual(protocol.failure_record_outcome(inserted_id,False),'failure_recorded')
+        self.assertEqual(query("select status,failure_stage,failure_reason,input_id from public.market_import_runs")[0],
+                         'failed|cache_recovery|collection_disabled|2026-12-02:cache-only:'+attempt)
+        self.assertEqual(query('select count(*) from public.market_eod_prices')[0],'0')
         query("update public.market_feature_flags set enabled=true;update public.market_calendar set is_trading_day=false")
         _,error=query(self.ready,False);self.assertIn('calendar conflict',error)
         query("update public.market_calendar set is_trading_day=true;update public.app_allowlist set status='disabled'")

@@ -1,6 +1,8 @@
--- REVIEW DRAFT. Deliberately unusable until owner approval is recorded.
+-- REVIEW DRAFT. Deliberately unusable until the owner approves this exact recovery.
 -- Cache only: no HTTP, permit, RPC or source-request path exists here.
--- The owner decision receipt and bounded expiry must be installed after approval.
+-- The receipt is audit data, NOT authentication. The trusted operator must
+-- verify the actual approval in the active chat before preparing this SQL.
+-- Follow dec2-cache-only-protocol.md, including separate failure recording.
 begin;
 do $recovery$
 declare
