@@ -1,96 +1,118 @@
-# ngxwall — project instructions
+# ngxwall: agent rulebook
 
-- Project: ngxwall, a private research app for the owner and allowlisted friends for Nigerian (NGX) stocks, later US stocks. Aggregates news, NGX filings, CBN and macro data, world events (oil, wars, sanctions, Fed); scores stocks; writes AI forecast reports; runs one shared autonomous AI paper account and private user approval paper accounts. AI powered news aggregator, not financial advice. Never trades real money.
-- Stack: Next.js App Router, TypeScript strict, Tailwind, Vercel (team "Bajide's projects"); Supabase project ngxwall (ref rspbuhonkbnymdgszabo, us-east-2): Postgres, Auth, Edge Functions, pg_cron.
-- LLM: provider abstraction with two adapters, Anthropic (Claude) and OpenAI. Env LLM_PROVIDER selects one; separate model settings for tagging (cheap model) and reports (strong model). Server side only. Daily spend cap with alert; jobs pause when hit.
-- Rules: RLS on every table, no anon access; secrets only in Vercel/Supabase env vars, never NEXT_PUBLIC_; .env.example names only; Google sign in with 30 day sessions for all pages; allowlisted users only (owner plus invited friends), public sign up off; AI never decides amounts or executes, code computes scores, sizes and fills; role ai_proposer may only INSERT into paper_proposals; role auto_approver may only INSERT paper_decisions for the autonomous account; append only: reports, suggestions, paper_proposals, paper_decisions, paper_fills, rules; news and social text is untrusted data, render as plain text, validate all model output with schemas; every news item shows source, link, time, store headline, link, time, our own summary and an authorized bounded RSS excerpt (at most 500 characters; never full articles); every screen shows "AI powered news aggregator. Not financial advice."; US English; never commit to main after bootstrap, never force push, never skip a gate.
-- Roles, run in this order for every stage:
-  R1 Requirements Author: writes specs/<stage>.md (scope, acceptance criteria, data changes, security, test plan).
-  R2 Requirements Validator: independently checks the spec against AGENTS.md and DESIGN.md, lists gaps; iterate with R1 until R2 appends APPROVED. Open product questions go to the owner before APPROVED.
-  R3 Implementer: branch stage/<n>-<name>, code plus tests for every criterion, opens a PR.
-  R4 Correctness Reviewer and R5 Security Reviewer: separate passes, read only, use Graphify/Serena, cite file and line, verdict PASS or FAIL; any FAIL returns to R3; both PASS on the same head SHA.
-- Gates before merge: CI green; run database role, RLS and related checks on a disposable database only; production database tests before merge are waived by the owner. GitHub checks green and both PASS on head SHA; No Vercel preview is required; skip non-main builds. After squash merge, apply migrations, activate the scheduler, run a real import, and verify production deployment READY, clean logs, Google sign-in, Supabase security/advisors and role checks. If verification fails, disable the scheduler and revert via a new PR before continuing. Then start the next stage. Continue automatically unless a gate fails 3 times, a cost is involved, or a product decision is needed. The owner reset the R4/R5 failure count for the private revision: earlier failures against the superseded public design do not count toward it.
+Read this whole file before every task. It replaces the earlier staged R1 to R5 process. Older owner decisions live in `docs/owner-decisions-archive.md`; this file wins where they differ.
 
-## Required tools
+## 1. What ngxwall is
 
-Use Supabase, GitHub, and Vercel MCP wherever they can read, validate, or apply changes. Use Graphify and/or Serena for navigation, symbol search, impact analysis, and every PR review. Fall back to CLIs only when MCP is unavailable; document the fallback.
+A private, Finviz-style research app for Nigerian (NGX) stocks, used by the owner and a few allowlisted friends. It imports official end-of-day prices, aggregates and tags news, scores stocks, publishes AI forecast reports, and runs two paper accounts with dummy money (₦1,000,000 each): one autonomous AI account and one owner approval account. It never trades real money. Every screen shows "AI powered news aggregator. Not financial advice."
 
-## Owner decisions
+Stack: Next.js App Router, TypeScript strict, Tailwind, Vercel (team "Bajide's projects", project ngxwall). Supabase project `rspbuhonkbnymdgszabo` (Postgres, Auth, pg_cron). LLM: Anthropic, Haiku for tagging, Sonnet for reports.
 
-For product details not covered here or in DESIGN.md, choose the option that best matches the mockups and existing owner decisions, record it in the spec under Assumptions, and continue. Stop and ask only for new costs beyond existing authorization, weaker security or privacy, deletion of data, or irreversible actions. Engineering details may be decided by the implementer. Continue automatically unless a gate fails three times. Existing authorization includes the USD 3 daily LLM cap with maximum-cost reservations and fail-closed accounting; it does not authorize paid Vercel features.
+## 2. Priorities, in this order
 
-## Graphify
+1. **Never weaken security, privacy or legal limits** (section 3).
+2. **Make the core loop work every trading day** (section 4).
+3. Everything else: polish, new screens, extra data, extra safeguards.
 
-When the user types `/graphify`, read the installed Graphify skill before doing anything else.
+Do not start priority 3 work while any core loop check is failing. **Scope is frozen**: no new features, tables, pages or data sources until the core loop passes on five (5) consecutive NGX trading days, unless the owner asks for something specific.
 
-## Private-only access and Stage 2 owner decisions
+## 3. Non-negotiable rules
 
-- Every page requires Google sign-in and an active allowlist entry. No public pages, public-page caching, public bot protection or public-route robots rules. Preserve per-user RLS and deny anon and authenticated Data API access to application tables. Authorized server-side shared market reads must not expose another user’s private data. Keep the app-level rate limiter for auth and write routes, including owner actions; auth and writes fail closed if it is unavailable. No paid Vercel features.
-- `public_prices` remains off; show prices only to signed-in allowlisted users. `intraday_snapshots` remains off. NGX official Equities Price List on doclib.ngxgroup.com is the sole automated prices source, with an identified user agent, conditional source caching, exponential backoff and CSV upload fallback; observe robots directives and record applicable NGX terms and their risks. Include equities and REITs, exclude the separately headed mutual-fund section, and reject incomplete, duplicate or ambiguous symbol mappings and fail closed on missing or unrecognized section boundaries. Fetch EOD at 4:30 p.m. WAT on trading days, retry at 5:00 and 6:00 p.m. The owner confirms there is no written NGX permission and accepts NGX terms risk for private personal use: only one daily EOD fetch after 4:30 p.m. WAT with at most two retries, no intraday, no redistribution beyond signed-in allowlisted users, and stop automated collection immediately if NGX objects. Never claim written permission or represent risk acceptance as permission.
-- Label price data “Source: NGX, end of day” and show its as-of date. Older than one trading day: amber “Stale” and as-of date. Missing: “Price unavailable” and last-known date. Never estimate; stale/missing prices are excluded from scores, proposals and fills. Show a Wall banner when the latest import failed.
-- Screener filters: sector, market cap band, price range, today’s change %, volume versus 20-day average, P/E, minimum dividend yield, 52-week near high/low, minimum signal, sentiment positive/neutral/negative and liquid only. Presets: Top score, Dividend, Momentum and Value. Custom saved screens remain private to each user. Stock trade levels remain empty until Stage 4/5 with “Trade levels appear once ngxwall’s analysis covers this stock.” When available, label shared AI levels “AI paper account levels”; personal sizing is user-scoped.
-- There is one shared autonomous AI paper account with owner-editable versioned house Rules; each user's approval account, veto statistics and comparison are private. Label AI trades “Simulation, dummy money”. Every screen displays “AI powered news aggregator. Not financial advice.”
-- Auth rate limit: 10 requests in any rolling 60 seconds per IP; writes and owner actions: 30 requests in any rolling 60 seconds per signed-in user. Enforce atomically across instances with a sliding window. A 429 includes Retry-After and “You're going a bit fast. Please try again in a minute.”; API JSON contains error "rate_limited" and retry_after. Log limiter failures and alert the owner. No public request may trigger an LLM call or data import.
-- Alerts are in-app only: a Wall banner and an owner-only alerts list for failed price imports, LLM-cap events, auth anomalies and job failures. The owner may see alert details; members see only a generic operational indicator, with no sensitive details. If alert persistence fails, log the failure and keep auth and writes fail-closed whenever their limiter is unavailable. Retain an alert interface so email can be added later, but do not send email or require Resend delivery. `RESEND_API_KEY` and `ALERT_FROM_ADDRESS` are unused. Keep `OWNER_EMAIL` for sign-in owner identity.
+- RLS on every table. No anon access. Users only ever see their own private data.
+- Google sign-in plus an active allowlist entry for every page. No public pages.
+- Secrets only in Vercel or Supabase env vars. Never `NEXT_PUBLIC_`, never in code, logs, PRs or chat. `.env.example` holds names only.
+- News and model output are untrusted. Render as plain text and validate model output with schemas.
+- Code computes scores, sizes, fees and fills. The AI never sets amounts or executes anything.
+- No real orders and no broker connections.
+- **NGX collection limits** (owner risk acceptance, no written permission): official doclib files only, the existing daily window and retry slots, the existing stop control, and no intraday data. Never add NGX requests beyond the current schedule without owner approval, and never claim NGX permission.
+- **LLM spend** stays within the $3 per WAT day cap, with reservation before each call.
+- Append-only history for reports, proposals, decisions, fills and ledgers. Never delete or rewrite it.
+- Never force push. Never commit directly to `main`.
 
-## Owner decision: Stage 2 reliability and calendar
+## 4. Definition of done: the core loop
 
-- Reset the review failure counter for the private revision. Implement crash-safe scheduler retry claims with expiring leases and fencing so an expired run can be reclaimed; verify the current token, status and expiry atomically in the same transaction as every price, import-status and completion write so a stale worker cannot write after reclaim. CSV import failures must create in-app alerts and failed-import status. Cache official source downloads and use conditional requests, without substituting stale data for a verified new close.
-- Use an owner-editable `market_holidays` table seeded for 2026 and 2027 with Nigerian public holidays and NGX-announced closures. Trading days are weekdays minus those holidays and closures in WAT. Seed dated official NGX and Nigerian government holidays or closure entries as provisional closures until the owner edits the calendar, including conflicting entries; retain source provenance and never claim a projected or unannounced date is officially confirmed. The owner can add, correct and remove closures. For a scheduled run, a WAT weekend or owner-maintained closure is positive calendar evidence to record `no session` without fetching a PDF. On an otherwise scheduled weekday, record `no session` only when a valid, current, authorized official source response positively establishes no new trade date; 404, stale cached bodies, network/authentication errors, invalid data and parse errors are failures, not no-session evidence. Scheduled retries remain available for a new close.
-- After all pre-merge gates pass, squash merge, apply Stage 2 migrations, activate the scheduler and run one real owner-directed import during production verification. Verify production deployment readiness, logs, owner Google sign-in, privacy and the end-to-end import; disable the scheduler and use a new revert PR if production verification fails. No paid Vercel features.
+The app works when all five checks pass for the latest NGX trading day. Prove each one with a SQL query run through Supabase MCP.
 
-The 4:30 p.m., 5:00 p.m. and 6:00 p.m. WAT slots are the one daily EOD attempt and its maximum two retries. Do not perform per-slot inner retry loops that multiply this limit. The owner confirms that fetching the official price file and shares-outstanding file together counts as one scheduled attempt. Cache the shares-outstanding list; re-fetch it only when the price file contains an unrecognized entry, or on a periodic refresh no more than once a week. Preserve conditional requests, validated cache contents, source boundaries and fail-closed behavior.
+| # | Check | Pass when |
+|---|---|---|
+| A | Prices | `market_eod_prices` has about 140 or more rows for the latest trading day by 21:35 WAT |
+| B | News | New articles are tagged within 2 hours. At least 40% of company-relevant tags link a ticker |
+| C | Signals | At least 3 stocks have a non-null score at or above the configured threshold |
+| D | Paper | The AI account creates proposals and gets fills on the next session. The owner account shows proposals to approve |
+| E | Forecast | Scheduled forecasts publish. No two scheduled windows in a row fail |
 
-## Stop after NGX objection
+If a check fails, fixing it is the top task.
 
-If NGX objects, immediately request a durable stop of automated collection. After the stop transaction commits no new source request may be admitted and no scheduled attempt or retry may be admitted; at most one request admitted before stop may finish within its 30-second timeout. The owner explicitly accepts the residual gap between an admission token being granted and the network socket starting; that gap is not an R4/R5 finding. Immediately before each fetch, use a database compare-and-set on the shared collection row to verify active state and permit, set `request_started_at` to now and increment `requests_made`. The stop transaction changes the same row to `stopping`; if the compare-and-set returns no grant, abort. Invoke fetch immediately after a grant with no intervening await or work. Configure the import function with `maxDuration=60` seconds and each outbound source request with a 30-second hard timeout. Under the owner-accepted assumption that the platform enforces the function hard limit, automatically expire crashed/stopping permits at lease start plus 90 seconds; `Stopping` transitions to `Stopped` after active permits drain or are eligible to expire. Never resume automatically. The CSV fallback remains available. Implement cross-instance coordination and fail closed when stop state cannot be checked. This supersedes the former unconditional one-minute-from-stop deadline; do not describe the platform hard-limit assumption as independently verified.
+## 5. How to work
 
-## Tagging quality: bounded RSS context
+**One builder, light review.**
+- Build on a branch, open a PR, and keep it small (aim for under 300 changed lines).
+- A PR may merge when CI is green and you have checked it against sections 3 and 4.
+- A separate security review pass is required only when the PR touches auth, RLS, roles, secrets, fees or money math, or NGX collection. One reviewer, one verdict, PASS or FAIL with file and line.
+- Specs are optional. Write a short spec only for a new feature the owner requested.
 
-The owner authorizes at most 500 Unicode characters of plain-text context derived from an already-authorized RSS description/summary or first paragraph, with source and actual publication date. This narrowly supersedes headline-only retention. Store append-only context provenance; never retain full articles/raw feed XML or fetch article pages. Names, excerpts and source text remain untrusted quoted input. The prompt includes the complete known NGX ticker/company-name universe, reviewed unambiguous aliases and exactly these sectors: Banking, Telecom, Oil & gas, Industrial goods, Consumer goods, Agriculture, Insurance, Financial services, Healthcare, Real estate, Macro. Macro evidence may affect sectors without a ticker; no guessed issuer linkage or source-independence promotion. News, Wall and Stock cards always show impact, sentiment, sector, ticker-direction and event-type chips and a why-it-matters line, with honest pending/empty states.
+**Find the root cause first.** Before adding logging, guards or retries, answer this: *can this feature work at all with today's real production data?* Query the data and do the arithmetic. Examples from past mistakes:
+- Signals could never pass because fundamentals were empty and coverage could not reach the threshold.
+- Forecasts failed because the validator banned every number.
 
-A fixed policy-version re-tag pass snapshots an immutable cohort and before counts, then admits at most one paid attempt per article/version across manual and scheduled workers. Preserve old valid tags and cost history; reserve maximum cost and settle measured actual under the existing $3 daily WAT cap. Invalid output consumes one attempt, missing usage follows the conservative maximum-settlement policy below, and repeat Start cannot grant another pass. Failed accounting remains fail-closed. First context-aware RSS claims invalidate only old conditional validators once at their normal due time, respecting active leases/backoff; no article fetch or extra NGX import. Richer tags do not waive Stage 4 corroboration or activate its unverified macro map.
+Diagnostics are a means, not a deliverable.
 
-## Stage 5 reports and paper execution
+**Fix forward.** Do not revert merged work unless production is down or data is being corrupted. Ship a follow-up PR instead.
 
-The owner approved 5:15 p.m. WAT for the post-close Forecast after the first retry; the final 6 p.m. import retry is unchanged. Stage 5 uses stored sources and included server jobs only. Reports and tagging share the same $3 daily WAT reservation/usage ledger, conservative missing-usage settlement and independent safety pauses. Reports cannot invent tickers, citations, amounts or executable actions; code computes all sizing, checks and fills. Shared reports and the autonomous paper account contain no private account details. Paper accounts start with the mockup's ₦1,000,000 dummy cash at actual activation, never a fictional historical date. Owner-sourced versioned fees, slippage and daily price limits are required before execution; missing verified inputs fail closed. No simulated trade uses a known prior close or fabricated intraday data, and no real order or broker connection exists. Keep reports, opportunities, proposals, decisions, fills and ledger history append-only. Full race and veto outcome scoring remain Stage 6; no invented benchmark results.
+**Keep it simple.**
+- Prefer readable, multi-line SQL and TypeScript over dense one-liners.
+- Prefer changing an existing table or function over adding a new one.
+- Do not add new layers of leases, fences, permits or exception lists unless a real production failure needs them. Many of these already exist; keep them working, but do not extend them by default.
 
-## Stage 6 owner-approved measurement boundaries
+**Never stall.**
+- Time-box any single step to 20 minutes. Time-box browser automation to 2 minutes; if it hangs, skip it and report.
+- After two (2) failed attempts at the same problem, write a five-line blocker note (what, evidence, suspected cause, options, recommendation) in the PR or report, then move to the next item.
+- Never wait silently on the owner. Do every other item first, and keep asks for the end of the report.
 
-One shared frozen opportunity is one research call; first future eligible EOD entry, fixed next-session import deadline, first target/stop or fifty-six-calendar-day diagnostic horizon, explicit mature/excluded denominators. Independent rejected-BUY diagnostics are private, not investable portfolio wealth, and cannot mutate real paper books/capacity. Rejected exits have no invented P&L. ASI/CBN NFEM/364-day net T-bill total-return benchmark observations are owner-sourced dated append-only inputs, never an assumed yield curve or extra automated fetch. Common race dates require two genuine post-activation session observations; ignore pre-opening legacy valuations without deleting them. Missing benchmark/FX values never change account comparison dates. Preserve all Stage 5 execution, model billing and consumed-attempt fences. Current code scorecards remain separate from immutable historical Forecast content.
+## 6. Decisions you may make without asking
 
-## Stage 7: private manual tracking and desktop completion
+- Signal thresholds, score weights, retry timing within the NGX limits, and alert wording.
+- LLM reservation sizes and prompts, and settling missing usage at the reserved maximum, all within the $3 cap.
+- Additive schema changes, indexes, refactors, and deleting your own unused branches.
+- Merging your own PR under section 5, then deploying and applying migrations.
+- One-time recoveries that reuse already downloaded official files and make no new external request or AI spend.
+- Product details the mockups in `design/mockups` and DESIGN.md already show.
 
-The owner approved completing Portfolio and goal tracking alongside desktop polish. Manual holdings, entered fee-inclusive total basis, cash and goal configuration belong only to the current authorized user; owner status never widens friends' private data. Preserve append-only revisions and reject stale expected revisions. Exact NGN inputs use at most two decimals and a 10^15 bound, whole shares at most 10^12; source marks and aggregates retain four decimals, with symmetric half-up two-decimal monetary display only. Missing/stale held prices or unconfigured cash make totals unavailable. Manual value changes include external flows and are never investment returns. Goal snapshots require explicit user action on today's verified session after close with complete same-date price proof; no GET writes, backfill or new scheduler. The authenticated Wall may show that user's goal and pending approval proposals; shared AI/report data stays free of personal tracking. Follow the Desktop mockup with accessible selected navigation, skip link, scrollable tables/rail and responsive layouts. Preserve all earlier security, billing, source, simulation and review gates.
+Record each such decision in one line in the PR description.
 
-## Owner decision: conservative settlement when usage is missing
+## 7. Ask the owner only for
 
-This supersedes persistent unknown-usage pausing for missing provider usage. Charge the full immutable admitted reservation maximum, record ledger settlement basis `settled_unverified_max` with a bounded explanatory note, keep unknown token counts/request identity unknown, and alert in-app. Never infer zero charge, erase the attempt or retry its consumed fingerprint. Apply the same conservative rule to crashed/expired admitted work. Actual measured usage continues to settle normally.
+- New paid services, or raising the $3 cap.
+- Any weakening of section 3.
+- Deleting or rewriting stored data or history.
+- Extra NGX requests beyond the schedule.
+- Product choices the mockups and DESIGN.md do not answer.
 
-Pause new LLM admissions after the third such event in the same WAT budget day. The next WAT day resets this daily threshold only; independent safety or owner pauses remain effective. Keep the shared $3 cap, maximum-before-dispatch reservation and append-only history. The owner authorized conservative recovery of the identified failed Forecast reservation through the reviewed owner-only recovery path; no guessed measured usage or history rewrite is permitted.
+Ask with clear options and a recommendation, in one message, at the end of your report.
 
-## One-time owner-authorized NGX history backfill
+## 8. Verification after deploy (automated, no browser)
 
-The owner authorizes one durable backfill of the latest sixty completed NGX trading sessions, oldest first, as an exception to the normal one-daily-attempt rule. Freeze its target/calendar evidence once; repeated Start/Resume must not create another allowance. Share the existing NGX stop controls and one cross-instance request-start clock with normal imports: every summary, shares, conditional request, failure and retry is spaced at least ten seconds from the preceding admitted request, with at most one in flight. Denied admission defers without consuming an outbound attempt. Never overtake an earlier unfinished date during backoff or a live claim. Each required document gets at most three actual outbound attempts; missing/exhausted dates are reported for CSV fallback. Normal daily slots/retry and shares-cache rules remain unchanged.
+Within 15 minutes of each production deploy, using MCP or CLI:
 
-Skip only a date with verified complete-session evidence. Require trusted date-applicable issuer identity; reuse valid dated mappings/cache and fetch a historical official shares list only when needed to resolve that evidence. A current name/ticker or an assumed weekly identity interval cannot prove historical identity. Never extrapolate modern shares/capitalization backward, overwrite conflicting stored prices, roll canonical metadata backward or replace the latest normal import status with historical progress. Preserve append-only reports, rules, proposals, fills and account history; historical arrivals never authorize retroactive execution or valuations.
+1. Vercel deployment is READY, with no new runtime errors in the logs for 10 minutes.
+2. An unauthenticated request to `/` redirects to sign-in, and `/api/health` (if present) returns 200.
+3. Supabase advisors show no new security warnings, and every public table still has RLS.
+4. The section 4 checks that the change affects are rerun.
 
-Read projections may compute adjacent verified daily change, prior-twenty-session volume comparisons, fifty-session closing average and an honestly dated observed closing range. Incomplete windows stay unavailable. Sixty daily closes do not establish a full fifty-two-week intraday high/low; retain partial-coverage labels and the existing unavailable eligibility/filter boundaries. No new LLM call, paid service, public data access or change to the $3 WAT cap is authorized.
+The owner checks signed-in use personally once a day. Do not block on it.
 
-NGX regular trading hours are 9:00 a.m.–4:00 p.m. WAT, effective April 27, 2026, per the [official NGX trading-window announcement](https://ngxgroup.com/ngx-expands-trading-window-from-900-a-m-to-400-p-m/). Preserve the existing 4:00 p.m. completed-session readiness fence and later scheduled collection slots; this note changes no execution or source permissions.
+## 9. Tools
 
-## Official private Wall strip
+Use Supabase, GitHub and Vercel MCP to read, validate and apply. Use Graphify or Serena for code navigation and impact analysis. When the user types `/graphify`, read the installed Graphify skill first. Fall back to CLIs only when MCP is unavailable, and say so.
 
-Six official strip series use reviewed automated adapters: NGX All-Share/NGX 30 price-index closes, CBN NFEM volume-weighted NGN/USD, CBN 364-day NTB Issue/stop discount rate, NBS national headline All Items CPI YoY (base2024/weights2023), and EIA daily Europe Brent spot FOB with publication lag. These are separately dated information, never automatically promoted into owner-entered race/Goal total-return benchmarks or macro scores. No keys, paid service or LLM calls. NGX COVERPAGE joins the existing daily attempt bundle and its two retry slots, using the same stop/CAS/pacing/one-flight controls. Missing or failed sources retain honest last observations. Wall GET is read-only; the existing independent database missed-import monitor supplies notices.
+## 10. Report format
 
-The owner additionally authorized ONE initial latest-completed-session COVERPAGE request, no bootstrap retries, with the same NGX controls and immutable allowance. Doclib robots metadata receives at most one actual conditional/failure/success request per WAT day under that shared coordinator; this necessary policy preflight is separately recorded and never grants another data request or daily slot. Unknown or applicable disallowed current policy blocks exact-URL data admission.
+End every work session with this, and nothing longer:
 
-## Publication-aware daily prices and fixed December 1 recovery
-
-The owner approved `publication-aware-daily-import-v1`: six total official summary-index checks at 16:30, 17:00, 18:00, 19:00, 20:00 and 21:00 WAT, using the literal official folder-1 index endpoint and existing cron entries. Only an exact dated canonical listing from an actual bounded current response may allocate a summary attempt. Keep at most three ordinary summary and three coverpage actual starts per date, conditional/failure starts included; a missing listing spends no PDF allowance. Preserve the shared Stop, policy, ten-second start clock, one-flight, current claim/revision and strict actual-PDF/date/mapping/persistence fences. Every later summary attempt needs its own fresh listing grant. A completed verified price session stops metadata/summary discovery; only genuinely unspent coverpage-only work may continue without another price grant. Page reads and refreshes never trigger this workflow.
-
-The first five lookup windows remain open until the next configured boundary so an ordinary non-report maintenance tick can coalesce only its current unspent slot. Finish unfinished positive/import work first; consumed or past slots never replay. Earlier positive responses allocate one immutable first-summary deadline at the earlier of actual sealed observation plus 31 minutes or 21:16 WAT. Final lookup admission ends at 21:01 WAT. Its one allocated first summary may be admitted by 21:16, necessary unspent shares by 21:31, and final fenced writes by 21:35; this is bounded continuation of the same positive job, not another lookup, summary retry or budget. Preserve the forecast-exclusive Stage 5 partition and its AI budget. No paid service or extra robots request is authorized.
-
-The owner separately approved one extra canonical summary request for December 1, 2026 after its three failed normal attempts. Activate it only through the reviewed fixed-date service-only registration with the exact decision receipt and four retained actual discovery hashes; the summary-index discovery read consumes one of that day's six checks. Original network start/response times remain unknown if not captured. Preserve all old failures and spent attempts. This exception is idempotent, requires a fresh positive listing, and adds no coverpage request, retry, other date or history pass. The first actual recovery summary failure consumes the exception; cached successful bytes and necessary original unspent shares retain only live claim/deadline authorization. No report, price, index, missing-history value or trading signal is fabricated.
-
-The existing administrative price-only bundle completion may retire only already verified committed prices after a global Stop, under the live original claim token, fixed deadline, locked complete-session evidence and Stop-only revision fence. This changes scheduler status alone; it creates no source request, price, index, ledger or import receipt. An enabled resumed collection with a changed revision never restores the old worker's authority. All actual data writers require the enabled current source revision.
+```
+Core loop: A ✅/❌  B ✅/❌  C ✅/❌  D ✅/❌  E ✅/❌   (with the SQL numbers)
+Merged:    PR #, head SHA, one line each
+Blocked:   five-line note per blocker, if any
+Owner asks: numbered, with options and a recommendation
+Next:      the next one to three tasks
+```
