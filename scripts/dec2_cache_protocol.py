@@ -14,6 +14,9 @@ import uuid
 DRAFT_SHA256='b4801687513ef611061fb4e67b25afab57eebd5934fa838353731e65f08eb33d'
 DRAFT=Path(__file__).with_name('dec2-cache-only-recovery.sql')
 SOURCE_URL='https://doclib.ngxgroup.com/DownloadsContent/DAILY%20SUMMARY%20FOR%2002-12-2026.pdf'
+SUMMARY_SHA='41c46a7389f42b2dfeaa1b160e852bdca739a09ca91fc27721dc4d39b4d567a3'
+SHARES_SHA='a6729a70de34b0fda4f8b805ed415185a133dd50bc2364c0a26ba61fc6f5a2e6'
+ROWS_SHA='11e6623fc7107fe3152d695dcbd5625065f112ce6a2a3335a074d309f7196f11'
 
 # These are exact, fixed messages produced by the reviewed SQL. No raw error,
 # stack, credentials, SQL text or provider content is included in status rows.
@@ -67,8 +70,44 @@ def failure_reason(database_error: str) -> str:
         value=value[6:].strip()
     return _FAILURES.get(value,'database_error')
 
-def failure_record_sql(attempt_id: str, database_error: str) -> str:
+def reconciliation_sql(actor_id: str, receipt: str) -> str:
+    """Build a read-only check for this exact intended owner and decision."""
+    try:
+        actor=uuid.UUID(actor_id)
+    except (ValueError,TypeError,AttributeError):
+        raise ValueError('Invalid actor id') from None
+    if str(actor)!=actor_id or not isinstance(receipt,str) or not re.fullmatch(r'call_[A-Za-z0-9_-]{1,75}',receipt):
+        raise ValueError('Invalid recovery identity')
+    audit=('cache-only:2026-12-02:actor='+actor_id+':decision='+receipt+':rows='+ROWS_SHA+
+           ':summary='+SUMMARY_SHA+':shares='+SHARES_SHA)
+    return ("select (select count(*) from public.market_eod_prices where market='NGX' and trade_date=date'2026-12-02') as price_count, "
+            "exists(select 1 from public.market_verified_sessions where trade_date=date'2026-12-02') as session_exists, "
+            "exists(select 1 from public.market_verified_sessions where trade_date=date'2026-12-02' and source_url='"+SOURCE_URL+"' and body_sha256='"+SUMMARY_SHA+"' and row_count=147 and jsonb_array_length(identities)=147) as matching_session, "
+            "exists(select 1 from public.market_import_runs where status='success' and source_url='"+SOURCE_URL+"') as any_success, "
+            "exists(select 1 from public.market_import_runs where status='success' and source_url='"+SOURCE_URL+"' and input_id='"+audit+"') as matching_success;")
+
+def reconcile_execution(response_kind: str, evidence: dict | None) -> str:
+    """Never infer rollback from a timeout, empty read, or inconsistent state.
+
+    'server_rollback' is reserved for a complete database error response that
+    establishes the attempted transaction rolled back, not a transport error.
+    """
+    if response_kind not in ('server_rollback','uncertain','success') or not isinstance(evidence,dict):
+        return 'outcome_unknown'
+    count=evidence.get('price_count')
+    keys=('session_exists','matching_session','any_success','matching_success')
+    if type(count) is not int or any(type(evidence.get(key)) is not bool for key in keys):
+        return 'outcome_unknown'
+    if count==147 and all(evidence[key] for key in keys):
+        return 'success_verified'
+    if response_kind=='server_rollback' and count==0 and not any(evidence[key] for key in keys):
+        return 'rollback_confirmed'
+    return 'outcome_unknown'
+
+def failure_record_sql(attempt_id: str, database_error: str, reconciliation: str) -> str:
     """Generate a separately executed, bounded failure record; no raw error."""
+    if reconciliation!='rollback_confirmed':
+        raise ValueError('Confirmed rollback required')
     try:
         parsed=uuid.UUID(attempt_id)
     except (ValueError,TypeError,AttributeError):

@@ -60,6 +60,8 @@ insert into public.market_document_cache values
         cls.ready=cls.draft.replace("decision text:='PENDING_OWNER_APPROVAL'","decision text:='call_disposable_test'").replace("expires timestamptz:='2000-01-01 00:00:00+00'","expires timestamptz:=clock_timestamp()+interval '10 minutes'")
         cls.shares=shares
         cls.shares_sha=shares_sha
+        protocol.SUMMARY_SHA=summary_sha
+        protocol.SHARES_SHA=shares_sha
 
     def test_fences_and_atomic_publication(self):
         _,error=query(self.draft,False);self.assertIn('Owner decision',error)
@@ -68,7 +70,11 @@ insert into public.market_document_cache values
         query("update public.market_feature_flags set enabled=false")
         _,error=query(self.ready,False);self.assertIn('collection disabled',error)
         attempt='12ad26b6-1c34-4b2c-9bc0-39fd694e1c6d'
-        failure_sql=protocol.failure_record_sql(attempt,error.splitlines()[0])
+        reconciliation_query=protocol.reconciliation_sql('00000000-0000-0000-0000-000000000001','call_disposable_test')
+        self.assertEqual(query(reconciliation_query)[0],'0|f|f|f|f')
+        result=protocol.reconcile_execution('server_rollback',{'price_count':0,'session_exists':False,'matching_session':False,'any_success':False,'matching_success':False})
+        self.assertEqual(result,'rollback_confirmed')
+        failure_sql=protocol.failure_record_sql(attempt,error.splitlines()[0],result)
         inserted_id=query(failure_sql)[0]
         self.assertEqual(protocol.failure_record_outcome(inserted_id,False),'failure_recorded')
         self.assertEqual(query("select status,failure_stage,failure_reason,input_id from public.market_import_runs")[0],
@@ -90,6 +96,7 @@ insert into public.market_document_cache values
         query('delete from public.market_instruments')
         self.assertEqual(query('select count(*) from public.market_eod_prices')[0],'0')
         query(self.ready)
+        self.assertEqual(query(reconciliation_query)[0],'147|t|t|t|t')
         self.assertEqual(query("select count(*),count(*) filter(where symbol='DANGREF' and close=566.1 and volume=30338533) from public.market_eod_prices")[0],'147|1')
         self.assertEqual(query('select row_count,jsonb_array_length(identities) from public.market_verified_sessions')[0],'147|147')
         self.assertEqual(query("select count(*) from public.market_import_runs where status='success' and input_id like '%decision=call_disposable_test%'")[0],'1')
