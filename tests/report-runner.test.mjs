@@ -76,6 +76,22 @@ test('a low-scoring held stock can retain a verified sell-watch without a buy ac
  await m.runForecastJob();const row=s.calls.find(c=>c.name==='forecast_reserve').args.p_snapshot.signals[0];assert.deepEqual(Array.from(row.allowedActions),['sellWatch']);assert.equal(row.positionContext[0].symbol,'ALPHA');
 });
 
+test('a holding retains sell-watch context when twenty higher-scoring stocks exist',async()=>{
+ const {s,m}=fixture();
+ const held={symbol:'HELD',stale:false,score:35,components:[{name:'Momentum',value:4},{name:'Volume',value:8},{name:'Liquidity',value:5}],fundamental:null,volume:100,checklist:[{status:'pass'},{status:'fail'},{status:'unknown'},{status:'pass'},{status:'pass'}],evidence:[],levels:null,tradeDate:'2026-11-29',price:100,policyVersion:'test'};
+ const signals=[held,...Array.from({length:20},(_,i)=>({...held,symbol:`HIGH${String(i).padStart(2,'0')}`,score:90}))];
+ s.positions=[{symbol:'HELD',action:'sellWatch',opportunityId:'synthetic',reason:'Code-observed exit context'}];
+ s.signalResult={signals,signalThresholds:{minScore:60,minCoverage:80},unavailable:false,market:{enabled:true,prices:signals.map(x=>({symbol:x.symbol,price:100,tradeDate:x.tradeDate,stale:false,changePct:null}))}};
+ await m.runForecastJob();const snapshot=s.calls.find(c=>c.name==='forecast_reserve').args.p_snapshot;
+ assert.equal(snapshot.signals.length,20);assert.deepEqual(Array.from(snapshot.signals.find(x=>x.symbol==='HELD').allowedActions),['sellWatch']);
+});
+
+test('bounded report identifies holdings omitted by its twenty-signal limit',async()=>{
+ const {s,m}=fixture();const signals=Array.from({length:21},(_,i)=>({symbol:`H${String(i).padStart(2,'0')}`,score:i,stale:false,fundamental:null,volume:100,checklist:[],evidence:[],levels:null,tradeDate:'2026-11-29',price:100,policyVersion:'test'}));
+ s.positions=signals.map(x=>({symbol:x.symbol,action:'hold',opportunityId:'synthetic',reason:'Code-observed exit context'}));s.signalResult={signals,unavailable:false,market:{enabled:true,prices:signals.map(x=>({symbol:x.symbol,price:100,tradeDate:x.tradeDate,stale:false,changePct:null}))}};
+ await m.runForecastJob();const snapshot=s.calls.find(c=>c.name==='forecast_reserve').args.p_snapshot;assert.equal(snapshot.signals.length,20);assert.ok(snapshot.gaps.includes('Some holdings are omitted from this bounded report.'));
+});
+
 test('stale and superseded quotes cannot enter the frozen forecast or mover context',async()=>{
  const {s,m}=fixture(),signal={symbol:'OLD',stale:true,score:null,fundamental:null,volume:0,checklist:[],evidence:[],levels:{entry:100,stop:90,target1:110,target2:120,rulesRevision:0},tradeDate:'2020-01-01',price:100,policyVersion:'fixture'};
  const signals=[signal,{...signal,symbol:'PREVIOUS',stale:false,tradeDate:'2026-11-28'},{...signal,symbol:'FRESH',stale:false,tradeDate:'2026-11-29'}],prices=signals.map(x=>({symbol:x.symbol,price:100,tradeDate:x.tradeDate,stale:x.stale,changePct:5,changePctSource:'official'}));s.signalResult={signals,unavailable:false,market:{enabled:true,prices}};

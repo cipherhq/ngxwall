@@ -57,8 +57,13 @@ export async function runForecastJob(trigger:'manual'|'scheduled'='scheduled',re
  const ids=new Set(evidence.map(e=>e.id));
  const priceBySymbol=new Map(signals.market.prices.map(p=>[p.symbol,p]));
  const scored=[...signals.signals].sort((a,b)=>(b.score??-1)-(a.score??-1)||a.symbol.localeCompare(b.symbol));
+ // Keep holdings in the bounded snapshot before filling remaining slots with
+ // ranked ideas; otherwise a low-scoring holding can lose its exit context.
+ const heldSymbols=new Set(positions.map(p=>p.symbol));
+ const selected=[...scored.filter(s=>heldSymbols.has(s.symbol)),...scored.filter(s=>!heldSymbols.has(s.symbol))].slice(0,20);
+ const selectedSymbols=new Set(selected.map(s=>s.symbol));
  const movers=signals.market.prices.filter(p=>!p.stale&&p.tradeDate===verified.data?.[0]?.trade_date&&p.tradeDate===due.data[0].calendar_date&&p.changePctSource==='official'&&p.changePct!==null).sort((a,b)=>Math.abs(b.changePct??0)-Math.abs(a.changePct??0)||a.symbol.localeCompare(b.symbol)).slice(0,10).map(p=>({symbol:p.symbol,tradeDate:p.tradeDate,price:p.price,changePct:p.changePct}));
- const snapshot:ReportSnapshot={cutoff:now.toISOString(),sources:evidence,movers,signals:scored.slice(0,20).map(s=>{
+ const snapshot:ReportSnapshot={cutoff:now.toISOString(),sources:evidence,movers,signals:selected.map(s=>{
  const freshQuote=s.stale===false&&s.tradeDate===session?.trade_date&&s.tradeDate===due.data[0].calendar_date;
  const signalEvidence=[...(freshQuote&&priceSource?[priceSource.id]:[]),...s.evidence.filter(e=>e.eligible&&ids.has(e.articleId)).map(e=>e.articleId)].sort();
  const priceParts=['Momentum','Volume','Liquidity'].map(name=>s.components?.find(c=>c.name===name)?.value);
@@ -69,7 +74,7 @@ export async function runForecastJob(trigger:'manual'|'scheduled'='scheduled',re
  if(positionContext.some(p=>p.action==='sellWatch'))allowedActions.push('sellWatch');else if(positionContext.some(p=>p.action==='trim'))allowedActions.push('trim');else if(positionContext.some(p=>p.action==='hold'))allowedActions.push('hold');
  const quote=priceBySymbol.get(s.symbol);
  return {symbol:s.symbol,eligible:allowedActions.length>0&&freshQuote,evidence:signalEvidence,score:freshQuote?priceScore:null,levels:freshQuote?s.levels:null,tradeDate:s.tradeDate,price:freshQuote?s.price:null,changePct:freshQuote&&quote?.changePctSource==='official'?quote.changePct:null,policyVersion:s.policyVersion,allowedActions:freshQuote?allowedActions:[],positionContext:freshQuote?positionContext:[]};
- }).sort((a,b)=>a.symbol.localeCompare(b.symbol)),knownSymbols:signals.market.prices.map(p=>p.symbol).sort(),gaps:[...(session?.trade_date!==due.data[0].calendar_date?['Latest due NGX closing prices are unavailable.']:[]),...(signals.unavailable?['Stored signal inputs are unavailable.']:signals.signals.some(s=>s.score!==null)?[]:['Complete verified stock signal inputs are unavailable.']),'Company financial evidence is incomplete for long-term investment research.'],houseRevision:house.data?.[0]?.revision??0};
+ }).sort((a,b)=>a.symbol.localeCompare(b.symbol)),knownSymbols:signals.market.prices.map(p=>p.symbol).sort(),gaps:[...(session?.trade_date!==due.data[0].calendar_date?['Latest due NGX closing prices are unavailable.']:[]),...(signals.unavailable?['Stored signal inputs are unavailable.']:signals.signals.some(s=>s.score!==null)?[]:['Complete verified stock signal inputs are unavailable.']),...([...heldSymbols].some(symbol=>!selectedSymbols.has(symbol))?['Some holdings are omitted from this bounded report.']:[]),'Company financial evidence is incomplete for long-term investment research.'],houseRevision:house.data?.[0]?.revision??0};
  if(trigger==='manual'&&!material(snapshot,(previous.data?.[0]?.snapshot??null) as ReportSnapshot|null)){await status('Skipped: stored inputs are unchanged or not material.');return {status:'skipped',count:0};}
  if(evidence.length===0){await status('Material data gap: no verified price or cited news source is available; stock actions remain unavailable.');return {status:'unavailable',count:0};}
  const prompt=makeReportPrompt(snapshot),maximum=costMicro(setup.price,100000,MAX_REPORT_OUTPUT_TOKENS,0,MAX_REPORT_OUTPUT_TOKENS);
