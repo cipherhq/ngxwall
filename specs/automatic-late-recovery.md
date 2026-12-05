@@ -1,0 +1,9 @@
+# Automatic late NGX recovery
+
+The owner authorized automatic recovery when an official daily summary is published after the normal window. Recover missing verified sessions that had an actual normal daily publication check, oldest first, using the 100 most recent recorded, hash-verified official index responses that list the exact dated summary on a later day. There is no five-session age cutoff and no expansion into unrelated historical dates.
+
+Reuse the existing historical importer, official dated shares identity proof, collection stop, global request clock, one-flight coordination, request accounting and maximum three attempts per document. Each scheduled invocation performs at most one importer step; never reset attempts or overwrite an existing price or verified session. A missing or ambiguous official listing does not grant a download. Do not add source providers, model calls or browser-triggered work. Extra historical document requests are authorized by the owner; ordinary daily discovery and document allowances remain unchanged.
+
+Late recoveries are separately identifiable from the prior frozen history cohort and must not change its progress total. New rows and database functions retain RLS and service-only access. Test exact listing, old/untrusted responses, duplicate registration, date/calendar bounds, collection stop, history isolation and the route's authentication and schedule. Verify a real recovery only after deployment and after the normal source-policy controls admit it. No retroactive fills or invented identity evidence.
+
+If an issuer name conflicts with the stored canonical identity, fail closed and expose the date and reason. The older manual identity-recovery audit is scoped to the frozen history run and cannot yet repair a late target; do not claim otherwise or reset its consumed requests.
