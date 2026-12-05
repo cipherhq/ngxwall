@@ -56,7 +56,15 @@ begin
       and original.status in ('awaiting_publication','failed','blocked_source'))
     and (select count(*) from public.market_calendar days where days.market='NGX'
       and days.calendar_date between d.calendar_date and c.trade_date)=c.trade_date-d.calendar_date+1
-    and public.market_publication_listing(c.body_base64,d.calendar_date)
+    -- The response was validated for its own date. A different, older date
+    -- may nevertheless have duplicate or conflicting entries in that body.
+    -- Skip that date/body pair rather than aborting the whole recovery scan.
+    and case when (select count(*) from jsonb_array_elements(
+      convert_from(decode(c.body_base64,'base64'),'UTF8')::jsonb->'d'->'results'
+    ) e where e->>'Title'='DAILY SUMMARY FOR '||to_char(d.calendar_date,'DD-MM-YYYY')
+      or e->>'EncodedAbsUrl'='https://doclib.ngxgroup.com/DownloadsContent/DAILY%20SUMMARY%20FOR%20'||to_char(d.calendar_date,'DD-MM-YYYY')||'.pdf')=1
+      then public.market_publication_listing(c.body_base64,d.calendar_date)
+      else false end
   order by d.calendar_date,c.observed_at desc limit 1;
   if not found then return false; end if;
   insert into public.market_history_targets(trade_date,run_id,late_check_date,late_check_slot)
