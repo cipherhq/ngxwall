@@ -1,5 +1,6 @@
 -- Run only in a fully migrated disposable database; all fixtures roll back.
 begin;
+do $$begin if current_database() not like '%disposable%' then raise exception 'Disposable database required'; end if; end$$;
 set local session_replication_role=replica;
 insert into auth.users(id,email) values('d0000000-0000-4000-8000-000000000001','pricing@synthetic.test');
 insert into public.app_allowlist(user_id,email,role,status) values('d0000000-0000-4000-8000-000000000001','pricing@synthetic.test','owner','active');

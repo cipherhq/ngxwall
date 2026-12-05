@@ -27,7 +27,7 @@ rollback to ref_mutation;
 update public.market_verified_sessions set identities='[{"symbol":"OTHER","name":"Synthetic Shared Name PLC"}]'where trade_date='2026-11-30';
 select pg_temp.ref_assert(public.news_tag_current_reference()is null,'Same-count wrong identity set accepted');
 rollback to ref_mutation;
-insert into public.market_verified_sessions(trade_date,source_url,body_sha256,row_count,identities)values('2026-12-01','https://doclib.ngxgroup.com/DownloadsContent/DAILY%20SUMMARY%20FOR%2001-12-2026.pdf',repeat('b',64),1,'[]');
+insert into public.market_verified_sessions(trade_date,source_url,body_sha256,row_count,identities)values((clock_timestamp() at time zone 'Africa/Lagos')::date+1,'https://doclib.ngxgroup.com/DownloadsContent/DAILY%20SUMMARY%20FOR%20'||to_char((clock_timestamp() at time zone 'Africa/Lagos')::date+1,'DD-MM-YYYY')||'.pdf',repeat('b',64),1,'[]');
 select pg_temp.ref_assert(public.news_tag_current_reference()is null,'Future session accepted');
 rollback to ref_mutation;
 -- Count equality alone must not admit a canonical name mismatch.
@@ -37,7 +37,7 @@ select pg_temp.ref_assert(public.news_tag_current_reference()is null,'Conflictin
 select pg_temp.ref_assert(not public.news_tag_reference_readiness(null,(select proof from ref_saved)),'Stale proof cleared incident');
 reset role;
 do $$begin
- begin perform public.llm_reserve_quality_deadline('82000000-0000-4000-8000-000000000001','anthropic','claude-haiku-5-5','2026-11-29-claude55','rss-context-v2',null,(select proof from ref_saved),clock_timestamp()+interval'55 seconds');exception when sqlstate'PXR01'then return;end;
+ begin perform public.llm_reserve_quality_deadline('82000000-0000-4000-8000-000000000001','anthropic','claude-haiku-5-5','2026-12-05-reviewed','rss-context-v2',null,(select proof from ref_saved),clock_timestamp()+interval'55 seconds');exception when sqlstate'PXR01'then return;end;
  raise exception 'Changed reference admission accepted';end$$;
 select pg_temp.ref_assert((select count(*)=0 from public.llm_reservations),'Invalid reference created reservation');
 select pg_temp.ref_assert((select count(*)=0 from public.news_tag_policy_attempts),'Invalid reference consumed attempt');
@@ -49,8 +49,8 @@ insert into public.news_clusters(id,headline,normalized_headline,first_published
 insert into public.news_articles(id,source_id,cluster_id,headline,url,published_at,item_key,first_seen_at)values('82000000-0000-4000-8000-000000000001','punch','83000000-0000-4000-8000-000000000001','Synthetic reference','https://punchng.com/synthetic-reference',now()-interval'1 minute',repeat('f',64),now()-interval'1 minute');
 select public.news_start_quality_pass('81000000-0000-4000-8000-000000000001');
 set local role service_role;
-do $$begin begin perform public.llm_reserve_quality('82000000-0000-4000-8000-000000000001','anthropic','claude-haiku-5-5','2026-11-29-claude55','rss-context-v2',null);exception when insufficient_privilege then return;end;raise exception 'Worker called unguarded financial core';end$$;
-select pg_temp.ref_assert(public.llm_reserve_quality_deadline('82000000-0000-4000-8000-000000000001','anthropic','claude-haiku-5-5','2026-11-29-claude55','rss-context-v2',null,(select proof from ref_saved),clock_timestamp()+interval'55 seconds')is not null,'Valid reference admission failed');
+do $$begin begin perform public.llm_reserve_quality('82000000-0000-4000-8000-000000000001','anthropic','claude-haiku-5-5','2026-12-05-reviewed','rss-context-v2',null);exception when insufficient_privilege then return;end;raise exception 'Worker called unguarded financial core';end$$;
+select pg_temp.ref_assert(public.llm_reserve_quality_deadline('82000000-0000-4000-8000-000000000001','anthropic','claude-haiku-5-5','2026-12-05-reviewed','rss-context-v2',null,(select proof from ref_saved),clock_timestamp()+interval'55 seconds')is not null,'Valid reference admission failed');
 reset role;
 select pg_temp.ref_assert((select tag_reference=(select proof from ref_saved)and maximum_micro=504000 from public.llm_reservations where article_id='82000000-0000-4000-8000-000000000001'),'Reference or original max charge not pinned');
 insert into public.llm_reservations(article_id,wat_day,provider,model,pricing_version,maximum_micro,state)
