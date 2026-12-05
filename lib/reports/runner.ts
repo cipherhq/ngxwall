@@ -63,9 +63,9 @@ export async function runForecastJob(trigger:'manual'|'scheduled'='scheduled',re
  const signalEvidence=[...(freshQuote&&priceSource?[priceSource.id]:[]),...s.evidence.filter(e=>e.eligible&&ids.has(e.articleId)).map(e=>e.articleId)].sort();
  const priceParts=['Momentum','Volume','Liquidity'].map(name=>s.components?.find(c=>c.name===name)?.value);
  const priceScore=priceParts.every((v):v is number=>typeof v==='number'&&Number.isFinite(v))?Math.round(priceParts.reduce((sum,v)=>sum+v,0)/60*100):null;
- const complete=freshQuote&&priceSource!==null&&s.score!==null&&priceScore!==null&&s.volume!==null&&s.volume>0&&[0,1,3,4].every(i=>s.checklist[i]?.status==='pass');
- const positionContext=complete?positions.filter(p=>p.symbol===s.symbol):[];
- const allowedActions:string[]=complete&&priceScore!==null&&priceScore>=(signals.signalThresholds?.minScore??60)&&s.levels!==null?['buyNow']:[];
+ const priceReady=freshQuote&&priceSource!==null&&priceScore!==null&&s.volume!==null&&s.volume>0&&[0,3].every(i=>s.checklist[i]?.status==='pass');
+ const positionContext=priceReady?positions.filter(p=>p.symbol===s.symbol):[];
+ const allowedActions:string[]=priceReady&&s.score!==null&&s.checklist[1]?.status==='pass'&&s.checklist[4]?.status==='pass'&&priceScore!==null&&priceScore>=(signals.signalThresholds?.minScore??60)&&s.levels!==null?['buyNow']:[];
  if(positionContext.some(p=>p.action==='sellWatch'))allowedActions.push('sellWatch');else if(positionContext.some(p=>p.action==='trim'))allowedActions.push('trim');else if(positionContext.some(p=>p.action==='hold'))allowedActions.push('hold');
  const quote=priceBySymbol.get(s.symbol);
  return {symbol:s.symbol,eligible:allowedActions.length>0&&freshQuote,evidence:signalEvidence,score:freshQuote?priceScore:null,levels:freshQuote?s.levels:null,tradeDate:s.tradeDate,price:freshQuote?s.price:null,changePct:freshQuote&&quote?.changePctSource==='official'?quote.changePct:null,policyVersion:s.policyVersion,allowedActions:freshQuote?allowedActions:[],positionContext:freshQuote?positionContext:[]};

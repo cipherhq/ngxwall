@@ -29,7 +29,9 @@ begin
   where p.market='NGX' and p.currency='NGN' and p.symbol=p_symbol and p.trade_date=p_date and p.close>0 and p.volume>0 and p.imported_at<=p_cutoff and v.verified_at<=p_cutoff
     and v.row_count=(select count(*) from public.market_eod_prices all_prices where all_prices.market='NGX' and all_prices.currency='NGN' and all_prices.trade_date=v.trade_date);
   if current_close is null then return null;end if;
-  result:=round((least(1,greatest(0,((current_close/old_close-1)*100+20)/40))*37.5+least(1,greatest(0,current_volume/avg_volume/2))*15+least(1,greatest(0,avg_value/100000000))*7.5)/60*100);
+  -- Match the application's binary floating-point operations and Math.round
+  -- for nonnegative scores, including values immediately below a half.
+  result:=floor((least(1::float8,greatest(0::float8,((current_close::float8-old_close::float8)/old_close::float8*100+20)/40))*37.5::float8+least(1::float8,greatest(0::float8,current_volume::float8/avg_volume::float8/2))*15::float8+least(1::float8,greatest(0::float8,avg_value::float8/100000000))*7.5::float8)/60*100+0.5);
   return result::integer;
 end $$;
 revoke all on function public.forecast_verified_price_score(text,date,timestamptz) from public,anon,authenticated,service_role,ai_proposer,auto_approver;

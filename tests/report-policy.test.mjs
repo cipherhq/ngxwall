@@ -30,6 +30,10 @@ test('latest due session cutoff changes at NGX close in WAT',async()=>{
  assert.equal(reportDueThrough(new Date('2026-12-07T15:00:00Z')),'2026-12-07');
  assert.equal(reportDueThrough(new Date('invalid')),null);
 });
+test('price component half-boundary follows the application score rounding',()=>{
+ const score=(37.5+(8000/200000/2)*15+(20000000/100000000)*7.5)/60*100;
+ assert.equal(Math.round(score),65);
+});
 test('fingerprints ignore read time and materiality includes cited macro news without issuer signals',()=>{
  const a=snapshot(),b={...snapshot(),cutoff:'2026-11-30T12:00:00Z'};assert.equal(fingerprint(a),fingerprint(b));assert.equal(material(b,a),false);assert.equal(material(a,null),true);
  assert.equal(material({...a,sources:[...a.sources,{...source,id:'new-macro'}]},a),true);assert.equal(material({...a,gaps:[]},a),true);
