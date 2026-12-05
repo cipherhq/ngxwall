@@ -1,6 +1,7 @@
 -- Run only against a fully migrated, disposable local database.
 -- Exercise the actual historical importer and paper execution functions.
 begin;
+do $$begin if current_database() not like '%disposable%' then raise exception 'Disposable database required'; end if; end$$;
 set local session_replication_role = replica;
 insert into auth.users(id,email) values ('ab000000-0000-4000-8000-000000000001','late-paper@synthetic.test');
 insert into public.app_allowlist(user_id,email,role,status) values ('ab000000-0000-4000-8000-000000000001','late-paper@synthetic.test','owner','active');

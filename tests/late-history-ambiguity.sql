@@ -1,6 +1,7 @@
 -- Run only after late-history-fixture.sql, the actual publication validator,
 -- and the late-recovery migration in a disposable local database.
 begin;
+do $$begin if current_database() not like '%disposable%' then raise exception 'Disposable database required'; end if; end$$;
 do $$
 declare today date := (clock_timestamp() at time zone 'Africa/Lagos')::date;
   older date; newer date; old_item jsonb; new_item jsonb; body text; digest text;
