@@ -7,7 +7,7 @@ export async function historyOwnerProgress():Promise<HistoryProgress> {
  const db=adminClient();
  const [run,targets,collection]=await Promise.all([
   db.from('market_history_run').select('id').maybeSingle(),
-  db.from('market_history_targets').select('status,due_at,expires_at').order('trade_date'),
+  db.from('market_history_targets').select('status,due_at,expires_at').not('run_id','is',null).order('trade_date'),
   db.from('market_feature_flags').select('enabled').eq('name','ngx_collection_enabled').maybeSingle(),
  ]);
  if(run.error || targets.error || collection.error || !run.data || !collection.data || !targets.data) throw new Error('History progress unavailable');

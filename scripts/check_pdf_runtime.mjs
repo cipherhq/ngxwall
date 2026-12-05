@@ -136,7 +136,7 @@ try{
  await new Promise(resolve=>{if(nbsServer.exitCode!==null)return resolve();nbsServer.once('exit',resolve);setTimeout(()=>{nbsServer.kill('SIGKILL');resolve();},3000).unref();});
 }
 const sharedAdapter=ts.transpileModule(readFileSync(path.join(root,'lib/market/official-document.ts'),'utf8').replace("import 'server-only';",''),{compilerOptions:{module:ts.ModuleKind.ES2022,target:ts.ScriptTarget.ES2022}}).outputText;
-const traceRoutes=['ngx-eod','ngx-eod/manual','ngx-history','ngx-history/owner','ngx-history/recovery','fundamentals/primary','stage5'].map(route=>({route,trace:path.join(root,'.next/server/app/api/internal',route,'route.js.nft.json')}));
+const traceRoutes=['ngx-eod','ngx-eod/manual','ngx-late-history','ngx-history','ngx-history/owner','ngx-history/recovery','fundamentals/primary','stage5'].map(route=>({route,trace:path.join(root,'.next/server/app/api/internal',route,'route.js.nft.json')}));
 traceRoutes.push({route:'market-setup recovery action',trace:path.join(root,'.next/server/app/(protected)/market-setup/page.js.nft.json')});
 traceRoutes.push({route:'market-import cached sector action',trace:path.join(root,'.next/server/app/(protected)/market-import/page.js.nft.json')});
 for (const {route,trace} of traceRoutes) {
