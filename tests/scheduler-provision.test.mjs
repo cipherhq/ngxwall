@@ -11,7 +11,7 @@ test('existing Vercel cron entries reach six approved publication slots; legacy 
     ['0 16 * * *', '2026-11-27T16:00:00Z', '17:00'],
     ['0 17-20 * * *', '2026-11-27T17:00:00Z', '18:00'],
   ];
-  assert.deepEqual(config.crons, [{path:'/api/internal/ngx-eod',schedule:'0,5,10,15 15 2 12 *'},{path:'/api/internal/ngx-eod',schedule:'37,52 15 * * *'},{path:'/api/internal/ngx-eod',schedule:'7,22,37,52 16-19 * * *'},{path:'/api/internal/ngx-eod',schedule:'7,22 20 * * *'},...expected.map(([schedule]) => ({ path: '/api/internal/ngx-eod', schedule })), {path:'/api/internal/news',schedule:'*/30 * * * *'}, {path:'/api/internal/news/tag',schedule:'15,45 * * * *'}, {path:'/api/internal/stage5',schedule:'*/15 * * * *'}, {path:'/api/internal/stage5',schedule:'2 17 * * *'},{path:'/api/internal/ngx-eod',schedule:'*/5 6-14 2 12 *'}]);
+  assert.deepEqual(config.crons, [{path:'/api/internal/ngx-eod',schedule:'0,5,10,15 15 2 12 *'},{path:'/api/internal/ngx-late-history',schedule:'37,52 15 * * *'},{path:'/api/internal/ngx-late-history',schedule:'7,22,37,52 16-19 * * *'},{path:'/api/internal/ngx-late-history',schedule:'7,22 20 * * *'},...expected.map(([schedule]) => ({ path: '/api/internal/ngx-eod', schedule })), {path:'/api/internal/news',schedule:'*/30 * * * *'}, {path:'/api/internal/news/tag',schedule:'5,15,35,45 * * * *'}, {path:'/api/internal/stage5',schedule:'*/15 * * * *'}, {path:'/api/internal/stage5',schedule:'2 17 * * *'},{path:'/api/internal/ngx-eod',schedule:'*/5 6-14 2 12 *'}]);
   for (const [, instant, slot] of expected) {
     assert.deepEqual(eodSlot(new Date(instant), true), { date: '2026-11-27', slot });
     assert.equal(eodSlot(new Date(instant), false), null);
@@ -42,6 +42,7 @@ test('only explicitly registered scheduler GET routes use the Vercel secret', as
   const route = await readFile(new URL('../app/api/internal/ngx-eod/route.ts', import.meta.url), 'utf8');
   assert.match(proxy, /request\.method === 'GET' \?/); assert.match(proxy, /'\/api\/internal\/ngx-eod': 'service:ngx-eod'/); assert.match(proxy, /'\/api\/internal\/news': 'service:news'/); assert.match(proxy, /'\/api\/internal\/news\/tag': 'service:news-tag'/);
   assert.match(proxy, /'\/api\/internal\/stage5': 'service:stage5'/);
+  assert.match(proxy, /'\/api\/internal\/ngx-late-history': 'service:ngx-late-history'/);
   assert.match(proxy, /isSchedulerAuthorized\(request\.headers\.get\('authorization'\), process\.env\.CRON_SECRET\)/);
   assert.match(route, /export async function GET\(request:NextRequest\)/);
   assert.match(route, /isSchedulerAuthorized\(request\.headers\.get\('authorization'\),process\.env\.CRON_SECRET\)/);

@@ -3,9 +3,9 @@
   "ignoreCommand": "node scripts/vercel-ignore-build.mjs",
   "crons": [
     {"path":"/api/internal/ngx-eod","schedule":"0,5,10,15 15 2 12 *"},
-    {"path":"/api/internal/ngx-eod","schedule":"37,52 15 * * *"},
-    {"path":"/api/internal/ngx-eod","schedule":"7,22,37,52 16-19 * * *"},
-    {"path":"/api/internal/ngx-eod","schedule":"7,22 20 * * *"},
+    {"path":"/api/internal/ngx-late-history","schedule":"37,52 15 * * *"},
+    {"path":"/api/internal/ngx-late-history","schedule":"7,22,37,52 16-19 * * *"},
+    {"path":"/api/internal/ngx-late-history","schedule":"7,22 20 * * *"},
     {
       "path": "/api/internal/ngx-eod",
       "schedule": "30 15 * * *"
@@ -24,7 +24,7 @@
     },
     {
       "path": "/api/internal/news/tag",
-      "schedule": "15,45 * * * *"
+      "schedule": "5,15,35,45 * * * *"
     },
     {
       "path": "/api/internal/stage5",
