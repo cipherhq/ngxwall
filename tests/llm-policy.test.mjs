@@ -7,7 +7,7 @@ const symbols=new Set(['ALPHA']),sectors=new Set(['Banking']);
 test('pricing requires exact verified snapshot, provider configuration and review window',()=>{
  assert.equal(config({},now),null);assert.equal(config({LLM_PROVIDER:'openai',LLM_TAGGING_MODEL:model},now),null);
  assert.ok(config({LLM_PROVIDER:'openai',LLM_TAGGING_MODEL:model,OPENAI_API_KEY:'mock'},now));
- assert.equal(pricing('openai','unknown',now),null);assert.equal(pricing('openai',model,new Date('2026-12-06T00:00:00Z')),null);
+ assert.equal(pricing('openai','unknown',now),null);assert.ok(pricing('openai',model,new Date('2026-12-06T00:00:00Z')));assert.equal(pricing('openai',model,new Date('2027-01-05T00:00:00Z')),null);
  assert.equal(pricing('anthropic','claude-haiku-4-5-20251001',now).output,5000000);
 });
 test('costs use exact integer microUSD, ceiling fractions and measured cached tokens',()=>{
@@ -39,6 +39,6 @@ test('Claude 5.5 tiered pricing and configured report model fail closed',()=>{
  assert.ok(config(env,now));assert.equal(config({...env,LLM_REPORT_MODEL:'unknown'},now),null);
  assert.equal(config({...env,LLM_TAGGING_MODEL:'claude-haiku-5-5-latest'},now),null);
  assert.equal(config({...env,LLM_PROVIDER:'openai'},now),null);
- assert.equal(config(env,new Date('2026-12-06T00:00:00Z')),null);
+ assert.ok(config(env,new Date('2026-12-06T00:00:00Z')));assert.equal(config(env,new Date('2027-01-05T00:00:00Z')),null);
  assert.throws(()=>costMicro(h,1000001,1));assert.throws(()=>costMicro(s,1,1601));
 });
