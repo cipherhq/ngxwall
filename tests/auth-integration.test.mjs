@@ -19,6 +19,25 @@ function loadModule(path, dependencies) {
   return exports;
 }
 
+test('Google sign-in asks the user to select an account and retains the private callback', async () => {
+  let request;
+  const route = loadModule('app/auth/signin/route.ts', {
+    'next/server': { NextResponse: { redirect: (url, status) => ({ url: String(url), status }) } },
+    '@/lib/auth/supabase': {
+      appOrigin: () => 'https://ngxwall.vercel.app',
+      authClient: async () => ({ auth: { signInWithOAuth: async input => {
+        request = input;
+        return { data: { url: 'https://accounts.google.com/example' }, error: null };
+      } } }),
+    },
+  });
+  const response = await route.POST();
+  assert.equal(request.provider, 'google');
+  assert.equal(request.options.redirectTo, 'https://ngxwall.vercel.app/auth/callback');
+  assert.equal(request.options.queryParams.prompt, 'select_account');
+  assert.equal(response.status, 303);
+});
+
 function fixture({ allowed = true, role = 'owner', googleSub = 'google-123', linkedSub = 'google-123', emailVerified = true, oauth = true, googleOnly = true, disableSignup = true, createError = false, failTable = '', failPermitDelete = false, failUserDelete = false, replacePermitBeforeCleanup = false, activationAmbiguous = false, permitLookupError = false, alertThrows = false } = {}) {
   const userId = '11111111-1111-4111-8111-111111111111';
   const sessionId = '22222222-2222-4222-8222-222222222222';
