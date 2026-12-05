@@ -35,7 +35,7 @@ export async function runForecastJob(trigger:'manual'|'scheduled'='scheduled',re
  db.from('forecast_reports').select('snapshot').order('created_at',{ascending:false}).limit(1),
  readSharedReportPositionsForJob(),
  db.from('strategy_rule_versions').select('revision').eq('scope','house').is('user_id',null).lte('created_at',now.toISOString()).order('revision',{ascending:false}).limit(1),
- db.from('market_verified_sessions').select('trade_date').lte('trade_date',watDate(now)).lte('verified_at',now.toISOString()).order('trade_date',{ascending:false}).limit(1),
+ db.from('market_verified_sessions').select('trade_date,source_url,verified_at').lte('trade_date',watDate(now)).lte('verified_at',now.toISOString()).order('trade_date',{ascending:false}).limit(1),
  ]);
  if(!articles||sources.error||previous.error||house.error||verified.error)throw Error('Report evidence unavailable');
  // The view is lifetime-wide. Restrict every complete page/count to the bounded
@@ -48,23 +48,26 @@ export async function runForecastJob(trigger:'manual'|'scheduled'='scheduled',re
  }
 
  const byArticle=new Map(tags.map(t=>[t.article_id,t])),bySource=new Map((sources.data??[]).map(s=>[s.id,s.name]));
- const evidence:ReportSource[]=articles.flatMap(a=>{const t=byArticle.get(a.id),url=safeEvidenceUrl(a.url),sourceName=bySource.get(a.source_id);return t&&Number.isInteger(t.impact)&&t.impact>=1&&url&&sourceName?[{id:a.id,headline:a.headline,summary:t.summary,url,sourceName,publishedAt:a.published_at,impact:t.impact}]:[];}).slice(0,24).sort((a,b)=>a.id.localeCompare(b.id));
+ const session=verified.data?.[0];
+ const priceSource:ReportSource|null=session?{id:`ngx-eod:${session.trade_date}`,headline:`NGX daily summary ${session.trade_date}`,summary:'Verified NGX end-of-day closing prices and trading volume.',url:session.source_url,sourceName:'Nigerian Exchange',publishedAt:session.verified_at,impact:1}:null;
+ const newsEvidence:ReportSource[]=articles.flatMap(a=>{const t=byArticle.get(a.id),url=safeEvidenceUrl(a.url),sourceName=bySource.get(a.source_id);return t&&Number.isInteger(t.impact)&&t.impact>=1&&url&&sourceName?[{id:a.id,headline:a.headline,summary:t.summary,url,sourceName,publishedAt:a.published_at,impact:t.impact}]:[];}).slice(0,priceSource?23:24);
+ const evidence=[...newsEvidence,...(priceSource?[priceSource]:[])].sort((a,b)=>a.id.localeCompare(b.id));
  const ids=new Set(evidence.map(e=>e.id));
  const priceBySymbol=new Map(signals.market.prices.map(p=>[p.symbol,p]));
  const scored=[...signals.signals].sort((a,b)=>(b.score??-1)-(a.score??-1)||a.symbol.localeCompare(b.symbol));
  const movers=signals.market.prices.filter(p=>!p.stale&&p.tradeDate===verified.data?.[0]?.trade_date&&p.changePctSource==='official'&&p.changePct!==null).sort((a,b)=>Math.abs(b.changePct??0)-Math.abs(a.changePct??0)||a.symbol.localeCompare(b.symbol)).slice(0,10).map(p=>({symbol:p.symbol,tradeDate:p.tradeDate,price:p.price,changePct:p.changePct}));
  const snapshot:ReportSnapshot={cutoff:now.toISOString(),sources:evidence,movers,signals:scored.slice(0,20).map(s=>{
- const signalEvidence=s.evidence.filter(e=>e.eligible&&ids.has(e.articleId)).map(e=>e.articleId).sort();
- const complete=!s.stale&&s.score!==null&&s.fundamental!==null&&s.volume!==null&&s.volume>0&&[0,2,3].every(i=>s.checklist[i]?.status==='pass')&&signalEvidence.length>=2;
+ const freshQuote=s.stale===false&&s.tradeDate===session?.trade_date;
+ const signalEvidence=[...(freshQuote&&priceSource?[priceSource.id]:[]),...s.evidence.filter(e=>e.eligible&&ids.has(e.articleId)).map(e=>e.articleId)].sort();
+ const complete=freshQuote&&priceSource!==null&&s.score!==null&&s.volume!==null&&s.volume>0&&[0,1,3,4].every(i=>s.checklist[i]?.status==='pass');
  const positionContext=complete?positions.filter(p=>p.symbol===s.symbol):[];
- const allowedActions:string[]=complete&&s.score!==null&&s.score>=70&&s.levels!==null&&s.checklist.slice(0,5).every(c=>c.status==='pass')?['buyNow']:[];
+ const allowedActions:string[]=complete&&s.score!==null&&s.score>=(signals.signalThresholds?.minScore??60)&&s.levels!==null?['buyNow']:[];
  if(positionContext.some(p=>p.action==='sellWatch'))allowedActions.push('sellWatch');else if(positionContext.some(p=>p.action==='trim'))allowedActions.push('trim');else if(positionContext.some(p=>p.action==='hold'))allowedActions.push('hold');
  const quote=priceBySymbol.get(s.symbol);
- const freshQuote=s.stale===false&&s.tradeDate===verified.data?.[0]?.trade_date;
  return {symbol:s.symbol,eligible:allowedActions.length>0&&freshQuote,evidence:signalEvidence,score:s.score,levels:freshQuote?s.levels:null,tradeDate:s.tradeDate,price:freshQuote?s.price:null,changePct:freshQuote&&quote?.changePctSource==='official'?quote.changePct:null,policyVersion:s.policyVersion,allowedActions:freshQuote?allowedActions:[],positionContext:freshQuote?positionContext:[]};
- }).sort((a,b)=>a.symbol.localeCompare(b.symbol)),knownSymbols:signals.market.prices.map(p=>p.symbol).sort(),gaps:signals.unavailable?['Stored signal inputs are unavailable.']:signals.signals.some(s=>s.score!==null)?[]:['Complete verified stock signal inputs are unavailable.'],houseRevision:house.data?.[0]?.revision??0};
+ }).sort((a,b)=>a.symbol.localeCompare(b.symbol)),knownSymbols:signals.market.prices.map(p=>p.symbol).sort(),gaps:[...(signals.unavailable?['Stored signal inputs are unavailable.']:signals.signals.some(s=>s.score!==null)?[]:['Complete verified stock signal inputs are unavailable.']),...(signals.signals.length===0||signals.signals.some(s=>s.fundamental===null)?['Company financial evidence is incomplete for long-term investment research.']:[])],houseRevision:house.data?.[0]?.revision??0};
  if(trigger==='manual'&&!material(snapshot,(previous.data?.[0]?.snapshot??null) as ReportSnapshot|null)){await status('Skipped: stored inputs are unchanged or not material.');return {status:'skipped',count:0};}
- if(evidence.length===0){await status('Material data gap: no validated cited news is available; stock actions remain unavailable.');return {status:'unavailable',count:0};}
+ if(evidence.length===0){await status('Material data gap: no verified price or cited news source is available; stock actions remain unavailable.');return {status:'unavailable',count:0};}
  const prompt=makeReportPrompt(snapshot),maximum=costMicro(setup.price,100000,MAX_REPORT_OUTPUT_TOKENS,0,MAX_REPORT_OUTPUT_TOKENS);
  if(!Number.isFinite(deadlineAt)||deadlineAt-Date.now()<48000)throw Error('Insufficient request runtime');
  try{await countReportInput(setup.provider,{...setup,...prompt,deadlineAt,requestId:'forecast-preflight',maxOutputTokens:MAX_REPORT_OUTPUT_TOKENS});}
