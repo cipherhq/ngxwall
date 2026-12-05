@@ -11,7 +11,7 @@ test('existing Vercel cron entries reach six approved publication slots; legacy 
     ['0 16 * * *', '2026-11-27T16:00:00Z', '17:00'],
     ['0 17-20 * * *', '2026-11-27T17:00:00Z', '18:00'],
   ];
-  assert.deepEqual(config.crons, [{path:'/api/internal/ngx-eod',schedule:'0,5,10,15 15 2 12 *'},...expected.map(([schedule]) => ({ path: '/api/internal/ngx-eod', schedule })), {path:'/api/internal/news',schedule:'*/30 * * * *'}, {path:'/api/internal/news/tag',schedule:'15,45 * * * *'}, {path:'/api/internal/stage5',schedule:'*/15 * * * *'}, {path:'/api/internal/stage5',schedule:'2 17 * * *'},{path:'/api/internal/ngx-eod',schedule:'*/5 6-14 2 12 *'}]);
+  assert.deepEqual(config.crons, [{path:'/api/internal/ngx-eod',schedule:'0,5,10,15 15 2 12 *'},...expected.map(([schedule]) => ({ path: '/api/internal/ngx-eod', schedule })), {path:'/api/internal/news',schedule:'*/30 * * * *'}, {path:'/api/internal/news/tag',schedule:'5,15,35,45 * * * *'}, {path:'/api/internal/stage5',schedule:'*/15 * * * *'}, {path:'/api/internal/stage5',schedule:'2 17 * * *'},{path:'/api/internal/ngx-eod',schedule:'*/5 6-14 2 12 *'}]);
   for (const [, instant, slot] of expected) {
     assert.deepEqual(eodSlot(new Date(instant), true), { date: '2026-11-27', slot });
     assert.equal(eodSlot(new Date(instant), false), null);
