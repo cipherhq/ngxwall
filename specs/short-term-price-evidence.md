@@ -7,3 +7,5 @@ The owner wants short- and long-term research, with AI reasoning from evidence a
 - State the gap when company financial evidence is missing. Complete long-term financial sourcing and analysis require a separate change.
 - Preserve the shape and validation of existing stored reports. Independently validate source and numeric facts at reservation and claim validation.
 - Test qualifying and below-threshold signals, forged or absent citations, frozen level calculations, missing fundamentals, report publication, existing reports and permissions in disposable data.
+
+The current draft independently recomputes a price-only score and requires it to pass the threshold. This can exclude an idea whose full score qualifies because of corroborated news, contrary to the existing news-bonus policy. Do not merge until full-score provenance preserves that policy or the owner explicitly changes it. Price-only text is constrained to verified templates; more substantive AI reasoning requires separately verified evidence.

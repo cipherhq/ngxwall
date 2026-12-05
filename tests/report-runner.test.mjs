@@ -63,7 +63,7 @@ test('forecast freezes top twenty scores and separately verified top movers',asy
 
 test('fresh qualifying price-only signal cites verified NGX evidence while missing financials stay visible',async()=>{
  const {s,m,tables}=fixture();tables.news_articles=[];
- const signal={symbol:'ALPHA',stale:false,score:65,fundamental:null,volume:100,checklist:[{status:'pass'},{status:'pass'},{status:'unknown'},{status:'pass'},{status:'pass'}],evidence:[],levels:{entry:100,stop:90,target1:115,target2:130,rulesRevision:0},tradeDate:'2026-11-29',price:100,policyVersion:'test'};
+ const signal={symbol:'ALPHA',stale:false,score:78,components:[{name:'Momentum',value:37.5},{name:'Volume',value:7.5},{name:'Liquidity',value:1.5}],fundamental:null,volume:100,checklist:[{status:'pass'},{status:'pass'},{status:'unknown'},{status:'pass'},{status:'pass'}],evidence:[],levels:{entry:100,stop:90,target1:115,target2:130,rulesRevision:0},tradeDate:'2026-11-29',price:100,policyVersion:'test'};
  s.signalResult={signals:[signal],signalThresholds:{minScore:60,minCoverage:80},unavailable:false,market:{enabled:true,prices:[{symbol:'ALPHA',price:100,tradeDate:signal.tradeDate,stale:false,changePct:null}]}};
  await m.runForecastJob();const snapshot=s.calls.find(c=>c.name==='forecast_reserve').args.p_snapshot;
  assert.deepEqual(Array.from(snapshot.signals[0].allowedActions),['buyNow']);assert.deepEqual(Array.from(snapshot.signals[0].evidence),['ngx-eod:2026-11-29']);assert.equal(snapshot.sources[0].sourceName,'Nigerian Exchange');assert.ok(snapshot.gaps.some(x=>x.includes('financial evidence')));

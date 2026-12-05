@@ -1,4 +1,40 @@
 -- Exact-date verified NGX summaries are first-class report evidence.
+-- Compute the price-only score from the same 20-session verified history used
+-- by the application; reject incomplete calendars, thin history and liquidity.
+create or replace function public.forecast_due_session(p_cutoff timestamptz) returns date
+language sql stable set search_path='' as $$
+  select max(calendar_date) from public.market_calendar
+  where market='NGX' and is_trading_day and calendar_date<=case
+    when (p_cutoff at time zone 'Africa/Lagos')::time>=time '16:00' then (p_cutoff at time zone 'Africa/Lagos')::date
+    else (p_cutoff at time zone 'Africa/Lagos')::date-1 end;
+$$;
+revoke all on function public.forecast_due_session(timestamptz) from public,anon,authenticated,service_role,ai_proposer,auto_approver;
+
+create or replace function public.forecast_verified_price_score(p_symbol text,p_date date,p_cutoff timestamptz)
+returns integer language plpgsql stable set search_path='' as $$
+declare first_day date; sessions integer; observations integer; avg_volume numeric; avg_value numeric; old_close numeric; current_close numeric; current_volume numeric; result numeric;
+begin
+  with days as materialized (
+    select calendar_date from public.market_calendar where market='NGX' and is_trading_day and calendar_date<p_date and calendar_date>=p_date-32 order by calendar_date desc limit 20
+  ), observed as (
+    select d.calendar_date,p.close,p.volume from days d
+    join public.market_verified_sessions v on v.trade_date=d.calendar_date and v.verified_at<=p_cutoff
+    join public.market_eod_prices p on p.market='NGX' and p.currency='NGN' and p.trade_date=d.calendar_date and p.symbol=p_symbol and p.imported_at<=p_cutoff and p.close>0 and p.volume>=0
+    where v.row_count=(select count(*) from public.market_eod_prices all_prices where all_prices.market='NGX' and all_prices.currency='NGN' and all_prices.trade_date=v.trade_date)
+  )
+  select (select min(calendar_date) from days),(select count(*) from days),count(*),avg(volume),trunc(avg(close*volume)*10000)/10000,(array_agg(close order by calendar_date))[1]
+  into first_day,sessions,observations,avg_volume,avg_value,old_close from observed;
+  if sessions<>20 or observations<15 or first_day is null or (select count(*) from public.market_calendar where market='NGX' and calendar_date between first_day and p_date-1)<>p_date-first_day or avg_volume is null or avg_volume<=0 or avg_value<10000000 then return null;end if;
+  select p.close,p.volume into current_close,current_volume from public.market_eod_prices p join public.market_verified_sessions v on v.trade_date=p.trade_date
+  where p.market='NGX' and p.currency='NGN' and p.symbol=p_symbol and p.trade_date=p_date and p.close>0 and p.volume>0 and p.imported_at<=p_cutoff and v.verified_at<=p_cutoff
+    and v.row_count=(select count(*) from public.market_eod_prices all_prices where all_prices.market='NGX' and all_prices.currency='NGN' and all_prices.trade_date=v.trade_date);
+  if current_close is null then return null;end if;
+  result:=round((least(1,greatest(0,((current_close/old_close-1)*100+20)/40))*37.5+least(1,greatest(0,current_volume/avg_volume/2))*15+least(1,greatest(0,avg_value/100000000))*7.5)/60*100);
+  return result::integer;
+end $$;
+revoke all on function public.forecast_verified_price_score(text,date,timestamptz) from public,anon,authenticated,service_role,ai_proposer,auto_approver;
+
+
 CREATE OR REPLACE FUNCTION public.forecast_reserve(p_fingerprint text, p_window text, p_snapshot jsonb, p_provider text, p_model text, p_version text)
  RETURNS uuid
  LANGUAGE plpgsql
@@ -24,6 +60,7 @@ begin
  if jsonb_typeof(p_snapshot->'movers') is distinct from 'array' or jsonb_array_length(p_snapshot->'movers')>10 or (select count(*) from jsonb_array_elements(p_snapshot->'movers'))<>(select count(distinct value->>'symbol') from jsonb_array_elements(p_snapshot->'movers')) then raise exception 'Invalid mover bounds';end if;
  for mover in select value from jsonb_array_elements(p_snapshot->'movers') loop
   if jsonb_typeof(mover) is distinct from 'object' or (select count(*) from jsonb_object_keys(mover))<>4 or mover-array['symbol','tradeDate','price','changePct']<>'{}'::jsonb or not p_snapshot->'knownSymbols' @> jsonb_build_array(mover->'symbol') or jsonb_typeof(mover->'tradeDate') is distinct from 'string' or jsonb_typeof(mover->'price') is distinct from 'number' or jsonb_typeof(mover->'changePct') is distinct from 'number' or (mover->>'tradeDate')::date>(cutoff at time zone 'Africa/Lagos')::date or (cutoff at time zone 'Africa/Lagos')::date-(mover->>'tradeDate')::date>32 or not exists(select 1 from public.market_eod_prices px join public.market_verified_sessions vs on vs.trade_date=px.trade_date join public.market_calendar c on c.market=px.market and c.calendar_date=px.trade_date and c.is_trading_day where px.market='NGX' and px.currency='NGN' and px.symbol=mover->>'symbol' and px.trade_date=(mover->>'tradeDate')::date and px.close=(mover->>'price')::numeric and px.change_pct=(mover->>'changePct')::numeric and px.imported_at<=cutoff and vs.verified_at<=cutoff) or exists(select 1 from public.market_verified_sessions vs where vs.trade_date>(mover->>'tradeDate')::date and vs.trade_date<=(cutoff at time zone 'Africa/Lagos')::date and vs.verified_at<=cutoff) or exists(select 1 from generate_series((mover->>'tradeDate')::date+1,(cutoff at time zone 'Africa/Lagos')::date,interval '1 day') as calendar_day(d) left join public.market_calendar c on c.market='NGX' and c.calendar_date=calendar_day.d::date where c.calendar_date is null) or (select count(*) from public.market_calendar where market='NGX' and is_trading_day and calendar_date>(mover->>'tradeDate')::date and calendar_date<=(cutoff at time zone 'Africa/Lagos')::date)>1 then raise exception 'Unverified mover';end if;
+  if (mover->>'tradeDate')::date is distinct from public.forecast_due_session(cutoff) then raise exception 'Unverified mover';end if;
  end loop;
  for source in select value from jsonb_array_elements(p_snapshot->'sources') loop
   if jsonb_typeof(source)<>'object' or (select count(*) from jsonb_object_keys(source))<>7 or source-array['id','headline','summary','url','sourceName','publishedAt','impact']<>'{}'::jsonb or not exists(
@@ -58,7 +95,12 @@ begin
    if (sig->'levels'->>'entry')::numeric<>(sig->>'price')::numeric or (sig->'levels'->>'rulesRevision')::integer<>(p_snapshot->>'houseRevision')::integer or (sig->'levels'->>'stop')::numeric<>trunc((sig->>'price')::numeric*(1-(house->>'stopPct')::numeric/100),4) or (sig->'levels'->>'target1')::numeric<>trunc((sig->>'price')::numeric*(1+(house->>'target1Pct')::numeric/100),4) or (sig->'levels'->>'target2')::numeric<>trunc((sig->>'price')::numeric*(1+(house->>'target2Pct')::numeric/100),4) then raise exception 'Unsupported frozen numerical level';end if;
   end if;
   if (sig->>'eligible')::boolean is distinct from (jsonb_array_length(sig->'allowedActions')>0) then raise exception 'Invalid action eligibility';end if;
+  if (sig->>'eligible')::boolean and (
+    (select count(*) from public.market_calendar where market='NGX' and calendar_date between (sig->>'tradeDate')::date and (cutoff at time zone 'Africa/Lagos')::date)<>(cutoff at time zone 'Africa/Lagos')::date-(sig->>'tradeDate')::date+1
+    or (sig->>'tradeDate')::date is distinct from public.forecast_due_session(cutoff)
+  ) then raise exception 'Stale snapshot';end if;
   if (sig->>'eligible')::boolean and (jsonb_typeof(sig->'score') is distinct from 'number' or jsonb_typeof(sig->'price') is distinct from 'number' or not sig->'evidence' @> jsonb_build_array('ngx-eod:'||(sig->>'tradeDate'))) then raise exception 'Incomplete action evidence';end if;
+  if (sig->>'eligible')::boolean and public.forecast_verified_price_score(sig->>'symbol',(sig->>'tradeDate')::date,cutoff) is distinct from (sig->>'score')::integer then raise exception 'Unverified signal score';end if;
   if exists(select 1 from jsonb_array_elements(sig->'evidence') e where jsonb_typeof(e)<>'string' or not exists(select 1 from jsonb_array_elements(p_snapshot->'sources') src where src->'id'=e)) then raise exception 'Unknown signal evidence';end if;
   for action in select value from jsonb_array_elements(sig->'allowedActions') loop
    if jsonb_typeof(action)<>'string' or action#>>'{}' not in ('buyNow','trim','sellWatch','hold') then raise exception 'Unsupported action';end if;
@@ -116,6 +158,14 @@ begin
      where s->>'symbol'=row->>'symbol' and s->'evidence' @> jsonb_build_array('ngx-eod:'||(s->>'tradeDate'))
        and not row->'evidence' @> jsonb_build_array('ngx-eod:'||(s->>'tradeDate'))
    ) then return false;end if;
+   -- A market-price document cannot substantiate arbitrary qualitative claims.
+   if exists(select 1 from jsonb_array_elements(row->'evidence') e where e#>>'{}' like 'ngx-eod:%')
+     and row->>'text' is distinct from (case section
+       when 'buyNow' then (row->>'symbol')||' has a short-term price signal.'
+       when 'trim' then (row->>'symbol')||' is flagged for trimming.'
+       when 'sellWatch' then (row->>'symbol')||' is on sell watch.'
+       when 'hold' then (row->>'symbol')||' is on hold watch.'
+       else 'Verified NGX prices are available.' end) then return false;end if;
    for citation in select value from jsonb_array_elements(row->'evidence') loop
     if jsonb_typeof(citation)<>'string' or not exists(select 1 from jsonb_array_elements(p_snapshot->'sources') s where s->>'id'=citation#>>'{}') then return false;end if;
     if section in ('buyNow','trim','sellWatch','hold') and not exists(select 1 from jsonb_array_elements(p_snapshot->'signals') s where s->>'symbol'=row->>'symbol' and s->'eligible'='true'::jsonb and s->'allowedActions' @> jsonb_build_array(section) and s->'evidence' @> jsonb_build_array(citation)) then return false;end if;

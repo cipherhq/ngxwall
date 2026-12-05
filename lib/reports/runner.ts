@@ -10,10 +10,10 @@ import {safeEvidenceUrl} from '@/lib/signals/policy.mjs';
 import {watDate} from '@/lib/market/validation.mjs';
 import {reportConfig,costMicro,MAX_REPORT_OUTPUT_TOKENS,PRICING_VERSION} from '@/lib/llm/policy.mjs';
 import {anthropicProvider,openaiProvider,providerFailureReason,countReportInput} from '@/lib/llm/providers';
-import {fingerprint,material,reportSlot,makeReportPrompt,normalizeReportTypography,sanitizeReportNumbers,validateReport,reportRejection,reportFailureField,type ReportSnapshot,type ReportSource,type ReportContent,type ReportRejection} from './policy.mjs';
+import {fingerprint,material,reportSlot,reportDueThrough,makeReportPrompt,normalizeReportTypography,sanitizeReportNumbers,validateReport,reportRejection,reportFailureField,type ReportSnapshot,type ReportSource,type ReportContent,type ReportRejection} from './policy.mjs';
 export type ForecastRun={status:'skipped'|'unavailable'|'paused'|'reported'|'invalid'|'unverified'|'uncertain';count:number};
 // Only known database messages cross into the owner-visible status page.
-const RESERVATION_FAILURES=new Set(['Duplicate signals','Duplicate sources','Incomplete action evidence','Incomplete buy signal','Invalid action eligibility','Invalid data-gap projection','Invalid frozen level shape','Invalid frozen numerical facts','Invalid known universe','Invalid mover bounds','Invalid report identity','Invalid shared position context','Invalid signal metadata','Invalid signal shape','Invalid snapshot bounds','Invalid snapshot metadata','Invalid snapshot','Invalid stored source','Missing shared position context','Report reservation exceeds bounded budget','Stale house revision','Stale snapshot','Unknown house revision','Unknown signal evidence','Unsupported action','Unsupported frozen numerical level','Unverified frozen price change','Unverified frozen price','Unverified mover']);
+const RESERVATION_FAILURES=new Set(['Duplicate signals','Duplicate sources','Incomplete action evidence','Incomplete buy signal','Invalid action eligibility','Invalid data-gap projection','Invalid frozen level shape','Invalid frozen numerical facts','Invalid known universe','Invalid mover bounds','Invalid report identity','Invalid shared position context','Invalid signal metadata','Invalid signal shape','Invalid snapshot bounds','Invalid snapshot metadata','Invalid snapshot','Invalid stored source','Missing shared position context','Report reservation exceeds bounded budget','Stale house revision','Stale snapshot','Unknown house revision','Unknown signal evidence','Unsupported action','Unsupported frozen numerical level','Unverified frozen price change','Unverified frozen price','Unverified mover','Unverified signal score']);
 function reservationFailureReason(error:unknown){const message=error&&typeof error==='object'&&'message'in error?error.message:null;return typeof message==='string'&&RESERVATION_FAILURES.has(message)?message:'database_error';}
 /** Only the CRON_SECRET-protected internal route may invoke scheduled mode.
  * Manual identity is re-derived here; reads never invoke this runner. */
@@ -28,7 +28,8 @@ export async function runForecastJob(trigger:'manual'|'scheduled'='scheduled',re
  const calendar=await db.from('market_calendar').select('calendar_date,is_trading_day').eq('market','NGX').eq('calendar_date',watDate(now));if(calendar.error)throw Error('Calendar unavailable');
  const slot=trigger==='manual'?`${watDate(now)}:manual:${Math.floor(now.getTime()/900000)}`:reportSlot(now,calendar.data??[]);if(!slot)return {status:'skipped',count:0};
  const setup=reportConfig(process.env,now);if(!setup){await status('Report model configuration or verified pricing is unavailable.');return {status:'unavailable',count:0};}
- const [signals,articles,sources,previous,positions,house,verified]=await Promise.all([
+ const dueThrough=reportDueThrough(now);if(!dueThrough)throw Error('Report cutoff unavailable');
+ const [signals,articles,sources,previous,positions,house,verified,due]=await Promise.all([
  readSignalsForJob(now),
  fetchCompletePages((a,b)=>db.from('news_articles').select('id,headline,url,source_id,published_at',{count:'exact'}).eq('market','NGX').eq('currency','NGN').gte('published_at',new Date(now.getTime()-24*60*60*1000).toISOString()).lte('published_at',now.toISOString()).order('published_at',{ascending:false}).order('id').range(a,b),{maxRows:10000}),
  db.from('news_sources').select('id,name'),
@@ -36,8 +37,9 @@ export async function runForecastJob(trigger:'manual'|'scheduled'='scheduled',re
  readSharedReportPositionsForJob(),
  db.from('strategy_rule_versions').select('revision').eq('scope','house').is('user_id',null).lte('created_at',now.toISOString()).order('revision',{ascending:false}).limit(1),
  db.from('market_verified_sessions').select('trade_date,source_url,verified_at').lte('trade_date',watDate(now)).lte('verified_at',now.toISOString()).order('trade_date',{ascending:false}).limit(1),
+ db.from('market_calendar').select('calendar_date').eq('market','NGX').eq('is_trading_day',true).lte('calendar_date',dueThrough).order('calendar_date',{ascending:false}).limit(1),
  ]);
- if(!articles||sources.error||previous.error||house.error||verified.error)throw Error('Report evidence unavailable');
+ if(!articles||sources.error||previous.error||house.error||verified.error||due.error||!due.data?.[0]?.calendar_date)throw Error('Report evidence unavailable');
  // The view is lifetime-wide. Restrict every complete page/count to the bounded
  // selected article IDs, so historical tags cannot exhaust this report's bound.
  const tags:Array<{article_id:string;summary:string;impact:number}>=[];
@@ -55,17 +57,19 @@ export async function runForecastJob(trigger:'manual'|'scheduled'='scheduled',re
  const ids=new Set(evidence.map(e=>e.id));
  const priceBySymbol=new Map(signals.market.prices.map(p=>[p.symbol,p]));
  const scored=[...signals.signals].sort((a,b)=>(b.score??-1)-(a.score??-1)||a.symbol.localeCompare(b.symbol));
- const movers=signals.market.prices.filter(p=>!p.stale&&p.tradeDate===verified.data?.[0]?.trade_date&&p.changePctSource==='official'&&p.changePct!==null).sort((a,b)=>Math.abs(b.changePct??0)-Math.abs(a.changePct??0)||a.symbol.localeCompare(b.symbol)).slice(0,10).map(p=>({symbol:p.symbol,tradeDate:p.tradeDate,price:p.price,changePct:p.changePct}));
+ const movers=signals.market.prices.filter(p=>!p.stale&&p.tradeDate===verified.data?.[0]?.trade_date&&p.tradeDate===due.data[0].calendar_date&&p.changePctSource==='official'&&p.changePct!==null).sort((a,b)=>Math.abs(b.changePct??0)-Math.abs(a.changePct??0)||a.symbol.localeCompare(b.symbol)).slice(0,10).map(p=>({symbol:p.symbol,tradeDate:p.tradeDate,price:p.price,changePct:p.changePct}));
  const snapshot:ReportSnapshot={cutoff:now.toISOString(),sources:evidence,movers,signals:scored.slice(0,20).map(s=>{
- const freshQuote=s.stale===false&&s.tradeDate===session?.trade_date;
+ const freshQuote=s.stale===false&&s.tradeDate===session?.trade_date&&s.tradeDate===due.data[0].calendar_date;
  const signalEvidence=[...(freshQuote&&priceSource?[priceSource.id]:[]),...s.evidence.filter(e=>e.eligible&&ids.has(e.articleId)).map(e=>e.articleId)].sort();
- const complete=freshQuote&&priceSource!==null&&s.score!==null&&s.volume!==null&&s.volume>0&&[0,1,3,4].every(i=>s.checklist[i]?.status==='pass');
+ const priceParts=['Momentum','Volume','Liquidity'].map(name=>s.components?.find(c=>c.name===name)?.value);
+ const priceScore=priceParts.every((v):v is number=>typeof v==='number'&&Number.isFinite(v))?Math.round(priceParts.reduce((sum,v)=>sum+v,0)/60*100):null;
+ const complete=freshQuote&&priceSource!==null&&s.score!==null&&priceScore!==null&&s.volume!==null&&s.volume>0&&[0,1,3,4].every(i=>s.checklist[i]?.status==='pass');
  const positionContext=complete?positions.filter(p=>p.symbol===s.symbol):[];
- const allowedActions:string[]=complete&&s.score!==null&&s.score>=(signals.signalThresholds?.minScore??60)&&s.levels!==null?['buyNow']:[];
+ const allowedActions:string[]=complete&&priceScore!==null&&priceScore>=(signals.signalThresholds?.minScore??60)&&s.levels!==null?['buyNow']:[];
  if(positionContext.some(p=>p.action==='sellWatch'))allowedActions.push('sellWatch');else if(positionContext.some(p=>p.action==='trim'))allowedActions.push('trim');else if(positionContext.some(p=>p.action==='hold'))allowedActions.push('hold');
  const quote=priceBySymbol.get(s.symbol);
- return {symbol:s.symbol,eligible:allowedActions.length>0&&freshQuote,evidence:signalEvidence,score:s.score,levels:freshQuote?s.levels:null,tradeDate:s.tradeDate,price:freshQuote?s.price:null,changePct:freshQuote&&quote?.changePctSource==='official'?quote.changePct:null,policyVersion:s.policyVersion,allowedActions:freshQuote?allowedActions:[],positionContext:freshQuote?positionContext:[]};
- }).sort((a,b)=>a.symbol.localeCompare(b.symbol)),knownSymbols:signals.market.prices.map(p=>p.symbol).sort(),gaps:[...(signals.unavailable?['Stored signal inputs are unavailable.']:signals.signals.some(s=>s.score!==null)?[]:['Complete verified stock signal inputs are unavailable.']),...(signals.signals.length===0||signals.signals.some(s=>s.fundamental===null)?['Company financial evidence is incomplete for long-term investment research.']:[])],houseRevision:house.data?.[0]?.revision??0};
+ return {symbol:s.symbol,eligible:allowedActions.length>0&&freshQuote,evidence:signalEvidence,score:freshQuote?priceScore:null,levels:freshQuote?s.levels:null,tradeDate:s.tradeDate,price:freshQuote?s.price:null,changePct:freshQuote&&quote?.changePctSource==='official'?quote.changePct:null,policyVersion:s.policyVersion,allowedActions:freshQuote?allowedActions:[],positionContext:freshQuote?positionContext:[]};
+ }).sort((a,b)=>a.symbol.localeCompare(b.symbol)),knownSymbols:signals.market.prices.map(p=>p.symbol).sort(),gaps:[...(session?.trade_date!==due.data[0].calendar_date?['Latest due NGX closing prices are unavailable.']:[]),...(signals.unavailable?['Stored signal inputs are unavailable.']:signals.signals.some(s=>s.score!==null)?[]:['Complete verified stock signal inputs are unavailable.']),'Company financial evidence is incomplete for long-term investment research.'],houseRevision:house.data?.[0]?.revision??0};
  if(trigger==='manual'&&!material(snapshot,(previous.data?.[0]?.snapshot??null) as ReportSnapshot|null)){await status('Skipped: stored inputs are unchanged or not material.');return {status:'skipped',count:0};}
  if(evidence.length===0){await status('Material data gap: no verified price or cited news source is available; stock actions remain unavailable.');return {status:'unavailable',count:0};}
  const prompt=makeReportPrompt(snapshot),maximum=costMicro(setup.price,100000,MAX_REPORT_OUTPUT_TOKENS,0,MAX_REPORT_OUTPUT_TOKENS);

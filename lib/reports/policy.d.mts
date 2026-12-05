@@ -1,4 +1,5 @@
 export type ReportSource={id:string;headline:string;summary:string;url:string;sourceName:string;publishedAt:string;impact:number};
+export function reportDueThrough(now:Date):string|null;
 export type Claim={text:string;evidence:string[]};
 export type StockClaim=Claim&{symbol:string};
 export type ReportContent={headline:Claim;whatChanged:Claim[];buyNow:StockClaim[];trim:StockClaim[];sellWatch:StockClaim[];hold:StockClaim[];bull:Claim[];base:Claim[];bear:Claim[];risks:Claim[];calendar:Claim[];scorecard:Claim[]};
