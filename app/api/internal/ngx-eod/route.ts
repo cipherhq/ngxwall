@@ -4,6 +4,7 @@ import { isSchedulerAuthorized } from '@/lib/market/scheduler-auth.mjs';
 import { runScheduledImport } from '@/lib/market/scheduler-runner.mjs';
 import {runDec1EveningRecovery,dec1EveningInertTick} from '@/lib/market/dec1-evening-runner';
 import {runPublicationCheck} from '@/lib/market/publication-runner';
+import {runLateHistory} from '@/lib/market/late-history';
 import { officialSummaryUrl } from '@/lib/market/official-parser.mjs';
 import { emitAlert } from '@/lib/alerts';
 
@@ -26,6 +27,16 @@ export async function GET(request:NextRequest) {
     return new NextResponse('Temporarily unavailable',{status:503,headers:{'Cache-Control':'no-store'}});
   }
   if (!collection.data.enabled) return new NextResponse(null,{status:204,headers:{'Cache-Control':'no-store'}});
+  // Extra owner-authorized late-recovery ticks cannot start a daily index job.
+  const utcNow=new Date();
+  const lateTick=utcNow.getUTCMinutes()%15===7 &&
+    ((utcNow.getUTCHours()===15 && utcNow.getUTCMinutes()>=30) ||
+     (utcNow.getUTCHours()>=16 && utcNow.getUTCHours()<=19) ||
+     (utcNow.getUTCHours()===20 && utcNow.getUTCMinutes()<=22));
+  if(lateTick){
+    try{await runLateHistory();return new NextResponse(null,{status:204,headers:{'Cache-Control':'no-store'}});}
+    catch{await emitAlert({kind:'job_failed',detail:'Late NGX price recovery failed. Check market setup.'});return new NextResponse('Temporarily unavailable',{status:503,headers:{'Cache-Control':'no-store'}});}
+  }
   try{if(await runDec1EveningRecovery(deadlineAt))return new NextResponse(null,{status:204,headers:{'Cache-Control':'no-store'}});}
   catch{await emitAlert({kind:'job_failed',detail:'The scheduled NGX price job failed. Check market setup and import status.'});return new NextResponse('Temporarily unavailable',{status:503,headers:{'Cache-Control':'no-store'}});}
   const date=new Date(Date.now()+3600000).toISOString().slice(0,10);

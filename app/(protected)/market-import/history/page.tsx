@@ -14,12 +14,13 @@ export const dynamic='force-dynamic';
 async function HistoryImport({searchParams}:{searchParams:Promise<{status?:string}>}) {
  await requireOwner();noStore();
  const db=adminClient();
- const [run,targets,params]=await Promise.all([
+ const [run,targets,late,params]=await Promise.all([
   db.from('market_history_run').select('id,cutoff_date,created_at').maybeSingle(),
-  db.from('market_history_targets').select('trade_date,status,step,summary_attempts,shares_attempts,due_at,reason,row_count').order('trade_date'),
+  db.from('market_history_targets').select('trade_date,status,step,summary_attempts,shares_attempts,due_at,reason,row_count').not('run_id','is',null).order('trade_date'),
+  db.from('market_history_targets').select('trade_date,status,step,reason').is('run_id',null).order('trade_date',{ascending:false}).limit(20),
   searchParams,
  ]);
- const unavailable=Boolean(run.error || targets.error);
+ const unavailable=Boolean(run.error || targets.error || late.error);
  const rows=targets.data||[];
  const done=rows.filter(x=>['loaded','skipped'].includes(x.status)).length;
  const missing=rows.filter(x=>x.status==='missing');
@@ -42,6 +43,8 @@ async function HistoryImport({searchParams}:{searchParams:Promise<{status?:strin
     {missing.filter(x=>x.reason==='historical_conflict' && x.step==='import').map(row=><RefreshForm key={row.trade_date} action="/api/internal/ngx-history/owner" method="post"><input type="hidden" name="action" value="recover"/><input type="hidden" name="date" value={row.trade_date}/><button type="submit">Recover documented name conflict for {row.trade_date}</button><p>Uses existing cached files only. Other conflicts remain missing.</p></RefreshForm>)}
    </>}
    <p><Link href="/market-import">Upload an official price CSV</Link> · <Link href="/market-setup/holidays">Review trading holidays</Link></p>
+  </Card><Card title="Automatic late prices" kicker="Owner only">
+   {late.error?<p role="alert">Late-price recovery status is unavailable.</p>:!late.data?.length?<p>No late-price recoveries have been registered.</p>:<div className="table-scroll"><table><caption>Late-price recovery, newest first</caption><thead><tr><th scope="col">Session</th><th scope="col">Status</th><th scope="col">Step</th><th scope="col">Reason</th></tr></thead><tbody>{late.data.map(row=><tr key={row.trade_date}><td>{row.trade_date}</td><td>{row.status}</td><td>{row.step}</td><td>{row.reason||'—'}</td></tr>)}</tbody></table></div>}
   </Card><Card title="Recover three missing dates" kicker="Separate bounded authorization · Owner only">
    <p>October 30, November 5 and November 9, 2026. Five exact official documents, at most three actual attempts each and fifteen total. October 30 summary is cached-only. This does not reset the original failed backfill or authorize more dates.</p>
    {!recovery?<p role="alert">Recovery status is unavailable. No completion is assumed.</p>:<>
