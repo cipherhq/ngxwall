@@ -44,7 +44,7 @@ test('no request when prior receipt is absent',{skip:!enabled},()=>{const f=fixt
  f.sql("delete from public.market_publication_checks where trade_date='2026-12-04'");assert.equal(claim(f),null);
  }finally{f.close();}});
 test('a malformed target listing cannot queue history or spend a PDF allowance',{skip:!enabled},()=>{const f=fixture();try{
- const c=claim(f),p=permit(f,c);assert.equal(f.svc(`select public.market_admit_ngx_request('${p}')`),p);const bad=Buffer.from(JSON.stringify({d:{results:[{Title:'DAILY SUMMARY FOR 04-12-2026',EncodedAbsUrl:'https://doclib.ngxgroup.com/DownloadsContent/DAILY%20SUMMARY%20FOR%2003-12-2026.pdf',Expiry_Date:null}]}})).toString('base64');finish(f,c,p,bad);assert.equal(f.svc('select public.market_register_late_history()'),'f');assert.equal(f.sql("select count(*) from public.market_ngx_request_history where document in ('summary','shares')"),'0');assert.equal(claim(f),null);
+ const c=claim(f),p=permit(f,c);assert.equal(f.svc(`select public.market_admit_ngx_request('${p}')`),p);const bad=Buffer.from(JSON.stringify({d:{results:[{Title:'DAILY SUMMARY FOR 04-12-2026',EncodedAbsUrl:'https://doclib.ngxgroup.com/DownloadsContent/DAILY%20SUMMARY%20FOR%2003-12-2026.pdf',Expiry_Date:null}]}})).toString('base64');const result=spawnSync('psql',['-X','-qAt','-v','ON_ERROR_STOP=1'],{env:f.env,input:`set role service_role;select public.market_finish_publication_check('${c.trade_date}','${c.slot}','${c.token}','${bad}',encode(sha256(decode('${bad}','base64')),'hex'),null,null,null,200,false)`,encoding:'utf8'});assert.notEqual(result.status,0);assert.match(result.stderr,/Conflicting publication evidence/);assert.equal(f.svc(`select public.market_finish_publication_check('${c.trade_date}','${c.slot}','${c.token}',null,null,null,null,'invalid_listing',null,false)`),'t');assert.equal(f.svc(`select public.market_end_ngx_request('${p}')`),'t');assert.equal(f.svc('select public.market_register_late_history()'),'f');assert.equal(f.sql("select count(*) from public.market_ngx_request_history where document in ('summary','shares')"),'0');assert.equal(claim(f),null);
  }finally{f.close();}});
 test('conditional 304 requires a matching cached body and still consumes the single request',{skip:!enabled},()=>{const f=fixture();try{
  const body=listing();f.sql(`insert into public.market_publication_cache(singleton,body_base64,body_sha256,etag,observed_at,request_id) values(true,'${body}',encode(sha256(decode('${body}','base64')),'hex'),'"fixture"',weekend_test.now()-interval '1 day','a1000000-0000-4000-8000-000000000001') on conflict(singleton)do update set body_base64=excluded.body_base64,body_sha256=excluded.body_sha256,etag=excluded.etag,observed_at=excluded.observed_at,request_id=excluded.request_id`);
@@ -52,7 +52,7 @@ test('conditional 304 requires a matching cached body and still consumes the sin
  }finally{f.close();}});
 test('publication and helper privileges remain service-only or private',{skip:!enabled},()=>{const f=fixture();try{
  for(const role of ['anon','authenticated','ai_proposer','auto_approver'])assert.equal(f.sql(`select has_function_privilege('${role}','public.market_claim_publication_check()','execute') or has_function_privilege('${role}','public.market_admit_ngx_request(uuid)','execute') or has_function_privilege('${role}','public.market_weekend_missing_target(date)','execute')`),'f');
- assert.equal(f.sql("select has_function_privilege('service_role','public.market_claim_publication_check_before_weekend()','execute') or has_function_privilege('service_role','public.market_admit_ngx_request_before_weekend(uuid)','execute')"),'f');
+ assert.equal(f.sql("select has_function_privilege('service_role','public.market_claim_publication_check_before_weekend()','execute') or has_function_privilege('service_role','public.market_admit_ngx_request_before_weekend(uuid)','execute') or has_function_privilege('service_role','public.market_finish_publication_check_before_weekend(date,text,uuid,text,text,text,text,text,integer,boolean)','execute')"),'f');
  }finally{f.close();}});
 
 test('registered target or previously verified target never earns another check',{skip:!enabled},()=>{for(const mode of ['registered','verified']){const f=fixture();try{
@@ -74,3 +74,24 @@ test('Sunday and a declared holiday use calendar evidence, never weekday guesses
 test('a weekend 429 applies the shared cooldown and cannot rearm the daily credit',{skip:!enabled},()=>{const f=fixture();try{
  const c=claim(f),p=permit(f,c);assert.equal(f.svc(`select public.market_admit_ngx_request('${p}')`),p);assert.equal(f.svc(`select public.market_finish_publication_check('${c.trade_date}','${c.slot}','${c.token}',null,null,null,null,'throttled',429,false)`),'t');assert.equal(f.svc(`select public.market_ngx_throttle('${p}',40)`),'t');assert.equal(f.sql("select cooldown_until=weekend_test.now()+interval '40 seconds' from public.market_ngx_request_clock"),'t');assert.equal(f.svc(`select public.market_end_ngx_request('${p}')`),'t');f.clock('2026-12-05 16:32 Africa/Lagos');assert.equal(claim(f),null);
  }finally{f.close();}});
+
+test('a fully known closure longer than 32 days does not invent a recency cutoff',{skip:!enabled},()=>{const f=fixture();try{
+ f.sql("update public.market_calendar set is_trading_day=false where market='NGX' and calendar_date between '2026-11-01' and '2026-12-05';insert into public.market_ngx_request_history(id,started_at,trade_date,document,kind,slot)values('a2000000-0000-4000-8000-000000000001','2026-10-30 21:00 Africa/Lagos','2026-10-30','publication_index','publication','21:00');insert into public.market_publication_checks(trade_date,slot,status,token,started_at,expires_at,index_deadline,summary_deadline,collection_revision,requests_used,request_id)values('2026-10-30','21:00','awaiting_publication','a2000000-0000-4000-8000-000000000002','2026-10-30 21:00 Africa/Lagos','2026-10-30 21:01 Africa/Lagos','2026-10-30 21:01 Africa/Lagos','2026-10-30 21:16 Africa/Lagos',0,1,'a2000000-0000-4000-8000-000000000001')");
+ const c=claim(f);assert.ok(c);assert.equal(c.late_target,'2026-10-30');
+ }finally{f.close();}});
+async function lockedWriter(f,statement){
+ const marker='weekend-test-writer';const proc=spawn('psql',['-X','-qAt','-v','ON_ERROR_STOP=1'],{env:f.env});let out='',err='';proc.stdout.on('data',x=>out+=x);proc.stderr.on('data',x=>err+=x);
+ const done=new Promise((resolve,reject)=>{proc.on('error',reject);proc.on('close',code=>code===0?resolve(out):reject(Error(err)));});
+ proc.stdin.end(`begin;${statement};select pg_advisory_xact_lock(hashtextextended('${marker}',0));select pg_sleep(1);commit;`);
+ for(let i=0;i<100;i++){if(f.sql(`select not pg_try_advisory_xact_lock(hashtextextended('${marker}',0))`)==='t')return {done};await new Promise(resolve=>setTimeout(resolve,20));}
+ throw Error('Writer did not acquire lock');
+}
+test('calendar and late-target changes that win the race deny final admission',{skip:!enabled},async()=>{for(const mode of ['calendar','target']){const f=fixture();try{
+ const c=claim(f),p=permit(f,c);const statement=mode==='calendar'?"update public.market_calendar set is_trading_day=false where market='NGX' and calendar_date='2026-12-04'":"select pg_advisory_xact_lock(hashtextextended('ngx-history-order',0));insert into public.market_history_targets(trade_date,run_id,late_check_date,late_check_slot) values('2026-12-04',null,'2026-12-04','21:00')";
+ const writer=await lockedWriter(f,statement);const admitted=await concurrent(f,`select public.market_admit_ngx_request('${p}')`);await writer.done;assert.equal(admitted,'');assert.equal(f.sql("select count(*) from public.market_ngx_request_history where kind='publication' and trade_date='2026-12-05'"),'0');
+ }finally{f.close();}}});
+test('stale revision and a source-denial stop fence the weekend permit',{skip:!enabled},()=>{for(const mode of ['revision','stop']){const f=fixture();try{
+ const c=claim(f),p=permit(f,c);
+ if(mode==='revision'){f.sql("update public.market_feature_flags set revision=revision+1 where name='ngx_collection_enabled'");assert.equal(f.svc(`select public.market_admit_ngx_request('${p}')`),'');}
+ else{assert.equal(f.svc(`select public.market_admit_ngx_request('${p}')`),p);assert.equal(f.svc('select public.market_set_ngx_collection(false)'),'draining');assert.equal(f.sql(`select stopping from public.market_ngx_request_permits where id='${p}'`),'t');assert.equal(claim(f),null);}
+ }finally{f.close();}}});

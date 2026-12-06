@@ -21,7 +21,7 @@ export async function runPublicationCheck(deadlineAt?:number):Promise<boolean>{
  try{
   const cached=await db.from('market_publication_cache').select('body_base64,body_sha256,etag,last_modified').eq('singleton',true).maybeSingle();if(cached.error)throw Error('Publication cache unavailable');
   const begun=await db.rpc('market_begin_publication_check',{p_date:row.trade_date,p_slot:row.slot,p_token:row.token});if(begun.error||typeof begun.data!=='string')return false;permit=begun.data;
-  const result=await fetchPublicationIndex({date:row.trade_date,cached:cached.data as PublicationCache|null,admit:async()=>{
+  const result=await fetchPublicationIndex({date:row.late_target??row.trade_date,cached:cached.data as PublicationCache|null,admit:async()=>{
    if(evening&&(!deadlineAt||Date.now()+30000>=deadlineAt))return false;
    if(!permit||!await authorizeNgxUrl(permit,NGX_PUBLICATION_INDEX_URL))return false;
    if(evening&&(!deadlineAt||Date.now()+30000>=deadlineAt))return false;

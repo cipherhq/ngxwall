@@ -9,7 +9,7 @@ begin
     or not exists(select 1 from public.market_calendar where market='NGX' and calendar_date=p_day and not is_trading_day)
  then return null; end if;
  select max(calendar_date) into prior_day from public.market_calendar
-  where market='NGX' and is_trading_day and calendar_date<p_day and calendar_date>=p_day-32;
+  where market='NGX' and is_trading_day and calendar_date<p_day;
  if prior_day is null or (select count(*) from public.market_calendar where market='NGX' and calendar_date between prior_day and p_day)<>p_day-prior_day+1
     or exists(select 1 from public.market_verified_sessions where trade_date=prior_day)
     or exists(select 1 from public.market_history_targets where trade_date=prior_day)
@@ -71,7 +71,14 @@ begin
    or last_at>n-interval '10 seconds' or exists(select 1 from public.market_ngx_request_clock where singleton and cooldown_until>n)
    or exists(select 1 from public.market_ngx_request_permits where requests_made=1 and expires_at>n) then return null; end if;
  select * into c from public.market_publication_checks where trade_date=d and slot='16:30' and token=p.lease_token and status='running' and requests_used=0 and expires_at>n and index_deadline>n and collection_revision=rev for update;
- if not found or c.late_target is null or public.market_weekend_missing_target(d) is distinct from c.late_target
+ if not found or c.late_target is null then return null; end if;
+ -- Coordinate with late-target registration and all price writers. Lock the
+ -- complete calendar interval so its eligibility cannot change during CAS.
+ perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('ngx-history-order',0));
+ perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('ngx-price:'||c.late_target::text,0));
+ perform 1 from public.market_calendar where market='NGX' and calendar_date between c.late_target and d order by calendar_date for share;
+ n:=clock_timestamp();
+ if public.market_weekend_missing_target(d) is distinct from c.late_target
    or not exists(select 1 from public.market_publication_settings where singleton and enabled)
    or p.history_step<>'publication_index' or p.policy_url is distinct from public.market_publication_index_url()
    or p.policy_date is distinct from d or public.market_publication_policy(p.policy_sha256) is distinct from true
@@ -87,6 +94,27 @@ begin
 end $$;
 revoke all on function public.market_admit_ngx_request(uuid) from public,anon,authenticated,service_role,ai_proposer,auto_approver;
 grant execute on function public.market_admit_ngx_request(uuid) to service_role;
+
+-- Validate exceptional bodies against their immutable target before the
+-- ordinary receipt function seals the actual check-day request evidence.
+alter function public.market_finish_publication_check(date,text,uuid,text,text,text,text,text,integer,boolean) rename to market_finish_publication_check_before_weekend;
+revoke all on function public.market_finish_publication_check_before_weekend(date,text,uuid,text,text,text,text,text,integer,boolean) from public,anon,authenticated,service_role,ai_proposer,auto_approver;
+create function public.market_finish_publication_check(p_date date,p_slot text,p_token uuid,p_body text,p_sha text,p_etag text,p_modified text,p_error text default null,p_http_status integer default null,p_revalidated boolean default false) returns boolean
+language plpgsql security definer set search_path='' as $$
+declare target date; found_listing boolean; saved boolean;
+begin
+ select late_target into target from public.market_publication_checks where trade_date=p_date and slot=p_slot and token=p_token and status='running';
+ if target is not null and p_error is null then
+  found_listing:=public.market_publication_listing(p_body,target);
+ end if;
+ saved:=public.market_finish_publication_check_before_weekend(p_date,p_slot,p_token,p_body,p_sha,p_etag,p_modified,p_error,p_http_status,p_revalidated);
+ if saved and target is not null and p_error is null then
+  update public.market_publication_checks set status=case when found_listing then 'published' else 'awaiting_publication' end where trade_date=p_date and slot=p_slot and token=p_token;
+ end if;
+ return saved;
+end $$;
+revoke all on function public.market_finish_publication_check(date,text,uuid,text,text,text,text,text,integer,boolean) from public,anon,authenticated,service_role,ai_proposer,auto_approver;
+grant execute on function public.market_finish_publication_check(date,text,uuid,text,text,text,text,text,integer,boolean) to service_role;
 
 -- Exceptional receipts may register only their frozen target session.
 create or replace function public.market_register_late_history() returns boolean
