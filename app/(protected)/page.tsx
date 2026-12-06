@@ -20,14 +20,27 @@ import {getGoalState} from '@/lib/portfolio/queries';
 import {getForecastState} from '@/lib/reports/queries';
 import {getPaperState} from '@/lib/paper/queries';
 import {watTime} from '@/components/forecast-report';
+import {ownerQuotes} from '@/lib/market/provider';
+import {newerQuotes} from '@/lib/market/provider-quotes.mjs';
+
 async function Wall() {
   const user = await requireUser();
   const asOf = new Date();
-  const [market, alert, news, research, forecast, paper, race, goal, mine, strip, heatmap] = await Promise.all([getPublicMarket(asOf), getWallOperationalAlert(), getNews({limit:5}), getSignals(asOf), getForecastState(), getPaperState('shared'), getRaceState('shared'),getGoalState(),getPaperState('mine'),getMarketStrip(),getWallHeatmap(asOf)]);
+  const [market, alert, news, research, forecast, paper, race, goal, mine, strip, heatmap, quotes] = await Promise.all([getPublicMarket(asOf), getWallOperationalAlert(), getNews({limit:5}), getSignals(asOf), getForecastState(), getPaperState('shared'), getRaceState('shared'),getGoalState(),getPaperState('mine'),getMarketStrip(),getWallHeatmap(asOf), user.role==='owner'?ownerQuotes():[]]);
+  const updates: {symbol:string;price:number;date:string}[] = market.enabled ? newerQuotes(quotes,market.prices) : [];
   refreshReadFailed(!market.enabled || market.signalsUnavailable===true || alert.active===null || news.unavailable || research.unavailable || forecast.unavailable || paper.unavailable || race.unavailable || goal.unavailable || mine.unavailable || heatmap.backendError);
   return <><h1 className="sr-only">The Wall</h1><div className="wall-topbar"><MarketStrip cells={strip}/><RefreshForm action="/screener" method="get" className="stock-search"><label className="sr-only" htmlFor="wall-stock-search">Search stocks</label><input id="wall-stock-search" name="q" maxLength={100} placeholder="Search ticker or company"/><button aria-label="Search stocks">⌕</button></RefreshForm></div>
     <div className={`wall-status-row${alert.active !== false || market.latestImportFailed || !market.enabled?" has-alert":""}`}>{(alert.active !== false || market.latestImportFailed || !market.enabled) && <div className="status-banner" role="status">{user.role === 'owner' ? <>{!market.enabled ? 'Market data is temporarily unavailable.' : market.latestImportFailed ? 'The latest price import failed. Showing the last available data.' : alert.active === null ? 'Operational status is temporarily unavailable.' : alert.detail ?? 'An operational event needs attention.'} <SectionLink href="/alerts">View alerts</SectionLink></> : 'An operational event needs attention.'}</div>}<RefreshToolbar variant="wall"/></div>
 
+    {updates.length > 0 && <details className="status-banner">
+      <summary>NGN Market · {updates.length} newer quotes · Latest update {updates[0].date} WAT</summary>
+      <p>Update dates are not verified closing dates. Research and paper trades still use official NGX closes.</p>
+      <div style={{maxHeight:'18rem',overflow:'auto'}}>
+        <table><thead><tr><th>Stock</th><th>Quote (₦)</th><th>Updated (WAT)</th></tr></thead>
+          <tbody>{updates.map(q=><tr key={q.symbol}><td>{q.symbol}</td><td>{q.price.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:4})}</td><td>{q.date}</td></tr>)}</tbody>
+        </table>
+      </div>
+    </details>}
     {!market.prices.length && <p className="price-unavailable">Price unavailable. Last known date unavailable.</p>}
     <div className="wall-dashboard"><div className="wall-goal"><GoalSummary state={goal} compact/></div><div className="wall-brief"><Card title="The brief" kicker="Stored research, linked to evidence">{forecast.latest?<><p className="brief-headline">{forecast.latest.content.headline.text}</p><p className="source-note">Stored report · {watTime(forecast.latest.createdAt)} · {forecast.latest.sourceCount} cited items</p></>:<p className="filter-hint">{forecast.unavailable?'Forecast reports are temporarily unavailable.':'No stored forecast yet. Material cited evidence is required.'}</p>}<SectionLink href="/forecast">View forecast</SectionLink></Card></div>
     <div className="wall-heatmap"><Card title="Sector heatmap" kicker="Stocks grouped by recorded sector · End-of-day change"><SectorTreemap state={heatmap}/><SectionLink href="/screener">Explore screener</SectionLink></Card></div><div className="wall-pending"><WaitingPaper state={mine}/></div>
