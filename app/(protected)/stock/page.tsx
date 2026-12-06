@@ -13,7 +13,8 @@ import {proposePaper} from '@/app/(protected)/paper/actions';
 
 async function Stock({searchParams}:{searchParams:Promise<{symbol?:string;period?:string}>}) {
   const {symbol,period} = await searchParams;
-  const [stock,history,news,signal] = typeof symbol === 'string' ? await Promise.all([getPublicStock(symbol),getPublicStockHistory(symbol),getNews({symbol,limit:10}),getSignal(symbol)]) : [null,[],{stories:[],unavailable:false},null];
+  const asOf = new Date();
+  const [stock,history,news,signal] = typeof symbol === 'string' ? await Promise.all([getPublicStock(symbol,asOf),getPublicStockHistory(symbol,asOf),getNews({symbol,limit:10}),getSignal(symbol,asOf)]) : [null,[],{stories:[],unavailable:false},null];
   const periods={'1M':1,'3M':3,'6M':6,'1Y':12} as const;
   const selected=typeof period==='string'&&Object.hasOwn(periods,period)?period as keyof typeof periods:period==='5Y'?'1Y':'3M';
   const cutoff=history.length?new Date(history[history.length-1].tradeDate+'T00:00:00Z'):null;

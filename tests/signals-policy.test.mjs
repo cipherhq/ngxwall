@@ -104,3 +104,5 @@ test('configured thresholds apply to normalized available inputs without mandato
  const incomplete=computeSignal({...stock,volume:100000},{...noNews,fundamentals:[],signalThresholds:{minScore:100,minCoverage:80}});assert.ok(incomplete.score<100);assert.equal(incomplete.levels,null);assert.equal(incomplete.coverage,100);assert.equal(incomplete.components[2].value,null);
  const missing=computeSignal(stock,{...noNews,history:history.slice(6),signalThresholds:{minScore:0,minCoverage:0}});assert.equal(missing.score,null);assert.equal(missing.levels,null);
 });
+
+test('a prior close stops qualifying when the next trading session is due',()=>{const days=[...calendar,{calendar_date:'2026-11-30',is_trading_day:true}];const before=computeSignal(stock,{...input(),calendar:days,now:new Date('2026-11-30T14:59:59Z')});assert.notEqual(before.score,null);const after=computeSignal(stock,{...input(),calendar:days,now:new Date('2026-11-30T15:00:00Z')});assert.equal(after.score,null);assert.equal(after.levels,null);assert.equal(rankIdeas([after]).length,0);});

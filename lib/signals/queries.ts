@@ -19,13 +19,14 @@ function tagAt(tag:CorrectedTag,at:number):StoredSignalTag {
 export type SignalResult={signals:StockSignal[];unavailable:boolean;market:PublicMarket;houseRevision?:number;signalThresholds?:{minScore:number;minCoverage:number}};
 /** Shared, server-only, request-scoped computation. No imports, model calls,
  * persistence or public cache occurs on a research read. */
-export const getSignals=cache(async function getSignals():Promise<SignalResult>{
+export const getSignals=cache(async function getSignals(asOf?:Date):Promise<SignalResult>{
  await requireUser();noStore();
- return readSignalsForJob(new Date(),await getBaseMarket());
+ const now=asOf??new Date();
+ return readSignalsForJob(now,await getBaseMarket(now));
 });
 /** Job-authorized callers use this stored-only core, never a fabricated session. */
 export async function readSignalsForJob(now=new Date(),base?:PublicMarket):Promise<SignalResult>{
- const market=base??await readMarketForJob(watDate(now));
+ const market=base??await readMarketForJob(watDate(now),now);
  const failure:SignalResult={signals:[],unavailable:true,market};
  if(!market.enabled)return failure;
  try{
@@ -75,9 +76,9 @@ export async function readSignalsForJob(now=new Date(),base?:PublicMarket):Promi
   return {signalThresholds:configured,houseRevision:house.data?.[0]?.revision??0,signals:market.prices.map(stock=>computeSignal({...stock,stale:stock.stale||!histories.get(stock.symbol)?.some(row=>row.trade_date===stock.tradeDate&&Number(row.close)===stock.price&&Number(row.volume)===stock.volume)},{...common,history:histories.get(stock.symbol)??[],fundamentals:fundamentalRows.get(stock.symbol)??[],tags:tickerTags.get(stock.symbol)??[],articles:tickerArticles.get(stock.symbol)??[]})),unavailable:false,market};
  }catch{refreshReadFailed(true);console.error('Stored signals unavailable');return failure;}
 }
-export async function getSignal(symbol:string):Promise<StockSignal|null>{
+export async function getSignal(symbol:string,asOf?:Date):Promise<StockSignal|null>{
  await requireUser();if(!/^[A-Z0-9][A-Z0-9.-]{0,19}$/.test(symbol))return null;
- return (await getSignals()).signals.find(s=>s.symbol===symbol)??null;
+ return (await getSignals(asOf)).signals.find(s=>s.symbol===symbol)??null;
 }
 
 export type ChartEvidenceResult={evidence:SignalEvidence[];unavailable:boolean};

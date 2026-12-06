@@ -31,7 +31,7 @@ export function SectorTreemap({state}:{state:WallHeatmapState}){
  return <><p className="source-note">Source: NGX, end of day · {model.weighted.length?'Size by verified market cap · color by weighted change':'Current market-cap weights unavailable'}</p>
   {state.backendError&&<p className="filter-hint">Heatmap data is temporarily unavailable.</p>}
   {!state.verified&&<p className="filter-hint">Current weights unavailable. A complete verified session is required.</p>}
-  {state.session&&<p className="source-note">As of {state.current[0]?.asOfLabel??state.session.date} · Weighted coverage: {model.weightedCount} of {model.currentCount} current stocks.{model.partial?' Partial verified-cap coverage: areas compare only the weighted subset, not the whole market.':''}</p>}
+  {state.session&&<p className="source-note">As of {state.current[0]?.asOfLabel??state.session.date} · Weighted coverage: {model.weightedCount} of {model.currentCount} stored session stocks.{model.partial?' Partial verified-cap coverage: areas compare only the weighted subset, not the whole market.':''}</p>}
   <div className={'sector-treemap'+(model.weighted.length?' sector-weighted':'')} aria-label="Verified current-session sector market caps">
    {model.weighted.length?model.weighted.map(e=>{const small=parseFloat(e.box!.height)<45||parseFloat(e.box!.width)<20,tiny=parseFloat(e.box!.height)<9||parseFloat(e.box!.width)<9;
     return <Link key={e.sector} href={sectorLink(e.sector)} aria-label={groupText(e)} className={'sector-tile '+(e.change===null?'':e.change>0?'move-up':e.change<0?'move-down':'')+(small?' sector-small':'')+(tiny?' sector-tiny':'')} style={e.box}>
