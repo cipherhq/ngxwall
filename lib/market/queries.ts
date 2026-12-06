@@ -76,8 +76,20 @@ export async function readMarketForJob(today:string,asOf:Date):Promise<PublicMar
     db.from('market_import_runs').select('status').eq('market','NGX').order('observed_at',{ascending:false}).limit(1),
   ]);
   if (!instruments || !prices || !calendar || !verified || importRun.error) throw new Error('Market data unavailable');
+  type VerifiedRow={symbol:string;trade_date:string;market:string;currency:string;close:unknown;volume:unknown};
+  const verifiedRows=verified as VerifiedRow[];
+  const sinceDate=since.toISOString().slice(0,10);
+  const olderDates=[...new Set((prices as Array<{trade_date:string}>).map(x=>x.trade_date).filter(d=>typeof d==='string'&&d<sinceDate))];
+  if(olderDates.length>64)throw new Error('Market verification date bound exceeded');
+  // The verified-history RPC permits at most 64 calendar days. For selected
+  // older closes, prove each distinct date independently with bounded fan-out.
+  for(let offset=0;offset<olderDates.length;offset+=8){
+    const batches=await Promise.all(olderDates.slice(offset,offset+8).map(date=>fetchCompletePages((start,end)=>db.rpc('market_verified_signal_history',{p_from:date,p_today:date},{count:'exact'}).order('symbol').order('trade_date').range(start,end),{maxRows:2000})));
+    if(batches.some(batch=>!batch))throw new Error('Market verification unavailable');
+    for(const batch of batches)verifiedRows.push(...batch as VerifiedRow[]);
+  }
   const metadata = new Map(instruments.map(x=>[x.symbol,x]));
-  const proof = new Map((verified as Array<{symbol:string;trade_date:string;market:string;currency:string;close:unknown;volume:unknown}>).map(x=>[`${x.symbol}:${x.trade_date}`,x]));
+  const proof = new Map(verifiedRows.map(x=>[`${x.symbol}:${x.trade_date}`,x]));
   const seen = new Set<string>(); const projected: PublicPrice[] = [];
   type SummaryRow = {symbol:string; currency:string; trade_date:string; close:unknown; change_pct:unknown; volume:unknown; market_cap:unknown; avg_volume20:unknown; momentum20_pct:unknown; high52:unknown; low52:unknown;change_pct_source?:unknown;moving_average50?:unknown;volume_ratio20?:unknown;observed_close_min?:unknown;observed_close_max?:unknown;history_first?:unknown;history_last?:unknown;history_observed?:unknown;history_expected?:unknown;history_calendar_known?:unknown;history_complete?:unknown};
   for (const row of prices as SummaryRow[]) {
