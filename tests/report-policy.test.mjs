@@ -25,6 +25,8 @@ test('WAT slots use trading calendar and Sunday weekly replaces ordinary evening
  assert.equal(reportSlot(new Date('2026-11-30T08:00:00Z'),cal),'2026-11-30:premarket');
  assert.equal(reportSlot(new Date('2026-11-30T16:15:00Z'),cal),'2026-11-30:post-close');
  assert.equal(reportSlot(new Date('2026-11-29T20:00:00Z'),[]),'2026-11-29:weekly');
+ assert.equal(reportSlot(new Date('2026-11-29T20:30:00Z'),[]),'2026-11-29:weekly');
+ assert.equal(reportSlot(new Date('2026-11-29T20:45:00Z'),[]),null);
  for(const time of ['2026-11-28T08:00:00Z','2026-11-30T08:15:00Z','2026-11-30T14:30:00Z'])assert.equal(reportSlot(new Date(time),cal),null);
  assert.equal(reportSlot(new Date('2026-11-30T08:00:00Z'),[{calendar_date:'2026-11-30',is_trading_day:false}]),null);
 });
