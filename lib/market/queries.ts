@@ -115,20 +115,26 @@ export async function readMarketForJob(today:string,asOf:Date):Promise<PublicMar
     pe: null, dividendYield: null, high52: decimal(row.high52), low52: decimal(row.low52), score: null, sentiment: null, liquid: null, tradeDate: row.trade_date,
     sourceLabel: 'Source: NGX, end of day', stale: isStale(row.trade_date,today,calendar,asOf), asOfLabel: formatClose(row.trade_date) });
   }
-  // An unverified newer observation must not hide the last verified close.
-  // The history RPC independently checks the session manifest and calendar.
-  for(let offset=0;offset<unverifiedSymbols.length;offset+=8){
-    const symbols=unverifiedSymbols.slice(offset,offset+8);
-    const histories=await Promise.all(symbols.map(symbol=>fetchCompletePages((start,end)=>db.rpc('market_verified_stock_history',{p_symbol:symbol,p_today:summaryDate},{count:'exact'}).order('trade_date',{ascending:false}).range(start,end),{maxRows:1,allowPrefix:true})));
+  // Reuse the verified history already read; only an older missing symbol needs
+  // a separate, strictly limited one-row lookup.
+  const latestProof=new Map<string,VerifiedRow>();
+  for(const row of verifiedRows){const previous=latestProof.get(row.symbol);if(!previous||row.trade_date>previous.trade_date)latestProof.set(row.symbol,row);}
+  const missing=unverifiedSymbols.filter(symbol=>!latestProof.has(symbol));
+  if(missing.length>64)throw new Error('Market history lookup bound exceeded');
+  const fallback=new Map<string,{trade_date:string;close:unknown}>();
+  for(const symbol of unverifiedSymbols){const row=latestProof.get(symbol);if(row)fallback.set(symbol,row);}
+  for(let offset=0;offset<missing.length;offset+=8){
+    const symbols=missing.slice(offset,offset+8);
+    const histories=await Promise.all(symbols.map(symbol=>fetchCompletePages((start,end)=>db.rpc('market_verified_stock_history',{p_symbol:symbol,p_today:summaryDate},{count:'exact'}).order('trade_date',{ascending:false}).range(start,end),{maxRows:1,pageSize:1,allowPrefix:true})));
     if(histories.some(history=>!history))throw new Error('Market history unavailable');
-    for(let i=0;i<symbols.length;i++){
-      const item=metadata.get(symbols[i]), row=histories[i]?.[0] as {trade_date:string;close:unknown}|undefined;
-      const price=decimal(row?.close);
-      if(!item||item.currency!=='NGN'||!row||!price||price<=0||!isEodDateReady(row.trade_date,asOf))continue;
-      projected.push({symbol:item.symbol,name:item.name,sector:item.sector,market:'NGX',currency:'NGN',price,
-        changePct:null,volume:null,marketCap:null,avgVolume20:null,momentum20Pct:null,pe:null,dividendYield:null,high52:null,low52:null,score:null,sentiment:null,liquid:null,tradeDate:row.trade_date,
-        sourceLabel:'Source: NGX, end of day',stale:true,asOfLabel:formatClose(row.trade_date)});
-    }
+    for(let i=0;i<symbols.length;i++){const row=histories[i]?.[0] as {trade_date:string;close:unknown}|undefined;if(row)fallback.set(symbols[i],row);}
+  }
+  for(const symbol of unverifiedSymbols){
+    const item=metadata.get(symbol), row=fallback.get(symbol),price=decimal(row?.close);
+    if(!item||item.currency!=='NGN'||!row||!price||price<=0||!isEodDateReady(row.trade_date,asOf))continue;
+    projected.push({symbol:item.symbol,name:item.name,sector:item.sector,market:'NGX',currency:'NGN',price,
+      changePct:null,volume:null,marketCap:null,avgVolume20:null,momentum20Pct:null,pe:null,dividendYield:null,high52:null,low52:null,score:null,sentiment:null,liquid:null,tradeDate:row.trade_date,
+      sourceLabel:'Source: NGX, end of day',stale:true,asOfLabel:formatClose(row.trade_date)});
   }
   projected.sort((a,b)=>a.symbol<b.symbol?-1:a.symbol>b.symbol?1:0);
   return {enabled:true,prices:projected,latestImportFailed:importRun.data?.[0]?.status === 'failed'};
