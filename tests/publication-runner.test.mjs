@@ -51,3 +51,10 @@ test('failed receipt cannot publish a successful check; deferred price work reta
 test('closed-day index validates the missing trading date and records invalid target listing',async()=>{
  const f=fixture();f.check.trade_date='2026-12-05';f.check.late_target='2026-12-04';f.state.rows=[{Title:'DAILY SUMMARY FOR 04-12-2026',EncodedAbsUrl:officialSummaryUrl('2026-12-03'),Expiry_Date:null}];await assert.rejects(f.run(),/Publication check unavailable/);const failure=f.state.rpcs.find(([n,a])=>n==='market_finish_publication_check'&&a.p_error);assert.equal(failure[1].p_error,'invalid_listing');assert.equal(f.state.events.filter(x=>x==='fetch').length,1);
 });
+
+test('target-valid listing is not rejected for an unrelated closed-day conflict',async()=>{
+ const f=fixture();f.check.trade_date='2026-12-05';f.check.late_target='2026-12-04';f.state.rows=[{Title:'DAILY SUMMARY FOR 04-12-2026',EncodedAbsUrl:officialSummaryUrl('2026-12-04'),Expiry_Date:null},{Title:'DAILY SUMMARY FOR 05-12-2026',EncodedAbsUrl:officialSummaryUrl('2026-12-03'),Expiry_Date:null}];assert.equal(await f.run(),true);assert.equal(f.state.positive,true);assert.equal(f.state.events.filter(x=>x==='fetch').length,1);
+});
+test('weekend 401 and 403 responses trigger the existing source-denial stop callback',async()=>{
+ for(const status of [401,403]){const f=fixture();f.check.trade_date='2026-12-05';f.check.late_target='2026-12-04';f.state.status=status;await assert.rejects(f.run(),/Publication check unavailable/);assert.equal(f.state.events.filter(x=>x==='fetch').length,1);assert.ok(f.state.events.includes('ngx_source_denied'));const failure=f.state.rpcs.find(([n,a])=>n==='market_finish_publication_check'&&a.p_error);assert.equal(failure[1].p_error,'source_denied');assert.equal(f.state.events.at(-1),'release');}
+});

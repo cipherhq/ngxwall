@@ -1,5 +1,8 @@
 -- One owner-approved index check on a confirmed closed day. No source I/O here.
 alter table public.market_publication_checks add column late_target date;
+alter table public.market_publication_checks drop constraint market_publication_checks_status_check;
+alter table public.market_publication_checks add constraint market_publication_checks_status_check
+ check(status in ('running','awaiting_publication','published','failed','blocked_source','late_published'));
 
 create function public.market_weekend_missing_target(p_day date) returns date
 language plpgsql security definer set search_path='' as $$
@@ -101,17 +104,31 @@ alter function public.market_finish_publication_check(date,text,uuid,text,text,t
 revoke all on function public.market_finish_publication_check_before_weekend(date,text,uuid,text,text,text,text,text,integer,boolean) from public,anon,authenticated,service_role,ai_proposer,auto_approver;
 create function public.market_finish_publication_check(p_date date,p_slot text,p_token uuid,p_body text,p_sha text,p_etag text,p_modified text,p_error text default null,p_http_status integer default null,p_revalidated boolean default false) returns boolean
 language plpgsql security definer set search_path='' as $$
-declare target date; found_listing boolean; saved boolean;
+declare c public.market_publication_checks; rev bigint; found_listing boolean;
 begin
- select late_target into target from public.market_publication_checks where trade_date=p_date and slot=p_slot and token=p_token and status='running';
- if target is not null and p_error is null then
-  found_listing:=public.market_publication_listing(p_body,target);
+ if not exists(select 1 from public.market_publication_checks where trade_date=p_date and slot=p_slot and token=p_token and late_target is not null) then
+  return public.market_finish_publication_check_before_weekend(p_date,p_slot,p_token,p_body,p_sha,p_etag,p_modified,p_error,p_http_status,p_revalidated);
  end if;
- saved:=public.market_finish_publication_check_before_weekend(p_date,p_slot,p_token,p_body,p_sha,p_etag,p_modified,p_error,p_http_status,p_revalidated);
- if saved and target is not null and p_error is null then
-  update public.market_publication_checks set status=case when found_listing then 'published' else 'awaiting_publication' end where trade_date=p_date and slot=p_slot and token=p_token;
+ select revision into rev from public.market_feature_flags where name='ngx_collection_enabled' and enabled for share;
+ if not found then return false; end if;
+ select * into c from public.market_publication_checks where trade_date=p_date and slot=p_slot and token=p_token and status='running' and expires_at>clock_timestamp() and collection_revision=rev for update;
+ if not found or c.late_target is null then return false; end if;
+ if p_error is not null then
+  if p_error not in ('admission','transport','source_http','source_denied','throttled','invalid_listing','persistence') then raise exception 'Invalid publication failure'; end if;
+  if c.requests_used=0 then return false; end if;
+  update public.market_publication_checks set status=case when p_error in ('source_denied','throttled') then 'blocked_source' else 'failed' end,error_category=p_error,http_status=p_http_status,revalidated=false where trade_date=p_date and slot=p_slot;
+  return true;
  end if;
- return saved;
+ if c.requests_used<>1 or not exists(select 1 from public.market_ngx_request_permits where id=c.request_id and lease_token=p_token and requests_made=1 and not stopping and expires_at>clock_timestamp())
+   or p_sha is null or encode(sha256(decode(p_body,'base64')),'hex')<>p_sha then raise exception 'Publication request evidence required'; end if;
+ if p_http_status not in (200,304) or p_http_status is null or p_revalidated is null or (p_http_status=304) is distinct from p_revalidated then raise exception 'Invalid publication response identity'; end if;
+ if p_revalidated and not exists(select 1 from public.market_publication_cache where singleton and body_sha256=p_sha and body_base64=p_body and (etag is not null or last_modified is not null)) then raise exception 'Conditional publication evidence required'; end if;
+ found_listing:=public.market_publication_listing(p_body,c.late_target);
+ update public.market_publication_checks set status=case when found_listing then 'late_published' else 'awaiting_publication' end,body_base64=p_body,body_sha256=p_sha,observed_at=clock_timestamp(),http_status=p_http_status,revalidated=p_revalidated where trade_date=p_date and slot=p_slot;
+ insert into public.market_publication_cache(singleton,body_base64,body_sha256,etag,last_modified,observed_at,request_id) values(true,p_body,p_sha,p_etag,p_modified,clock_timestamp(),c.request_id)
+  on conflict(singleton) do update set body_base64=excluded.body_base64,body_sha256=excluded.body_sha256,etag=excluded.etag,last_modified=excluded.last_modified,observed_at=excluded.observed_at,request_id=excluded.request_id;
+ if c.expires_at<=clock_timestamp() then raise exception 'Publication lease expired'; end if;
+ return true;
 end $$;
 revoke all on function public.market_finish_publication_check(date,text,uuid,text,text,text,text,text,integer,boolean) from public,anon,authenticated,service_role,ai_proposer,auto_approver;
 grant execute on function public.market_finish_publication_check(date,text,uuid,text,text,text,text,text,integer,boolean) to service_role;
@@ -133,7 +150,7 @@ begin
     join public.market_ngx_request_history h on h.id=x.request_id
       and h.kind='publication' and h.document='publication_index'
       and h.trade_date=x.trade_date and h.slot=x.slot
-    where x.status in ('published','awaiting_publication')
+    where x.status in ('published','awaiting_publication','late_published')
       and x.requests_used=1 and x.http_status in (200,304)
       and (x.http_status=304)=x.revalidated and x.observed_at>=h.started_at
       and x.body_base64 is not null and x.body_sha256 is not null
