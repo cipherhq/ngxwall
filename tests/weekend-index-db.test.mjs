@@ -61,7 +61,7 @@ test('registered target or previously verified target never earns another check'
  assert.equal(claim(f),null);
  }finally{f.close();}}});
 test('the last instant in the approved window admits one index request',{skip:!enabled},()=>{const f=fixture();try{
- f.clock('2026-12-05 21:29:59 Africa/Lagos');const c=claim(f);assert.ok(c);const p=permit(f,c);assert.equal(f.svc(`select public.market_admit_ngx_request('${p}')`),p);finish(f,c,p);assert.equal(f.svc('select public.market_register_late_history()'),'t');assert.equal(claim(f),null);
+ f.clock('2026-12-05 21:29:59 Africa/Lagos');const c=claim(f);assert.ok(c);const p=permit(f,c);assert.equal(f.svc(`select public.market_admit_ngx_request('${p}')`),p);f.clock('2026-12-05 21:30:20 Africa/Lagos');finish(f,c,p);assert.equal(f.svc('select public.market_register_late_history()'),'t');assert.equal(claim(f),null);
  }finally{f.close();}});
 test('unmatched conditional body fails without restoring consumed allowance',{skip:!enabled},()=>{const f=fixture();try{
  const c=claim(f),p=permit(f,c),body=listing();assert.equal(f.svc(`select public.market_admit_ngx_request('${p}')`),p);
@@ -86,8 +86,8 @@ async function lockedWriter(f,statement){
  for(let i=0;i<100;i++){if(f.sql(`select not pg_try_advisory_xact_lock(hashtextextended('${marker}',0))`)==='t')return {done};await new Promise(resolve=>setTimeout(resolve,20));}
  throw Error('Writer did not acquire lock');
 }
-test('calendar and late-target changes that win the race deny final admission',{skip:!enabled},async()=>{for(const mode of ['calendar','target']){const f=fixture();try{
- const c=claim(f),p=permit(f,c);const statement=mode==='calendar'?"update public.market_calendar set is_trading_day=false where market='NGX' and calendar_date='2026-12-04'":"select pg_advisory_xact_lock(hashtextextended('ngx-history-order',0));insert into public.market_history_targets(trade_date,run_id,late_check_date,late_check_slot) values('2026-12-04',null,'2026-12-04','21:00')";
+test('calendar, late-target and verified-session changes that win the race deny final admission',{skip:!enabled},async()=>{for(const mode of ['calendar','target','verified']){const f=fixture();try{
+ const c=claim(f),p=permit(f,c);const statement=mode==='calendar'?"update public.market_calendar set is_trading_day=false where market='NGX' and calendar_date='2026-12-04'":mode==='target'?"select pg_advisory_xact_lock(hashtextextended('ngx-history-order',0));insert into public.market_history_targets(trade_date,run_id,late_check_date,late_check_slot) values('2026-12-04',null,'2026-12-04','21:00')":"select pg_advisory_xact_lock(hashtextextended('ngx-price:2026-12-04',0));insert into public.market_verified_sessions(trade_date,source_url,body_sha256,row_count,identities)values('2026-12-04','https://doclib.ngxgroup.com/DownloadsContent/DAILY%20SUMMARY%20FOR%2004-12-2026.pdf',repeat('a',64),1,'[]')";
  const writer=await lockedWriter(f,statement);const admitted=await concurrent(f,`select public.market_admit_ngx_request('${p}')`);await writer.done;assert.equal(admitted,'');assert.equal(f.sql("select count(*) from public.market_ngx_request_history where kind='publication' and trade_date='2026-12-05'"),'0');
  }finally{f.close();}}});
 test('stale revision and a source-denial stop fence the weekend permit',{skip:!enabled},()=>{for(const mode of ['revision','stop']){const f=fixture();try{

@@ -43,11 +43,11 @@ begin
  select * into c from public.market_publication_checks where trade_date=d and slot='16:30' for update;
  if found then
   if c.late_target is distinct from target or c.requests_used<>0 or c.status<>'running' or c.expires_at>n then return; end if;
-  update public.market_publication_checks set token=gen_random_uuid(),started_at=n,expires_at=least(n+interval '90 seconds',(d::text||' 21:30 Africa/Lagos')::timestamptz),collection_revision=rev
+  update public.market_publication_checks set token=gen_random_uuid(),started_at=n,expires_at=n+interval '90 seconds',collection_revision=rev
    where trade_date=d and slot='16:30' returning * into c;
  else
   insert into public.market_publication_checks(trade_date,slot,status,token,started_at,expires_at,index_deadline,summary_deadline,collection_revision,late_target)
-   values(d,'16:30','running',gen_random_uuid(),n,least(n+interval '90 seconds',(d::text||' 21:30 Africa/Lagos')::timestamptz),(d::text||' 21:30 Africa/Lagos')::timestamptz,(d::text||' 21:30 Africa/Lagos')::timestamptz,rev,target) returning * into c;
+   values(d,'16:30','running',gen_random_uuid(),n,n+interval '90 seconds',(d::text||' 21:30 Africa/Lagos')::timestamptz,(d::text||' 21:30 Africa/Lagos')::timestamptz,rev,target) returning * into c;
  end if;
  if clock_timestamp()>=least(c.expires_at,c.index_deadline) then raise exception 'Weekend publication claim expired'; end if;
  return next c;
