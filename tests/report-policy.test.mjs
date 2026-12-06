@@ -15,6 +15,25 @@ test('stock actions require qualified exact symbol and its eligible evidence, ne
  for(const section of ['trim','sellWatch','hold'])assert.throws(()=>validateReport({...content(),[section]:c.buyNow},s));
  assert.throws(()=>validateReport({...content(),calendar:[{text:'A policy decision is scheduled.',evidence:['news']}]},s));
 });
+
+test('new price-grounded stock claims cite their own frozen NGX source',()=>{
+ const s=snapshot();s.sources.push({...source,id:'ngx-eod:2026-11-27'});s.signals=[{symbol:'ALPHA',eligible:true,evidence:['news','ngx-eod:2026-11-27'],score:65,price:100,levels:{entry:100,stop:90,target1:115,target2:130,rulesRevision:1},tradeDate:'2026-11-27',policyVersion:'v1',allowedActions:['buyNow'],positionContext:[]}];
+ const c=content();c.buyNow=[{text:'ALPHA has a short-term price signal.',evidence:['news'],symbol:'ALPHA'}];assert.throws(()=>validateReport(c,s),/Unqualified stock action/);
+ c.buyNow[0].evidence=['ngx-eod:2026-11-27'];assert.equal(validateReport(c,s).buyNow.length,1);
+ for(const text of ['ALPHA reported record profits and has no debt.','ALPHA has a short-term price signal. Its directors resigned.']){c.buyNow[0].text=text;assert.throws(()=>validateReport(c,s),/Unsupported report assertion/);}
+ c.buyNow=[];c.headline={text:'The company reported record profits.',evidence:['ngx-eod:2026-11-27']};assert.throws(()=>validateReport(c,s),/Unsupported report assertion/);
+});
+
+test('latest due session cutoff changes at NGX close in WAT',async()=>{
+ const {reportDueThrough}=await import('../lib/reports/policy.mjs');
+ assert.equal(reportDueThrough(new Date('2026-12-07T14:59:59Z')),'2026-12-06');
+ assert.equal(reportDueThrough(new Date('2026-12-07T15:00:00Z')),'2026-12-07');
+ assert.equal(reportDueThrough(new Date('invalid')),null);
+});
+test('price component half-boundary follows the application score rounding',()=>{
+ const score=(37.5+(8000/200000/2)*15+(20000000/100000000)*7.5)/60*100;
+ assert.equal(Math.round(score),65);
+});
 test('fingerprints ignore read time and materiality includes cited macro news without issuer signals',()=>{
  const a=snapshot(),b={...snapshot(),cutoff:'2026-11-30T12:00:00Z'};assert.equal(fingerprint(a),fingerprint(b));assert.equal(material(b,a),false);assert.equal(material(a,null),true);
  assert.equal(material({...a,sources:[...a.sources,{...source,id:'new-macro'}]},a),true);assert.equal(material({...a,gaps:[]},a),true);
