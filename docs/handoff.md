@@ -1,3 +1,5 @@
+> Historical only. Use [the current rulebook](../AGENTS.md) and [status](STATUS.md) instead of these release instructions.
+
 # ngxwall Stage 5 handoff
 
 Stage 5 implements cited Forecast reports, one shared autonomous paper account, private per-user approval accounts and an end-of-day simulation fill engine. Requirements are in `specs/5-reports-paper.md` with independent R2 APPROVED. The owner selected 5:15 p.m. WAT for the post-close report; the existing final 6 p.m. price retry is unchanged.
