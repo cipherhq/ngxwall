@@ -57,6 +57,7 @@ test('score presets exclude missing metrics and signal outage is distinct from m
  const html=renderToStaticMarkup(await Page({searchParams:Promise.resolve({preset:'score'})}));assert.match(html,/COMPLETE/);assert.doesNotMatch(html,/MISSING/);
  const Outage=load('app/(protected)/screener/page.tsx',{enabled:true,prices:[row('STORED',null)],latestImportFailed:false,signalsUnavailable:true});
  const unavailable=renderToStaticMarkup(await Outage({searchParams:Promise.resolve({})}));assert.match(unavailable,/Signal analysis is temporarily unavailable/);assert.match(unavailable,/STORED/);assert.match(unavailable,/Why some values are unavailable/);assert.match(unavailable,/20 prior trading sessions/);assert.match(unavailable,/complete year of verified high\/low history/);assert.match(unavailable,/dated, sourced company fundamentals/);assert.match(unavailable,/A dash means the required verified input is unavailable, never zero/);
+ assert.match(unavailable,/fresh close, momentum, volume and liquidity inputs/);assert.match(unavailable,/fundamentals contribute to the score/);assert.match(unavailable,/news can add a bonus/);assert.match(unavailable,/adjacent verified trading closes/);assert.doesNotMatch(unavailable,/including history, fundamentals and corroborated news/);
 });
 
 test('Wall receipt marks only heatmap transport failure, preserving truthful unavailable evidence',async()=>{
