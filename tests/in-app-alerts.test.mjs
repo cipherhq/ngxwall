@@ -39,6 +39,12 @@ test('detailed alert reads require owner; member indicator selects id only',asyn
  acknowledged=true;assert.equal(await alerts.hasOperationalAlert(),false);
 });
 
+test('paper stale diagnostics explain their broader price and calendar meaning',async()=>{
+ const deps={'react/jsx-runtime':jsx,'@/components/market-ui':{Card:({children})=>React.createElement('section',null,children),PageHeading:()=>null},'@/lib/alerts':{getOwnerAlerts:async()=>[{id:'one',detail:'Paper job summary',created_at:'2026-11-29T00:00:00Z',acknowledged_at:null,paper_summary:{job:'paper',counts:{stale:2,score_missing:1},top_symbols:['ALPHA']}}]},'./actions':{acknowledgeAlert:async()=>{}}};
+ const Page=load('app/(protected)/alerts/page.tsx',deps).default;const html=renderToStaticMarkup(await Page());
+ assert.match(html,/price missing, unverified or stale, or calendar unknown: 2/);assert.match(html,/score_missing: 1/);assert.match(html,/ALPHA/);
+});
+
 test('Wall displays details only to owner, with generic member indicator',async()=>{
  let role='member';let detailReads=0;
  const components={PageHeading:()=>null,Card:({children})=>React.createElement('section',null,children),Empty:()=>null,SectionLink:({children,href})=>React.createElement('a',{href},children)};
