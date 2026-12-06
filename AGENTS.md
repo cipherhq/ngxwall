@@ -2,6 +2,8 @@
 
 Read this whole file before every task. It replaces the earlier staged R1 to R5 process. Older owner decisions live in `docs/owner-decisions-archive.md`; this file wins where they differ.
 
+Start with [status](docs/STATUS.md), [roadmap](docs/ROADMAP.md) and [product](docs/PRODUCT.md). Verify the local base against GitHub main. See [architecture](docs/ARCHITECTURE.md), [sources](docs/DATA-SOURCES.md), [scoring](docs/SCORING.md), [forecast](docs/FORECAST.md), [paper](docs/PAPER-TRADING.md) and [decisions](docs/DECISIONS.md). The owner approved evaluating Investo and NGN Market and integrating a validated free provider within its usage rights. This does not expand direct NGX collection limits.
+
 ## 1. What ngxwall is
 
 A private, Finviz-style research app for Nigerian (NGX) stocks, used by the owner and a few allowlisted friends. It imports official end-of-day prices, aggregates and tags news, scores stocks, publishes AI forecast reports, and runs two paper accounts with dummy money (₦1,000,000 each): one autonomous AI account and one owner approval account. It never trades real money. Every screen shows "AI powered news aggregator. Not financial advice."
