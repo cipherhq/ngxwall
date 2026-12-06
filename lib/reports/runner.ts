@@ -27,6 +27,11 @@ export async function runForecastJob(trigger:'manual'|'scheduled'='scheduled',re
  const safety=await db.rpc('llm_expire_uncertain');if(safety.error)throw Error('Usage fence unavailable');if(safety.data){await status('Report and tagging jobs are paused by daily accounting or independent safety safeguards.');return {status:'paused',count:0};}
  const calendar=await db.from('market_calendar').select('calendar_date,is_trading_day').eq('market','NGX').eq('calendar_date',watDate(now));if(calendar.error)throw Error('Calendar unavailable');
  const slot=trigger==='manual'?`${watDate(now)}:manual:${Math.floor(now.getTime()/900000)}`:reportSlot(now,calendar.data??[]);if(!slot)return {status:'skipped',count:0};
+ if(trigger==='scheduled' && slot.endsWith(':weekly') && now.getUTCMinutes()===30){
+  const prior=await db.from('forecast_attempts').select('trigger_window').eq('trigger_window',slot).maybeSingle();
+  if(prior.error)throw Error('Weekly report status unavailable');
+  if(prior.data)return {status:'skipped',count:0};
+ }
  const setup=reportConfig(process.env,now);if(!setup){await status('Report model configuration or verified pricing is unavailable.');return {status:'unavailable',count:0};}
  const [signals,articles,sources,previous,positions,house,verified]=await Promise.all([
  readSignalsForJob(now),
