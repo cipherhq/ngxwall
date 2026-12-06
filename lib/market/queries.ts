@@ -4,7 +4,7 @@ import {refreshReadFailed} from '@/lib/refresh/read-state';
 import { adminClient } from '@/lib/auth/supabase';
 import { unstable_noStore as noStore } from 'next/cache';
 import { requireUser } from '@/lib/auth/session';
-import { isStale, watDate } from './validation.mjs';
+import { isStale, isEodDateReady, watDate } from './validation.mjs';
 import { fetchCompletePages } from './pagination.mjs';
 
 // This is the complete allowlisted public projection. Do not add user or
@@ -61,7 +61,7 @@ function formatClose(date: string): string {
 
 // Shared market data is served only after an active allowlist check. The
 // public_prices flag controls anonymous publication, never private access.
-export async function readMarketForJob(today:string):Promise<PublicMarket> {
+export async function readMarketForJob(today:string,asOf:Date):Promise<PublicMarket> {
   const db=adminClient();
   const since = new Date(`${today}T00:00:00Z`); since.setUTCDate(since.getUTCDate() - 32);
   const [instruments, prices, calendar, importRun] = await Promise.all([
@@ -77,7 +77,7 @@ export async function readMarketForJob(today:string):Promise<PublicMarket> {
   for (const row of prices as SummaryRow[]) {
     if (seen.has(row.symbol)) continue;
     const item = metadata.get(row.symbol); const price = decimal(row.close);
-    if (!item || item.currency !== 'NGN' || row.currency !== 'NGN' || !price || price <= 0 || !/^\d{4}-\d{2}-\d{2}$/.test(row.trade_date)) continue;
+    if (!item || item.currency !== 'NGN' || row.currency !== 'NGN' || !price || price <= 0 || !isEodDateReady(row.trade_date,asOf)) continue;
     seen.add(row.symbol);
     projected.push({ symbol: item.symbol, name: item.name, sector: item.sector, sectorEvidence:typeof item.sector_report_date==='string'&&typeof item.sector_source_url==='string'&&item.sector_source_url===`https://doclib.ngxgroup.com/DownloadsContent/DAILY%20SUMMARY%20FOR%20${item.sector_report_date.slice(8,10)}-${item.sector_report_date.slice(5,7)}-${item.sector_report_date.slice(0,4)}.pdf`&&/^[0-9a-f]{64}$/.test(item.sector_source_sha256)&&item.sector_mapping_version==='ngx-official-sections-v1'?{date:item.sector_report_date,url:item.sector_source_url,sha:item.sector_source_sha256,version:item.sector_mapping_version}:null, market: 'NGX', currency: 'NGN', price,
     changePct: decimal(row.change_pct), volume: decimal(row.volume), marketCap: decimal(row.market_cap),
@@ -91,15 +91,15 @@ export async function readMarketForJob(today:string):Promise<PublicMarket> {
     historyObserved: decimal(row.history_observed)??0, historyExpected: decimal(row.history_expected),
     historyCalendarKnown: row.history_calendar_known===true, historyComplete: row.history_complete===true,
     pe: null, dividendYield: null, high52: decimal(row.high52), low52: decimal(row.low52), score: null, sentiment: null, liquid: null, tradeDate: row.trade_date,
-    sourceLabel: 'Source: NGX, end of day', stale: isStale(row.trade_date,today,calendar), asOfLabel: formatClose(row.trade_date) });
+    sourceLabel: 'Source: NGX, end of day', stale: isStale(row.trade_date,today,calendar,asOf), asOfLabel: formatClose(row.trade_date) });
   }
   return {enabled:true,prices:projected,latestImportFailed:importRun.data?.[0]?.status === 'failed'};
 }
-export async function getBaseMarket():Promise<PublicMarket> {
+export async function getBaseMarket(asOf=new Date()):Promise<PublicMarket> {
   await requireUser();
   try {
     noStore();
-    return await readMarketForJob(watDate());
+    return await readMarketForJob(watDate(asOf),asOf);
   } catch { refreshReadFailed(true);return disabled(); }
 }
 

@@ -9,13 +9,25 @@ test('strict CSV parses quoted names, preserves unavailable fields and rejects m
   for (const bad of [row.replace('2026-11-27','2026-02-30'),row.replace(',NGX,',',NYSE,'),row.replace(',12.5,',',0,'),row.replace(',100,2.5,',',-1,2.5,'),row.replace(',13,11,',',10,11,')]) assert.throws(()=>parseMarketCsv(head+bad));
   assert.throws(()=>parseMarketCsv(head+'"unterminated'),/Malformed/);
 });
-test('freshness requires verified complete trading calendar and fails closed',()=>{
-  const calendar=[{calendar_date:'2026-11-28',is_trading_day:false},{calendar_date:'2026-11-29',is_trading_day:false},{calendar_date:'2026-11-30',is_trading_day:true},{calendar_date:'2026-12-01',is_trading_day:true}];
-  assert.equal(isStale('2026-11-27','2026-11-30',calendar),false);
-  assert.equal(isStale('2026-11-27','2026-12-01',calendar),true);
-  assert.equal(isStale('2026-11-27','2026-11-30',calendar.slice(1)),true);
-  assert.equal(isStale('2026-12-01','2026-11-30',calendar),true);
-  assert.equal(watDate(new Date('2026-11-27T23:30:00Z')),'2026-11-28');
+test('freshness uses the latest due session and fails closed on uncertain dates',()=>{
+ const calendar=[['2026-12-03',true],['2026-12-04',true],['2026-12-05',false],['2026-12-06',false],['2026-12-07',true],['2026-12-08',false]].map(([calendar_date,is_trading_day])=>({calendar_date,is_trading_day}));
+ const stale=(trade,at,days=calendar)=>isStale(trade,watDate(new Date(at)),days,new Date(at));
+ assert.equal(stale('2026-12-03','2026-12-04T14:59:59Z'),false);
+ assert.equal(stale('2026-12-03','2026-12-04T15:00:00Z'),true);
+ assert.equal(stale('2026-12-04','2026-12-04T14:59:59Z'),true);
+ assert.equal(stale('2026-12-04','2026-12-04T15:00:00Z'),false);
+ assert.equal(stale('2026-12-03','2026-12-06T12:00:00Z'),true);
+ assert.equal(stale('2026-12-04','2026-12-06T12:00:00Z'),false);
+ assert.equal(stale('2026-12-04','2026-12-07T14:59:59Z'),false);
+ assert.equal(stale('2026-12-04','2026-12-07T15:00:00Z'),true);
+ assert.equal(stale('2026-12-07','2026-12-08T16:00:00Z'),false);
+ assert.equal(stale('2026-12-05','2026-12-06T12:00:00Z'),true);
+ assert.equal(stale('2026-12-07','2026-12-06T12:00:00Z'),true);
+ assert.equal(stale('2026-12-04','2026-12-06T12:00:00Z',calendar.filter(d=>d.calendar_date!=='2026-12-05')),true);
+ assert.equal(stale('2026-12-04','2026-12-06T12:00:00Z',[...calendar,calendar[1]]),true);
+ assert.equal(isStale('2026-12-04','2026-12-06',calendar,new Date('2026-12-06T23:00:00Z')),true);
+ assert.equal(isStale('2026-12-04','2026-12-06',calendar,new Date(NaN)),true);
+ assert.equal(isStale('2026-12-04','2026-12-06',calendar),true);
 });
 test('20-day volume average requires the exact prior trading sessions',async()=>{
   const {averagePriorVolume20} = await import('../lib/market/validation.mjs');

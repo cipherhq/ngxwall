@@ -6,6 +6,6 @@ import{decodeHeatmapSnapshot,unavailableHeatmap,type WallHeatmapState}from'./hea
 /** Wall-only stored read; absence of source proof is not a transport failure. */
 export async function getWallHeatmap():Promise<WallHeatmapState>{
  await requireUser();noStore();
- try{const result=await adminClient().rpc('market_wall_heatmap');if(result.error)return unavailableHeatmap(true);return decodeHeatmapSnapshot(result.data);}
+ try{const result=await adminClient().rpc('market_wall_heatmap');if(result.error)return unavailableHeatmap(true);return decodeHeatmapSnapshot(result.data,new Date());}
  catch{return unavailableHeatmap(true);}
 }

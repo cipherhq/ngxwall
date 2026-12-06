@@ -21,11 +21,12 @@ export type SignalResult={signals:StockSignal[];unavailable:boolean;market:Publi
  * persistence or public cache occurs on a research read. */
 export const getSignals=cache(async function getSignals():Promise<SignalResult>{
  await requireUser();noStore();
- return readSignalsForJob(new Date(),await getBaseMarket());
+ const now=new Date();
+ return readSignalsForJob(now,await getBaseMarket(now));
 });
 /** Job-authorized callers use this stored-only core, never a fabricated session. */
 export async function readSignalsForJob(now=new Date(),base?:PublicMarket):Promise<SignalResult>{
- const market=base??await readMarketForJob(watDate(now));
+ const market=base??await readMarketForJob(watDate(now),now);
  const failure:SignalResult={signals:[],unavailable:true,market};
  if(!market.enabled)return failure;
  try{
