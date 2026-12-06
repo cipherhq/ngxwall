@@ -20,7 +20,7 @@ import {getGoalState} from '@/lib/portfolio/queries';
 import {getForecastState} from '@/lib/reports/queries';
 import {getPaperState} from '@/lib/paper/queries';
 import {watTime} from '@/components/forecast-report';
-import {ownerEvents,ownerQuotes} from '@/lib/market/provider';
+import {ownerFacts,ownerEvents,ownerQuotes} from '@/lib/market/provider';
 import {newerQuotes} from '@/lib/market/provider-quotes.mjs';
 
 async function Wall() {
@@ -28,6 +28,11 @@ async function Wall() {
   const asOf = new Date();
   const [market, alert, news, research, forecast, paper, race, goal, mine, strip, heatmap, quotes, events] = await Promise.all([getPublicMarket(asOf), getWallOperationalAlert(), getNews({limit:5}), getSignals(asOf), getForecastState(), getPaperState('shared'), getRaceState('shared'),getGoalState(),getPaperState('mine'),getMarketStrip(),getWallHeatmap(asOf), user.role==='owner'?ownerQuotes():[],user.role==='owner'?ownerEvents():[]]);
   const symbols = new Set(market.prices.map(p=>p.symbol));
+  const leaders = research.signals.filter(s=>s.score!==null && s.levels!==null && !s.stale && symbols.has(s.symbol))
+    .sort((a,b)=>b.score!-a.score! || a.symbol.localeCompare(b.symbol)).slice(0,5);
+  const facts = user.role==='owner' && market.enabled && !research.unavailable && leaders.length
+    ? await ownerFacts(leaders.map(s=>s.symbol)) : [];
+  const amount = (v:number|null)=>v===null?'Unavailable':v.toLocaleString('en-US',{maximumFractionDigits:4});
   const recent = market.enabled ? events.filter(e=>symbols.has(e.symbol)).slice(0,6) : [];
   const updates: {symbol:string;price:number;date:string}[] = market.enabled ? newerQuotes(quotes,market.prices) : [];
   refreshReadFailed(!market.enabled || market.signalsUnavailable===true || alert.active===null || news.unavailable || research.unavailable || forecast.unavailable || paper.unavailable || race.unavailable || goal.unavailable || mine.unavailable || heatmap.backendError);
@@ -42,6 +47,13 @@ async function Wall() {
           <tbody>{updates.map(q=><tr key={q.symbol}><td>{q.symbol}</td><td>{q.price.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:4})}</td><td>{q.date}</td></tr>)}</tbody>
         </table>
       </div>
+    </details>}
+    {facts.length>0 && <details className="status-banner">
+      <summary>Top ideas · Financial results from Investo — investo.ng</summary>
+      <p>Historical figures for the period shown. P/E is reported by Investo and may differ from today’s valuation. These figures do not change scores or order sizes.</p>
+      <ul>{facts.map(({symbol,facts:f})=><li key={symbol}><strong>{symbol}</strong> {f?
+        <>{f.period} · {f.source} · {f.kind} {f.date} · EPS (₦) {amount(f.eps)} · Book value/share (₦) {amount(f.book)} · P/E {amount(f.pe)}</>
+        :'No dated figures available'}</li>)}</ul>
     </details>}
     {recent.length > 0 && <details className="status-banner">
       <summary>Market events · Investo — investo.ng · Latest detection {new Date(recent[0].time).toLocaleDateString('en-US',{timeZone:'Africa/Lagos',dateStyle:'medium'})}</summary>
