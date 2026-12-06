@@ -15,18 +15,18 @@ function fixture(){
   if(name==='market_claim_publication_check')return {data:state.indexClaim?[check]:[],error:null};
   if(name==='market_begin_publication_check')return {data:'source-permit',error:null};
   if(name==='market_admit_ngx_request'){state.events.push('CAS');return {data:state.admit?'source-permit':null,error:null};}
-  if(name==='market_finish_publication_check'){state.events.push('receipt');if(!args.p_error){assert.equal(createHash('sha256').update(Buffer.from(args.p_body,'base64')).digest('hex'),args.p_sha);state.positive=index.publicationListing(new Uint8Array(Buffer.from(args.p_body,'base64')),check.trade_date).published;}return {data:state.finish,error:null};}
+  if(name==='market_finish_publication_check'){state.events.push('receipt');if(!args.p_error){assert.equal(createHash('sha256').update(Buffer.from(args.p_body,'base64')).digest('hex'),args.p_sha);state.positive=index.publicationListing(new Uint8Array(Buffer.from(args.p_body,'base64')),(check.late_target??check.trade_date)).published;}return {data:state.finish,error:null};}
   if(name==='market_end_ngx_request'){state.events.push('release');return {data:true,error:null};}
   if(name==='market_claim_daily_continuation')return {data:state.resume?[state.resume]:[],error:null};
   if(name==='market_claim_published_import'){if(!state.positive||state.consumed)return {data:[],error:null};state.consumed=true;return {data:[{...claim,slot:state.recovery?'dec1-recovery':claim.slot,recovery:state.recovery}],error:null};}
   if(name==='market_finish_scheduler_slot'||name==='market_finish_scheduler_slot_diagnosed')return {data:true,error:null};throw Error('Unexpected RPC '+name);
  }};
  const run=load('lib/market/publication-runner.ts',{'server-only':{},'node:crypto':{createHash},'@/lib/auth/supabase':{adminClient:()=>db},'./ngx-policy':{ensureNgxPolicy:async()=>({ready:state.policy,refreshed:state.refreshed}),authorizeNgxUrl:async(p,u)=>{assert.equal(p,'source-permit');assert.equal(u,index.NGX_PUBLICATION_INDEX_URL);state.events.push('policy');return state.allow;}},'./request-permit':{recordNgxSourceResponse:async error=>state.events.push(error.code||'source-failure')},'./publication-index.mjs':{...index,fetchPublicationIndex:async opts=>index.fetchPublicationIndex({...opts,fetcher:async(u,o)=>{
-  state.events.push('fetch');assert.equal(u,index.NGX_PUBLICATION_INDEX_URL);assert.equal(o.redirect,'error');const rows=state.published?[{Title:'DAILY SUMMARY FOR 01-12-2026',EncodedAbsUrl:officialSummaryUrl('2026-12-01'),Expiry_Date:null}]:[];return new Response(JSON.stringify({d:{results:rows}}),{status:state.status,headers:{'Content-Type':'application/json'}});
+  state.events.push('fetch');assert.equal(u,index.NGX_PUBLICATION_INDEX_URL);assert.equal(o.redirect,'error');const rows=state.rows??(state.published?[{Title:'DAILY SUMMARY FOR 01-12-2026',EncodedAbsUrl:officialSummaryUrl('2026-12-01'),Expiry_Date:null}]:[]);return new Response(JSON.stringify({d:{results:rows}}),{status:state.status,headers:{'Content-Type':'application/json'}});
  }})}});
  const call=async(kind,...args)=>{state.imports.push([kind,...args]);if(state.failure)throw state.failure;return 146;};
  const resume=load('lib/market/daily-continuation.ts',{'server-only':{},'@/lib/auth/supabase':{adminClient:()=>db},'./official':{NgxDeferredError:Deferred,importOfficialEod:(...args)=>call('price-only',...args)},'@/lib/market-strip/ngx-bundle':{importDailyBundle:(...args)=>call('bundle',...args)},'@/lib/alerts':{emitAlert:async a=>{state.alerts.push(a);}},'./official-parser.mjs':{officialSummaryUrl},'./failure-diagnostic.mjs':{ngxFailureDiagnostic:()=>({category:'unknown',httpStatus:null}),ngxFailureStage:()=> 'unknown'}});
- return {state,run:run.runPublicationCheck,resume:resume.resumeDailyNgx};
+ return {state,check,run:run.runPublicationCheck,resume:resume.resumeDailyNgx};
 }
 test('absent official listing stores its actual response but never dispatches the price importer',async()=>{
  const f=fixture();assert.equal(await f.run(),true);assert.equal(await f.resume(),false);assert.deepEqual(f.state.imports,[]);assert.deepEqual(f.state.events,['policy','CAS','fetch','receipt','release']);
@@ -46,4 +46,15 @@ test('actual HTTP404 saves finite failure and releases source permit, without a 
 test('failed receipt cannot publish a successful check; deferred price work retains current claim without failed completion',async()=>{
  const f=fixture();f.state.published=true;f.state.finish=false;await assert.rejects(f.run());assert.equal(f.state.events.at(-1),'release');
  const g=fixture();g.state.published=true;await g.run();g.state.failure=new Deferred('paced');assert.equal(await g.resume(),true);assert.equal(g.state.rpcs.some(([n])=>n==='market_finish_scheduler_slot'),false);
+});
+
+test('closed-day index validates the missing trading date and records invalid target listing',async()=>{
+ const f=fixture();f.check.trade_date='2026-12-05';f.check.late_target='2026-12-04';f.state.rows=[{Title:'DAILY SUMMARY FOR 04-12-2026',EncodedAbsUrl:officialSummaryUrl('2026-12-03'),Expiry_Date:null}];await assert.rejects(f.run(),/Publication check unavailable/);const failure=f.state.rpcs.find(([n,a])=>n==='market_finish_publication_check'&&a.p_error);assert.equal(failure[1].p_error,'invalid_listing');assert.equal(f.state.events.filter(x=>x==='fetch').length,1);
+});
+
+test('target-valid listing is not rejected for an unrelated closed-day conflict',async()=>{
+ const f=fixture();f.check.trade_date='2026-12-05';f.check.late_target='2026-12-04';f.state.rows=[{Title:'DAILY SUMMARY FOR 04-12-2026',EncodedAbsUrl:officialSummaryUrl('2026-12-04'),Expiry_Date:null},{Title:'DAILY SUMMARY FOR 05-12-2026',EncodedAbsUrl:officialSummaryUrl('2026-12-03'),Expiry_Date:null}];assert.equal(await f.run(),true);assert.equal(f.state.positive,true);assert.equal(f.state.events.filter(x=>x==='fetch').length,1);
+});
+test('weekend 401 and 403 responses trigger the existing source-denial stop callback',async()=>{
+ for(const status of [401,403]){const f=fixture();f.check.trade_date='2026-12-05';f.check.late_target='2026-12-04';f.state.status=status;await assert.rejects(f.run(),/Publication check unavailable/);assert.equal(f.state.events.filter(x=>x==='fetch').length,1);assert.ok(f.state.events.includes('ngx_source_denied'));const failure=f.state.rpcs.find(([n,a])=>n==='market_finish_publication_check'&&a.p_error);assert.equal(failure[1].p_error,'source_denied');assert.equal(f.state.events.at(-1),'release');}
 });
