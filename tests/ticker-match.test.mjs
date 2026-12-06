@@ -57,6 +57,7 @@ test('distinguishes the listed Dangote refinery from its cement and sugar issuer
 
 test('subsidiary headlines link neutrally and preserve explicit issuer directions',()=>{
  const companies=[{symbol:'FIRSTHOLDCO',name:'First HoldCo Plc'},{symbol:'STERLINGNG',name:'Sterling Financial Holdings Company Plc'},{symbol:'HONYFLOUR',name:'Honeywell Flour Mill Plc'}];
+ assert.deepEqual(reconcileArticleTickers({headline:'Sterling Bank announces expansion',excerpt:'Sterling Bank Canada issued a statement'},companies,[]),[]);
  const tag=(headline)=>reconcileArticleTickers({headline},companies,[{symbol:'FIRSTHOLDCO',direction:'up'}]);
  assert.deepEqual(tag('FirstBank supports sight-restoring surgeries'),[{symbol:'FIRSTHOLDCO',direction:'neutral'}]);
  assert.deepEqual(tag('Sterling Bank recognised for financing sanitation'),[{symbol:'STERLINGNG',direction:'neutral'}]);
