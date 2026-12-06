@@ -76,9 +76,9 @@ export async function readSignalsForJob(now=new Date(),base?:PublicMarket):Promi
   return {signalThresholds:configured,houseRevision:house.data?.[0]?.revision??0,signals:market.prices.map(stock=>computeSignal({...stock,stale:stock.stale||!histories.get(stock.symbol)?.some(row=>row.trade_date===stock.tradeDate&&Number(row.close)===stock.price&&Number(row.volume)===stock.volume)},{...common,history:histories.get(stock.symbol)??[],fundamentals:fundamentalRows.get(stock.symbol)??[],tags:tickerTags.get(stock.symbol)??[],articles:tickerArticles.get(stock.symbol)??[]})),unavailable:false,market};
  }catch{refreshReadFailed(true);console.error('Stored signals unavailable');return failure;}
 }
-export async function getSignal(symbol:string):Promise<StockSignal|null>{
+export async function getSignal(symbol:string,asOf?:Date):Promise<StockSignal|null>{
  await requireUser();if(!/^[A-Z0-9][A-Z0-9.-]{0,19}$/.test(symbol))return null;
- return (await getSignals()).signals.find(s=>s.symbol===symbol)??null;
+ return (await getSignals(asOf)).signals.find(s=>s.symbol===symbol)??null;
 }
 
 export type ChartEvidenceResult={evidence:SignalEvidence[];unavailable:boolean};

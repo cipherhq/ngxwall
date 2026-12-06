@@ -30,6 +30,7 @@ function fixture() {
    };return q;
   },rpc(name,args,options){
    if(name==='market_eod_summary'){assert.equal(options.count,'exact');state.summaryDate=args.p_today;return db.from('market_eod_prices');}
+   if(name==='market_verified_stock_history'){const data=(state.priceRows??[]).filter(x=>x.trade_date<=args.p_today).sort((a,b)=>b.trade_date.localeCompare(a.trade_date));return {order(){return this},async range(a,b){return {data:data.slice(a,b+1),count:data.length,error:null}}};}
    if(name==='market_verified_signal_history'){const data=state.verified?(state.priceRows??[{market:'NGX',symbol:'ABC',currency:'NGN',trade_date:state.tradeDay,close:state.price,volume:100}]).filter(x=>x.trade_date<=args.p_today):[];return {order(){return this},async range(a,b){return {data:data.slice(a,b+1),count:data.length,error:null}}};}
    assert.equal(name,'import_market_csv');state.price=20;return Promise.resolve({data:1,error:null});
   }};
@@ -57,9 +58,13 @@ test('real market projection retains an older dated close as stale and hides pre
 });
 
 test('unverified latest observations never acquire a fresh label',async()=>{
- const {state,queries}=fixture();state.day='2026-12-04';state.tradeDay=state.day;state.calendar=[{calendar_date:state.day,is_trading_day:true}];state.verified=false;const result=await queries.readMarketForJob(state.day,new Date('2026-12-04T16:00:00Z'));assert.equal(result.prices.length,1);assert.equal(result.prices[0].stale,true);
+ const {state,queries}=fixture();state.day='2026-12-04';state.tradeDay=state.day;state.calendar=[{calendar_date:state.day,is_trading_day:true}];state.verified=false;const result=await queries.readMarketForJob(state.day,new Date('2026-12-04T16:00:00Z'));assert.equal(result.prices.length,0);
 });
 
 test('a premature same-day observation cannot shadow the prior verified close',async()=>{
  const {state,queries}=fixture();state.day='2026-12-04';state.calendar=[{calendar_date:'2026-12-03',is_trading_day:true},{calendar_date:'2026-12-04',is_trading_day:true}];state.priceRows=['2026-12-03','2026-12-04'].map((trade_date,i)=>({market:'NGX',symbol:'ABC',currency:'NGN',trade_date,close:10+i,volume:100,change_pct:null,market_cap:null}));const before=await queries.readMarketForJob(state.day,new Date('2026-12-04T14:59:59Z'));assert.equal(before.prices[0].tradeDate,'2026-12-03');assert.equal(before.prices[0].stale,false);const after=await queries.readMarketForJob(state.day,new Date('2026-12-04T15:00:00Z'));assert.equal(after.prices[0].tradeDate,'2026-12-04');assert.equal(after.prices[0].stale,false);
+});
+
+test('stock chart history cannot include a premature same-day close',async()=>{
+ const {state,queries}=fixture();state.day='2026-12-04';state.priceRows=['2026-12-03','2026-12-04'].map((trade_date,i)=>({symbol:'ABC',trade_date,close:10+i}));const before=await queries.getPublicStockHistory('ABC',new Date('2026-12-04T14:59:59Z'));assert.deepEqual(Array.from(before,x=>x.tradeDate),['2026-12-03']);const after=await queries.getPublicStockHistory('ABC',new Date('2026-12-04T15:00:00Z'));assert.deepEqual(Array.from(after,x=>x.tradeDate),['2026-12-03','2026-12-04']);
 });

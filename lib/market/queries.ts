@@ -54,6 +54,9 @@ function decimal(value: unknown): number | null {
   const n = Number(value);
   return Number.isFinite(n) && Math.abs(n) <= Number.MAX_SAFE_INTEGER ? n : null;
 }
+function latestCompletedDate(today:string,asOf:Date):string {
+  return isEodDateReady(today,asOf) ? today : new Date(new Date(`${today}T00:00:00Z`).getTime()-86400000).toISOString().slice(0,10);
+}
 function formatClose(date: string): string {
   const d = new Date(`${date}T12:00:00Z`);
   return `Close, ${new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'Africa/Lagos' }).format(d)}`;
@@ -64,7 +67,7 @@ function formatClose(date: string): string {
 export async function readMarketForJob(today:string,asOf:Date):Promise<PublicMarket> {
   const db=adminClient();
   const since = new Date(`${today}T00:00:00Z`); since.setUTCDate(since.getUTCDate() - 32);
-  const summaryDate = isEodDateReady(today,asOf) ? today : new Date(new Date(`${today}T00:00:00Z`).getTime()-86400000).toISOString().slice(0,10);
+  const summaryDate = latestCompletedDate(today,asOf);
   const [instruments, prices, calendar, verified, importRun] = await Promise.all([
     fetchCompletePages((start,end)=>db.from('market_instruments').select('market,symbol,currency,name,sector,sector_report_date,sector_source_url,sector_source_sha256,sector_mapping_version',{count:'exact'}).eq('market','NGX').order('symbol').range(start,end),{maxRows:2000}),
     fetchCompletePages((start,end)=>db.rpc('market_eod_summary',{p_today:summaryDate},{count:'exact'}).order('symbol').range(start,end),{maxRows:2000}),
@@ -84,6 +87,7 @@ export async function readMarketForJob(today:string,asOf:Date):Promise<PublicMar
     seen.add(row.symbol);
     const source=proof.get(`${row.symbol}:${row.trade_date}`);
     const verifiedRow=source?.market==='NGX'&&source.currency==='NGN'&&decimal(source.close)===price&&decimal(source.volume)===decimal(row.volume);
+    if(!verifiedRow)continue;
     projected.push({ symbol: item.symbol, name: item.name, sector: item.sector, sectorEvidence:typeof item.sector_report_date==='string'&&typeof item.sector_source_url==='string'&&item.sector_source_url===`https://doclib.ngxgroup.com/DownloadsContent/DAILY%20SUMMARY%20FOR%20${item.sector_report_date.slice(8,10)}-${item.sector_report_date.slice(5,7)}-${item.sector_report_date.slice(0,4)}.pdf`&&/^[0-9a-f]{64}$/.test(item.sector_source_sha256)&&item.sector_mapping_version==='ngx-official-sections-v1'?{date:item.sector_report_date,url:item.sector_source_url,sha:item.sector_source_sha256,version:item.sector_mapping_version}:null, market: 'NGX', currency: 'NGN', price,
     changePct: decimal(row.change_pct), volume: decimal(row.volume), marketCap: decimal(row.market_cap),
     avgVolume20: decimal(row.avg_volume20),
@@ -96,7 +100,7 @@ export async function readMarketForJob(today:string,asOf:Date):Promise<PublicMar
     historyObserved: decimal(row.history_observed)??0, historyExpected: decimal(row.history_expected),
     historyCalendarKnown: row.history_calendar_known===true, historyComplete: row.history_complete===true,
     pe: null, dividendYield: null, high52: decimal(row.high52), low52: decimal(row.low52), score: null, sentiment: null, liquid: null, tradeDate: row.trade_date,
-    sourceLabel: 'Source: NGX, end of day', stale: !verifiedRow || isStale(row.trade_date,today,calendar,asOf), asOfLabel: formatClose(row.trade_date) });
+    sourceLabel: 'Source: NGX, end of day', stale: isStale(row.trade_date,today,calendar,asOf), asOfLabel: formatClose(row.trade_date) });
   }
   return {enabled:true,prices:projected,latestImportFailed:importRun.data?.[0]?.status === 'failed'};
 }
@@ -121,27 +125,27 @@ export async function getPublicMarket(asOf?:Date):Promise<PublicMarket> {
   })};
 }
 
-export async function getPublicStock(symbol: string): Promise<PublicPrice | null> {
+export async function getPublicStock(symbol: string,asOf?:Date): Promise<PublicPrice | null> {
   if (!/^[A-Z0-9][A-Z0-9.-]{0,19}$/.test(symbol)) return null;
-  const data = await getPublicMarket();
+  const data = await getPublicMarket(asOf);
   return data.prices.find(price => price.symbol === symbol) ?? null;
 }
 
-async function readStockHistory(symbol:string,today:string):Promise<Array<{tradeDate:string;price:number}>> {
+async function readStockHistory(symbol:string,today:string,asOf:Date):Promise<Array<{tradeDate:string;price:number}>> {
   const db=adminClient();
-  const result=await fetchCompletePages((start,end)=>db.rpc('market_verified_stock_history',{p_symbol:symbol,p_today:today},{count:'exact'}).order('trade_date',{ascending:false}).range(start,end),{maxRows:260,allowPrefix:true});
+  const result=await fetchCompletePages((start,end)=>db.rpc('market_verified_stock_history',{p_symbol:symbol,p_today:latestCompletedDate(today,asOf)},{count:'exact'}).order('trade_date',{ascending:false}).range(start,end),{maxRows:260,allowPrefix:true});
   if (!result) throw new Error('Market history unavailable');
   return (result as Array<{trade_date:string;close:unknown}>).flatMap(row=>{
     const price=decimal(row.close);
-    return price && price>0 && /^\d{4}-\d{2}-\d{2}$/.test(row.trade_date) ? [{tradeDate:row.trade_date,price}] : [];
+    return price && price>0 && isEodDateReady(row.trade_date,asOf) ? [{tradeDate:row.trade_date,price}] : [];
   }).reverse();
 }
 /** EOD history is available only to active allowlisted sessions. */
-export async function getPublicStockHistory(symbol:string):Promise<Array<{tradeDate:string;price:number}>> {
+export async function getPublicStockHistory(symbol:string,asOf=new Date()):Promise<Array<{tradeDate:string;price:number}>> {
   await requireUser();
   if (!/^[A-Z0-9][A-Z0-9.-]{0,19}$/.test(symbol)) return [];
   try {
     noStore();
-    return await readStockHistory(symbol,watDate());
+    return await readStockHistory(symbol,watDate(asOf),asOf);
   } catch { refreshReadFailed(true);return []; }
 }
