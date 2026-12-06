@@ -14,3 +14,12 @@ test('partial and overlapping responses do not leak into the Wall',async()=>{
   await assert.rejects(readQuotes(page=>feed(page,'ABC')),/symbol/);
   await assert.rejects(readQuotes(()=>feed(1,'ABC')),/pagination/);
 });
+
+import {investoEvents} from '../lib/market/provider-quotes.mjs';
+test('Investo uses known event types and safe source links within the preceding 30 days',()=>{
+  const time=Date.parse('2026-12-06T14:00:00Z');
+  const item={type:'dividend',symbol:'ABC',detected_at:new Date(time).toISOString(),share_url:'https://investo.ng/sig/abc',headline:'Untrusted copy'};
+  assert.deepEqual(investoEvents([item,{...item,type:'buy'},{...item,share_url:'https://investo.ng.evil.test/sig/x'},
+    {...item,detected_at:'2026-10-26T12:00:00Z'},{...item,detected_at:'2026-12-07T01:00:00Z'}],time),
+    [{symbol:'ABC',label:'Dividend',time,url:item.share_url}]);
+});

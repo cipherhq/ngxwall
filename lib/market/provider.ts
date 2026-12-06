@@ -2,7 +2,7 @@ import 'server-only';
 import {unstable_cache} from 'next/cache';
 import {adminClient} from '@/lib/auth/supabase';
 import {isEodDateReady,watDate} from './validation.mjs';
-import {readQuotes} from './provider-quotes.mjs';
+import {investoEvents,readQuotes} from './provider-quotes.mjs';
 
 const cached = unstable_cache(async (session:string) => {
   const signal = AbortSignal.timeout(8000);
@@ -22,20 +22,51 @@ const cached = unstable_cache(async (session:string) => {
   }
 },['ngn-owner-quotes-v1'],{revalidate:14400});
 
-export async function ownerQuotes() {
-  if (!process.env.NGN_MARKET_API_KEY) return [];
+async function completedSession(history = false) {
   const now = new Date(), today = watDate(now);
   const {data,error} = await adminClient().from('market_calendar')
     .select('calendar_date,is_trading_day').eq('market','NGX')
     .lte('calendar_date',today).order('calendar_date',{ascending:false}).limit(10);
-  if (error || !data?.length) return [];
+  if (error || !data?.length) return null;
   for (const [index,day] of data.entries()) {
     const expected = new Date(Date.parse(today+'T00:00:00Z')-index*86400000).toISOString().slice(0,10);
-    if (day.calendar_date!==expected || typeof day.is_trading_day!=='boolean') return [];
+    if (day.calendar_date!==expected || typeof day.is_trading_day!=='boolean') return null;
     if (!day.is_trading_day) continue;
-    if (!isEodDateReady(expected,now)) return [];
-    const rows = await cached(expected);
-    return rows.filter(row=>row.date===expected);
+    if (!isEodDateReady(expected,now)) {
+      if (history) continue;
+      return null;
+    }
+    return expected;
   }
-  return [];
+  return null;
+}
+
+export async function ownerQuotes() {
+  if (!process.env.NGN_MARKET_API_KEY) return [];
+  const session = await completedSession();
+  if (!session) return [];
+  return (await cached(session)).filter(row=>row.date===session);
+}
+
+const signals = unstable_cache(async (session:string) => {
+  try {
+    const response = await fetch('https://investo.ng/api/v1/signals?limit=100',{
+      headers:{Authorization:'Bearer '+process.env.INVESTO_API_KEY},
+      redirect:'error',cache:'no-store',signal:AbortSignal.timeout(4000)
+    });
+    if (!response.ok) throw Error('HTTP '+response.status);
+    const body = await response.json();
+    if (body.ok !== true) throw Error('Invalid response');
+    return investoEvents(body.data,Date.now()).filter(e=>watDate(new Date(e.time))<=session);
+  } catch (error) {
+    console.error('Investo signals unavailable',session,error instanceof Error && /^HTTP \d{3}$/.test(error.message)?error.message:'feed or transport error');
+    return [];
+  }
+},['investo-events-v1'],{revalidate:14400});
+
+export async function ownerEvents() {
+  if (!process.env.INVESTO_API_KEY) return [];
+  const session = await completedSession(true);
+  if (!session) return [];
+  return (await signals(session)).filter(e=>e.time>=Date.now()-30*86400000);
 }
