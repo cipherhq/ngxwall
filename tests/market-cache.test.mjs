@@ -14,7 +14,7 @@ function load(path,deps) {
  runInNewContext(`(function(exports,require){${compiled}\n})`,{Date,URL,Intl,Map,Set,Number,Error,console})(exports,require);return exports;
 }
 function fixture() {
- const state={enabled:false,rights:true,flagError:false,failPrices:false,disableDuringRead:false,day:'2026-11-27',tradeDay:'2026-11-27',calendar:[],verified:true,priceRows:null,price:10,reads:0,context:'member',authorized:true};
+ const state={enabled:false,rights:true,flagError:false,failPrices:false,disableDuringRead:false,day:'2026-11-27',tradeDay:'2026-11-27',calendar:[],verified:true,verifiedDates:null,priceRows:null,price:10,reads:0,context:'member',authorized:true};
  const caches=[];
  const cache={
   unstable_noStore() {},
@@ -30,8 +30,8 @@ function fixture() {
    };return q;
   },rpc(name,args,options){
    if(name==='market_eod_summary'){assert.equal(options.count,'exact');state.summaryDate=args.p_today;return db.from('market_eod_prices');}
-   if(name==='market_verified_stock_history'){const data=(state.priceRows??[]).filter(x=>x.trade_date<=args.p_today).sort((a,b)=>b.trade_date.localeCompare(a.trade_date));return {order(){return this},async range(a,b){return {data:data.slice(a,b+1),count:data.length,error:null}}};}
-   if(name==='market_verified_signal_history'){const data=state.verified?(state.priceRows??[{market:'NGX',symbol:'ABC',currency:'NGN',trade_date:state.tradeDay,close:state.price,volume:100}]).filter(x=>x.trade_date>=args.p_from&&x.trade_date<=args.p_today):[];return {order(){return this},async range(a,b){return {data:data.slice(a,b+1),count:data.length,error:null}}};}
+   if(name==='market_verified_stock_history'){const data=(state.verified?state.priceRows??[]:[]).filter(x=>x.trade_date<=args.p_today&&(!state.verifiedDates||state.verifiedDates.includes(x.trade_date))).sort((a,b)=>b.trade_date.localeCompare(a.trade_date));return {order(){return this},async range(a,b){return {data:data.slice(a,b+1),count:data.length,error:null}}};}
+   if(name==='market_verified_signal_history'){const data=state.verified?(state.priceRows??[{market:'NGX',symbol:'ABC',currency:'NGN',trade_date:state.tradeDay,close:state.price,volume:100}]).filter(x=>x.trade_date>=args.p_from&&x.trade_date<=args.p_today&&(!state.verifiedDates||state.verifiedDates.includes(x.trade_date))):[];return {order(){return this},async range(a,b){return {data:data.slice(a,b+1),count:data.length,error:null}}};}
    assert.equal(name,'import_market_csv');state.price=20;return Promise.resolve({data:1,error:null});
   }};
  const deps={'server-only':{},'@/lib/auth/supabase':{adminClient:()=>db},'@/lib/auth/session':{requireUser:async()=>{if(!state.authorized)throw Error('redirect:/login');return {id:'member'}}},'next/cache':cache,'./validation.mjs':{isStale,isEodDateReady,averagePriorVolume20,momentumPrior20,watDate:()=>state.day,parseMarketCsv:()=>[{symbol:'ABC'}]},'./pagination.mjs':{fetchCompletePages}};
@@ -71,4 +71,8 @@ test('stock chart history cannot include a premature same-day close',async()=>{
 
 test('a verified close older than the calendar window remains visible and stale',async()=>{
  const {state,queries}=fixture();state.day='2026-12-06';state.tradeDay='2026-10-01';state.calendar=[{calendar_date:'2026-12-06',is_trading_day:false}];const result=await queries.readMarketForJob(state.day,new Date('2026-12-06T12:00:00Z'));assert.equal(result.prices.length,1);assert.equal(result.prices[0].tradeDate,'2026-10-01');assert.equal(result.prices[0].stale,true);assert.equal(result.prices[0].asOfLabel,'Close, Oct 1');
+});
+
+test('newer unverified observation does not hide the previous verified close',async()=>{
+ const {state,queries}=fixture();state.day='2026-12-04';state.calendar=[{calendar_date:'2026-12-03',is_trading_day:true},{calendar_date:'2026-12-04',is_trading_day:true}];state.verifiedDates=['2026-12-03'];state.priceRows=['2026-12-03','2026-12-04'].map((trade_date,i)=>({market:'NGX',symbol:'ABC',currency:'NGN',trade_date,close:10+i,volume:100,change_pct:5,market_cap:1000}));const result=await queries.readMarketForJob(state.day,new Date('2026-12-04T16:00:00Z'));assert.equal(result.prices.length,1);assert.equal(result.prices[0].tradeDate,'2026-12-03');assert.equal(result.prices[0].price,10);assert.equal(result.prices[0].stale,true);assert.equal(result.prices[0].changePct,null);assert.equal(result.prices[0].volume,null);assert.equal(result.prices[0].marketCap,null);
 });

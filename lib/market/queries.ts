@@ -91,6 +91,7 @@ export async function readMarketForJob(today:string,asOf:Date):Promise<PublicMar
   const metadata = new Map(instruments.map(x=>[x.symbol,x]));
   const proof = new Map(verifiedRows.map(x=>[`${x.symbol}:${x.trade_date}`,x]));
   const seen = new Set<string>(); const projected: PublicPrice[] = [];
+  const unverifiedSymbols:string[]=[];
   type SummaryRow = {symbol:string; currency:string; trade_date:string; close:unknown; change_pct:unknown; volume:unknown; market_cap:unknown; avg_volume20:unknown; momentum20_pct:unknown; high52:unknown; low52:unknown;change_pct_source?:unknown;moving_average50?:unknown;volume_ratio20?:unknown;observed_close_min?:unknown;observed_close_max?:unknown;history_first?:unknown;history_last?:unknown;history_observed?:unknown;history_expected?:unknown;history_calendar_known?:unknown;history_complete?:unknown};
   for (const row of prices as SummaryRow[]) {
     if (seen.has(row.symbol)) continue;
@@ -99,7 +100,7 @@ export async function readMarketForJob(today:string,asOf:Date):Promise<PublicMar
     seen.add(row.symbol);
     const source=proof.get(`${row.symbol}:${row.trade_date}`);
     const verifiedRow=source?.market==='NGX'&&source.currency==='NGN'&&decimal(source.close)===price&&decimal(source.volume)===decimal(row.volume);
-    if(!verifiedRow)continue;
+    if(!verifiedRow){unverifiedSymbols.push(row.symbol);continue;}
     projected.push({ symbol: item.symbol, name: item.name, sector: item.sector, sectorEvidence:typeof item.sector_report_date==='string'&&typeof item.sector_source_url==='string'&&item.sector_source_url===`https://doclib.ngxgroup.com/DownloadsContent/DAILY%20SUMMARY%20FOR%20${item.sector_report_date.slice(8,10)}-${item.sector_report_date.slice(5,7)}-${item.sector_report_date.slice(0,4)}.pdf`&&/^[0-9a-f]{64}$/.test(item.sector_source_sha256)&&item.sector_mapping_version==='ngx-official-sections-v1'?{date:item.sector_report_date,url:item.sector_source_url,sha:item.sector_source_sha256,version:item.sector_mapping_version}:null, market: 'NGX', currency: 'NGN', price,
     changePct: decimal(row.change_pct), volume: decimal(row.volume), marketCap: decimal(row.market_cap),
     avgVolume20: decimal(row.avg_volume20),
@@ -114,6 +115,22 @@ export async function readMarketForJob(today:string,asOf:Date):Promise<PublicMar
     pe: null, dividendYield: null, high52: decimal(row.high52), low52: decimal(row.low52), score: null, sentiment: null, liquid: null, tradeDate: row.trade_date,
     sourceLabel: 'Source: NGX, end of day', stale: isStale(row.trade_date,today,calendar,asOf), asOfLabel: formatClose(row.trade_date) });
   }
+  // An unverified newer observation must not hide the last verified close.
+  // The history RPC independently checks the session manifest and calendar.
+  for(let offset=0;offset<unverifiedSymbols.length;offset+=8){
+    const symbols=unverifiedSymbols.slice(offset,offset+8);
+    const histories=await Promise.all(symbols.map(symbol=>fetchCompletePages((start,end)=>db.rpc('market_verified_stock_history',{p_symbol:symbol,p_today:summaryDate},{count:'exact'}).order('trade_date',{ascending:false}).range(start,end),{maxRows:1,allowPrefix:true})));
+    if(histories.some(history=>!history))throw new Error('Market history unavailable');
+    for(let i=0;i<symbols.length;i++){
+      const item=metadata.get(symbols[i]), row=histories[i]?.[0] as {trade_date:string;close:unknown}|undefined;
+      const price=decimal(row?.close);
+      if(!item||item.currency!=='NGN'||!row||!price||price<=0||!isEodDateReady(row.trade_date,asOf))continue;
+      projected.push({symbol:item.symbol,name:item.name,sector:item.sector,market:'NGX',currency:'NGN',price,
+        changePct:null,volume:null,marketCap:null,avgVolume20:null,momentum20Pct:null,pe:null,dividendYield:null,high52:null,low52:null,score:null,sentiment:null,liquid:null,tradeDate:row.trade_date,
+        sourceLabel:'Source: NGX, end of day',stale:true,asOfLabel:formatClose(row.trade_date)});
+    }
+  }
+  projected.sort((a,b)=>a.symbol<b.symbol?-1:a.symbol>b.symbol?1:0);
   return {enabled:true,prices:projected,latestImportFailed:importRun.data?.[0]?.status === 'failed'};
 }
 export async function getBaseMarket(asOf=new Date()):Promise<PublicMarket> {
