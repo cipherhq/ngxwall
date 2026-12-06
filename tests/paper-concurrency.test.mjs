@@ -5,7 +5,7 @@ const attempt=(sql,env)=>new Promise((resolve,reject)=>{const c=spawn('psql',['-
 test('concurrent activation, proposal and approval caps, cross-day first-fill cap, partial continuation and fencing',{skip:!enabled},async()=>{
  const base=process.env.PGDATABASE;if(!base?.includes('disposable'))throw Error('Disposable template required');const db=`paper_${process.pid}_disposable`;run('createdb',['-T',base,db]);const env={...process.env,PGDATABASE:db};const sql=s=>run('psql',['-X','-At','-v','ON_ERROR_STOP=1','-c',s],env);
  try{
- sql("insert into auth.users(id)values('87000000-0000-4000-8000-000000000001');insert into public.app_allowlist(user_id,email,role,status)values('87000000-0000-4000-8000-000000000001','concurrency@synthetic.test','owner','active');select public.paper_set_enabled('87000000-0000-4000-8000-000000000001',true);");
+ sql("set session_replication_role=replica;insert into auth.users(id)values('87000000-0000-4000-8000-000000000001');insert into public.app_allowlist(user_id,email,role,status)values('87000000-0000-4000-8000-000000000001','concurrency@synthetic.test','owner','active');set session_replication_role=origin;select public.paper_set_enabled('87000000-0000-4000-8000-000000000001',true);");
  const activate="select public.paper_initialize('87000000-0000-4000-8000-000000000001','shared')";const activations=await Promise.all([attempt(activate,env),attempt(activate,env)]);assert.ok(activations.every(x=>x.code===0));assert.equal(activations[0].out,activations[1].out);assert.equal(sql("select count(*)from public.paper_ledger where kind='opening'"),'1');
  const aid=activations[0].out.trim();
  // Synthetic fills need the latest completed session, including today after
