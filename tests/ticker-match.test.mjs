@@ -54,3 +54,13 @@ test('distinguishes the listed Dangote refinery from its cement and sugar issuer
  assert.deepEqual(matchArticleTickers({headline:'Dangote Cement reports results'},issuers),['DANGCEM']);
  assert.deepEqual(matchArticleTickers({headline:'Aliko Dangote speaks on the economy'},issuers),[]);
 });
+
+test('subsidiary headlines link neutrally and preserve explicit issuer directions',()=>{
+ const companies=[{symbol:'FIRSTHOLDCO',name:'First HoldCo Plc'},{symbol:'STERLINGNG',name:'Sterling Financial Holdings Company Plc'},{symbol:'HONYFLOUR',name:'Honeywell Flour Mill Plc'}];
+ const tag=(headline)=>reconcileArticleTickers({headline},companies,[{symbol:'FIRSTHOLDCO',direction:'up'}]);
+ assert.deepEqual(tag('FirstBank supports sight-restoring surgeries'),[{symbol:'FIRSTHOLDCO',direction:'neutral'}]);
+ assert.deepEqual(tag('Sterling Bank recognised for financing sanitation'),[{symbol:'STERLINGNG',direction:'neutral'}]);
+ assert.deepEqual(tag('FirstBank Ghana and Sterling Bank Canada'),[]);
+ assert.deepEqual(tag('Honeywell Flour Mills leads gainers'),[{symbol:'HONYFLOUR',direction:'neutral'}]);
+ assert.deepEqual(tag('First HoldCo posts results for FirstBank'),[{symbol:'FIRSTHOLDCO',direction:'up'}]);
+});
