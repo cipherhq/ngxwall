@@ -76,3 +76,17 @@ test('reservation failures persist a safe known category, stage and slot without
   const {s,m}=fixture();s.reserveFailure=error;assert.equal((await m.runForecastJob()).status,'unavailable');assert.equal(s.calls.some(c=>c.name==='provider'),false);const detail=s.calls.find(c=>c.name==='forecast_record_status').args.p_reason;assert.match(detail,/stage=forecast_reserve; input=2026-11-29:weekly/);assert.ok(detail.includes('reason='+expected));assert.equal(s.alerts[0].detail,detail);assert.doesNotMatch(JSON.stringify(s.alerts)+detail,/RAW_/);
  }
 });
+
+test('a flood of general news cannot displace an issuer story and a macro release',async()=>{
+ const {s,m,tables}=fixture(),tag=tables.news_latest_tags[0],article=tables.news_articles[0];
+ for(let i=0;i<40;i++){
+  const id='other-'+i;
+  tables.news_articles.unshift({...article,id});
+  tables.news_latest_tags.unshift({...tag,article_id:id,event_type:'other',tickers:[]});
+ }
+ Object.assign(tag,{event_type:'macro',impact:1,tickers:[]});
+ tables.news_articles.push({...article,id:'issuer'});
+ tables.news_latest_tags.push({...tag,article_id:'issuer',event_type:'earnings',tickers:[{symbol:'DANGREF'}]});
+ await m.runForecastJob();
+ assert.deepEqual(Array.from(s.calls.find(c=>c.name==='forecast_reserve').args.p_snapshot.sources,x=>x.id),['issuer','news']);
+});
