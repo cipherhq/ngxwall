@@ -16,7 +16,7 @@ function tagAt(tag:CorrectedTag,at:number):StoredSignalTag {
  const additions=tag.reviewed_ticker_added_at&&Date.parse(tag.reviewed_ticker_added_at)<=at&&Array.isArray(tag.reviewed_ticker_additions)?tag.reviewed_ticker_additions:[];
  return {...tag,tickers:[...(Array.isArray(base)?base:[]),...additions]};
 }
-export type SignalResult={signals:StockSignal[];unavailable:boolean;market:PublicMarket;houseRevision?:number;signalThresholds?:{minScore:number;minCoverage:number}};
+export type SignalResult={signals:StockSignal[];unavailable:boolean;market:PublicMarket;houseRevision?:number;signalThresholds?:{minScore:number;minCoverage:number};signalThresholdsSourceId?:string|null};
 /** Shared, server-only, request-scoped computation. No imports, model calls,
  * persistence or public cache occurs on a research read. */
 export const getSignals=cache(async function getSignals(asOf?:Date):Promise<SignalResult>{
@@ -36,11 +36,11 @@ export async function readSignalsForJob(now=new Date(),base?:PublicMarket):Promi
    fetchCompletePages((start,end)=>db.from('market_calendar').select('calendar_date,is_trading_day',{count:'exact'}).eq('market','NGX').gte('calendar_date',historySince).lte('calendar_date',today).order('calendar_date').range(start,end),{maxRows:66}),
    fetchCompletePages((start,end)=>db.rpc('market_verified_signal_history',{p_from:historySince,p_today:today},{count:'exact'}).order('symbol').order('trade_date').range(start,end),{maxRows:100000}),
    fetchCompletePages((start,end)=>db.from('news_articles').select('id,market,currency,source_id,cluster_id,headline,url,published_at',{count:'exact'}).eq('market','NGX').eq('currency','NGN').gte('published_at',since).lte('published_at',now.toISOString()).order('published_at').order('id').range(start,end),{maxRows:10000}),
-   db.from('news_sources').select('id,name,publisher_group,independence_verified,source_type').order('id'),
+   db.from('news_sources').select('id,name,publisher_group,independence_verified,source_type,score_policy_updated_at').order('id'),
    fetchCompletePages((start,end)=>db.from('market_fundamental_snapshots').select('id,market,symbol,currency,pe,dividend_yield,as_of,source_url,created_at',{count:'exact'}).eq('market','NGX').eq('currency','NGN').lte('as_of',today).lte('created_at',now.toISOString()).order('symbol').order('as_of',{ascending:false}).order('created_at',{ascending:false}).order('id').range(start,end),{maxRows:10000}),
    db.from('strategy_rule_versions').select('revision,rules').eq('scope','house').is('user_id',null).lte('created_at',now.toISOString()).order('revision',{ascending:false}).limit(1),
    db.rpc('primary_fundamental_projection',{p_now:now.toISOString()}),
-   db.from('paper_execution_policies').select('policy').lte('effective_date',today).order('created_at',{ascending:false}).order('id',{ascending:false}).limit(1),
+   db.from('paper_execution_policies').select('id,policy').lte('effective_date',today).lte('created_at',now.toISOString()).order('created_at',{ascending:false}).order('id',{ascending:false}).limit(1),
   ]);
   if(!calendar||!history||!articles||sources.error||!fundamentals||house.error||execution.error)throw Error('Signal inputs unavailable');
   // Bound URL/filter length and still require complete rows for every batch.
@@ -73,7 +73,7 @@ export async function readSignalsForJob(now=new Date(),base?:PublicMarket):Promi
   const configured=execution.data?.[0]?.policy?.signalThresholds??{minScore:60,minCoverage:80};
   if(typeof configured.minScore!=='number'||typeof configured.minCoverage!=='number'||configured.minScore<0||configured.minScore>100||configured.minCoverage<0||configured.minCoverage>100)throw Error('Signal thresholds unavailable');
   const common={signalThresholds:configured,primaryFundamentals:primary.error?[]:(primary.data??[]),calendar:calendar as CalendarRow[],sources:(sources.data??[]) as SignalSource[],houseRules:house.data?.[0]?validateRules(house.data[0].rules):{...DEFAULT_RULES},houseRevision:house.data?.[0]?.revision??0,now};
-  return {signalThresholds:configured,houseRevision:house.data?.[0]?.revision??0,signals:market.prices.map(stock=>computeSignal({...stock,stale:stock.stale||!histories.get(stock.symbol)?.some(row=>row.trade_date===stock.tradeDate&&Number(row.close)===stock.price&&Number(row.volume)===stock.volume)},{...common,history:histories.get(stock.symbol)??[],fundamentals:fundamentalRows.get(stock.symbol)??[],tags:tickerTags.get(stock.symbol)??[],articles:tickerArticles.get(stock.symbol)??[]})),unavailable:false,market};
+  return {signalThresholds:configured,signalThresholdsSourceId:execution.data?.[0]?.id??null,houseRevision:house.data?.[0]?.revision??0,signals:market.prices.map(stock=>computeSignal({...stock,stale:stock.stale||!histories.get(stock.symbol)?.some(row=>row.trade_date===stock.tradeDate&&Number(row.close)===stock.price&&Number(row.volume)===stock.volume)},{...common,history:histories.get(stock.symbol)??[],fundamentals:fundamentalRows.get(stock.symbol)??[],tags:tickerTags.get(stock.symbol)??[],articles:tickerArticles.get(stock.symbol)??[]})),unavailable:false,market};
  }catch{refreshReadFailed(true);console.error('Stored signals unavailable');return failure;}
 }
 export async function getSignal(symbol:string,asOf?:Date):Promise<StockSignal|null>{

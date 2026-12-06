@@ -34,6 +34,10 @@ test('news corroboration is per exact ticker, verified independent group and val
   {tags:[tags[0],{...tags[1],impact:6}]},
  ]){const x={...input(),...changed};assert.equal(newsContribution('ALPHA',x.articles,x.tags,x.sources,now).normalized,null);}
 });
+test('a publisher policy changed after the score cutoff cannot corroborate an earlier signal',()=>{
+ const changed=[sources[0],{...sources[1],score_policy_updated_at:'2026-11-29T12:00:01Z'}];
+ assert.equal(newsContribution('ALPHA',articles,tags,changed,now).normalized,null);
+});
 test('publisher duplicates count once and do not overweight one group or another cluster',()=>{
  const extra={...articles[0],id:'duplicate'},extraTag={...tags[0],id:'tagduplicate',article_id:'duplicate',created_at:'2026-11-28T12:02:00Z'};
  const n=newsContribution('ALPHA',[...articles,extra],[...tags,extraTag],sources,now);assert.equal(n.normalized,1);assert.equal(n.evidence.filter(e=>e.eligible).length,2);assert.equal(n.evidence.filter(e=>e.reason.includes('Duplicate')).length,1);
