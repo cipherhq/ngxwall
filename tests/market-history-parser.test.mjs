@@ -26,3 +26,13 @@ test('backfill rejects previous trade dates even within a printed-date-valid edi
  assert.throws(()=>parseHistoricalSummary(text.replace('Printed 20/11/2026','Printed 21/11/2026'),date,evidence),/post-close/);
  assert.throws(()=>parseHistoricalSummary(text.replace('EQUITIES TOTALS 2 30','EQUITIES TOTALS 2 31'),date,evidence),/totals/);
 });
+test('historical parsing resolves a unique 30-character name only from same-date shares',()=>{
+ const short='DANGOTE PETROLEUM REFINERY AND';
+ const full='DANGOTE PETROLEUM REFINERY AND PETROCHEMICALS FZE';
+ assert.equal(short.length,30);
+ const summary=text.replace('OLD ALPHA PLC',short);
+ const source={...evidence,identities:[{symbol:'DANGREF',name:full}]};
+ assert.equal(parseHistoricalSummary(summary,date,source).records[0].name,full);
+ assert.throws(()=>parseHistoricalSummary(summary,date,{...source,reportDate:'2026-11-19'}),/evidence/);
+ assert.throws(()=>parseHistoricalSummary(summary,date,{...source,identities:[...source.identities,{symbol:'OTHER',name:short+' OTHER PLC'}]}),/Ambiguous/);
+});

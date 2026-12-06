@@ -58,7 +58,7 @@ export async function loadLegacyCompleteHistory(date:string):Promise<{summaryBod
 
 /** Routes calling this adapter must retain maxDuration=60. Each invocation
  * downloads at most one document. All pacing and attempts are durable SQL. */
-export async function resumeHistoryBackfill() {
+export async function resumeHistoryBackfill({lateOnly=false}:{lateOnly?:boolean}={}) {
  const db=adminClient();
  const advance=async(t:HistoryTarget,args:Record<string,unknown>)=>{
   const result=await db.rpc('market_history_advance',{p_date:t.trade_date,p_token:t.lease_token,...args});
@@ -88,7 +88,7 @@ export async function resumeHistoryBackfill() {
  };
  return runHistoryStep({
   claim:async()=>{
-   const result=await db.rpc('market_history_claim');
+   const result=await db.rpc(lateOnly?'market_history_claim_late':'market_history_claim');
    if(result.error) throw new Error('History claim unavailable');
    if(!Array.isArray(result.data) || result.data.length===0) return null;
    if(result.data.length!==1) throw new Error('History claim ambiguous');
