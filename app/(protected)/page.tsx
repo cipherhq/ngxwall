@@ -20,13 +20,15 @@ import {getGoalState} from '@/lib/portfolio/queries';
 import {getForecastState} from '@/lib/reports/queries';
 import {getPaperState} from '@/lib/paper/queries';
 import {watTime} from '@/components/forecast-report';
-import {ownerQuotes} from '@/lib/market/provider';
+import {ownerEvents,ownerQuotes} from '@/lib/market/provider';
 import {newerQuotes} from '@/lib/market/provider-quotes.mjs';
 
 async function Wall() {
   const user = await requireUser();
   const asOf = new Date();
-  const [market, alert, news, research, forecast, paper, race, goal, mine, strip, heatmap, quotes] = await Promise.all([getPublicMarket(asOf), getWallOperationalAlert(), getNews({limit:5}), getSignals(asOf), getForecastState(), getPaperState('shared'), getRaceState('shared'),getGoalState(),getPaperState('mine'),getMarketStrip(),getWallHeatmap(asOf), user.role==='owner'?ownerQuotes():[]]);
+  const [market, alert, news, research, forecast, paper, race, goal, mine, strip, heatmap, quotes, events] = await Promise.all([getPublicMarket(asOf), getWallOperationalAlert(), getNews({limit:5}), getSignals(asOf), getForecastState(), getPaperState('shared'), getRaceState('shared'),getGoalState(),getPaperState('mine'),getMarketStrip(),getWallHeatmap(asOf), user.role==='owner'?ownerQuotes():[],user.role==='owner'?ownerEvents():[]]);
+  const symbols = new Set(market.prices.map(p=>p.symbol));
+  const recent = market.enabled ? events.filter(e=>symbols.has(e.symbol)).slice(0,6) : [];
   const updates: {symbol:string;price:number;date:string}[] = market.enabled ? newerQuotes(quotes,market.prices) : [];
   refreshReadFailed(!market.enabled || market.signalsUnavailable===true || alert.active===null || news.unavailable || research.unavailable || forecast.unavailable || paper.unavailable || race.unavailable || goal.unavailable || mine.unavailable || heatmap.backendError);
   return <><h1 className="sr-only">The Wall</h1><div className="wall-topbar"><MarketStrip cells={strip}/><RefreshForm action="/screener" method="get" className="stock-search"><label className="sr-only" htmlFor="wall-stock-search">Search stocks</label><input id="wall-stock-search" name="q" maxLength={100} placeholder="Search ticker or company"/><button aria-label="Search stocks">⌕</button></RefreshForm></div>
@@ -40,6 +42,11 @@ async function Wall() {
           <tbody>{updates.map(q=><tr key={q.symbol}><td>{q.symbol}</td><td>{q.price.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:4})}</td><td>{q.date}</td></tr>)}</tbody>
         </table>
       </div>
+    </details>}
+    {recent.length > 0 && <details className="status-banner">
+      <summary>Market events · Investo — investo.ng · Latest detection {new Date(recent[0].time).toLocaleDateString('en-US',{timeZone:'Africa/Lagos',dateStyle:'medium'})}</summary>
+      <p>Historical events from the past 30 days. Detection times in Lagos. These observations do not change scores or trigger trades.</p>
+      <ul>{recent.map((e,i)=><li key={i}><a href={e.url} target="_blank" rel="noopener noreferrer">{e.symbol} · {e.label}</a> · {new Date(e.time).toLocaleString('en-US',{timeZone:'Africa/Lagos',dateStyle:'medium',timeStyle:'short'})}</li>)}</ul>
     </details>}
     {!market.prices.length && <p className="price-unavailable">Price unavailable. Last known date unavailable.</p>}
     <div className="wall-dashboard"><div className="wall-goal"><GoalSummary state={goal} compact/></div><div className="wall-brief"><Card title="The brief" kicker="Stored research, linked to evidence">{forecast.latest?<><p className="brief-headline">{forecast.latest.content.headline.text}</p><p className="source-note">Stored report · {watTime(forecast.latest.createdAt)} · {forecast.latest.sourceCount} cited items</p></>:<p className="filter-hint">{forecast.unavailable?'Forecast reports are temporarily unavailable.':'No stored forecast yet. Material cited evidence is required.'}</p>}<SectionLink href="/forecast">View forecast</SectionLink></Card></div>
