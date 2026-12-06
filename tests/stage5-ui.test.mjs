@@ -25,3 +25,12 @@ test('execution setup assembles verified owner fields without financial defaults
 test('engine activation checks owner and same origin before changing state',async()=>{let owner=false,origin='https://app.test',calls=0;const actions=load('app/(protected)/paper/actions.ts',{'next/headers':{headers:async()=>({get:()=>origin})},'next/navigation':{redirect:url=>{throw Error(url)}},'@/lib/auth/session':{requireOwner:async()=>{if(!owner)throw Error('owner required');return{id:'owner'};}},'@/lib/auth/supabase':{appOrigin:()=> 'https://app.test'},'@/lib/paper/admin':{setPaperEngineEnabled:async enabled=>{assert.equal(enabled,true);calls++;}}});const form=new FormData();form.set('enabled','true');await assert.rejects(actions.activatePaper(form),/owner required/);owner=true;origin='https://other.test';await assert.rejects(actions.activatePaper(form),/state=failed/);assert.equal(calls,0);origin='https://app.test';await assert.rejects(actions.activatePaper(form),/state=saved/);assert.equal(calls,1);});
 
 test('paper money keeps large exact digits, signs and decimal precision',()=>{const account={openedAt:'2026-11-27T12:00:00Z',openingCash:'1000000.00',cash:'900719925474099312345.6789',reservedCash:'0.00',availableCash:'900719925474099312345.6789',equity:null,drawdown:null,valuationDate:null,paused:false,realizedPnl:'-1234567.0080',unrealizedPnl:null};const html=render(React.createElement(paper.PaperAccountView,{state:{...base,account}}));assert.match(html,/₦900,719,925,474,099,312,345\.6789/);assert.match(html,/₦-1,234,567\.0080/);});
+test('dated rules shortlist stays distinct from AI actions and rejects stale or inconsistent levels',()=>{
+ const fact={symbol:'ALPHA',eligible:false,score:72,price:10,levels:{entry:10,stop:9,target1:11,target2:12},tradeDate:'2026-11-27'};
+ const html=render(React.createElement(reports.ForecastReportView,{report:{...report,facts:[fact,{...fact,symbol:'STALE',price:null},{...fact,symbol:'MISMATCH',price:9}]}}));
+ assert.match(html,/Rules-based shortlist/);
+ assert.match(html,/ALPHA/);
+ assert.match(html,/10\.0%/);
+ assert.match(html,/No qualified stock action/);
+ assert.doesNotMatch(html,/STALE|MISMATCH/);
+});
