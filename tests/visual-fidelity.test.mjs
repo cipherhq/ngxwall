@@ -46,7 +46,7 @@ test('Wall sector coverage keeps an amber Stale badge with the actual as-of date
  const f=realistic();f.market.prices[0].stale=true;
  const html=await harness(f).page('app/(protected)/page.tsx');
  assert.match(html,/Close, Nov 24 · <span class="stale-badge">Stale<\/span>/);
- assert.match(html,/Unweighted current coverage/);
+ assert.match(html,/Outside current weights/);
 });
 
 test('Stock consolidated plan keeps explicit shared AI research scope',async()=>{

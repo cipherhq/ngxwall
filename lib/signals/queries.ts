@@ -19,9 +19,9 @@ function tagAt(tag:CorrectedTag,at:number):StoredSignalTag {
 export type SignalResult={signals:StockSignal[];unavailable:boolean;market:PublicMarket;houseRevision?:number;signalThresholds?:{minScore:number;minCoverage:number}};
 /** Shared, server-only, request-scoped computation. No imports, model calls,
  * persistence or public cache occurs on a research read. */
-export const getSignals=cache(async function getSignals():Promise<SignalResult>{
+export const getSignals=cache(async function getSignals(asOf?:Date):Promise<SignalResult>{
  await requireUser();noStore();
- const now=new Date();
+ const now=asOf??new Date();
  return readSignalsForJob(now,await getBaseMarket(now));
 });
 /** Job-authorized callers use this stored-only core, never a fabricated session. */

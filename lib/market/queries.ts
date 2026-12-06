@@ -64,14 +64,17 @@ function formatClose(date: string): string {
 export async function readMarketForJob(today:string,asOf:Date):Promise<PublicMarket> {
   const db=adminClient();
   const since = new Date(`${today}T00:00:00Z`); since.setUTCDate(since.getUTCDate() - 32);
-  const [instruments, prices, calendar, importRun] = await Promise.all([
+  const summaryDate = isEodDateReady(today,asOf) ? today : new Date(new Date(`${today}T00:00:00Z`).getTime()-86400000).toISOString().slice(0,10);
+  const [instruments, prices, calendar, verified, importRun] = await Promise.all([
     fetchCompletePages((start,end)=>db.from('market_instruments').select('market,symbol,currency,name,sector,sector_report_date,sector_source_url,sector_source_sha256,sector_mapping_version',{count:'exact'}).eq('market','NGX').order('symbol').range(start,end),{maxRows:2000}),
-    fetchCompletePages((start,end)=>db.rpc('market_eod_summary',{p_today:today},{count:'exact'}).order('symbol').range(start,end),{maxRows:2000}),
+    fetchCompletePages((start,end)=>db.rpc('market_eod_summary',{p_today:summaryDate},{count:'exact'}).order('symbol').range(start,end),{maxRows:2000}),
     fetchCompletePages((start,end)=>db.from('market_calendar').select('calendar_date,is_trading_day',{count:'exact'}).eq('market','NGX').gte('calendar_date',since.toISOString().slice(0,10)).lte('calendar_date',today).order('calendar_date').range(start,end),{maxRows:40}),
+    fetchCompletePages((start,end)=>db.rpc('market_verified_signal_history',{p_from:since.toISOString().slice(0,10),p_today:summaryDate},{count:'exact'}).order('symbol').order('trade_date').range(start,end),{maxRows:100000}),
     db.from('market_import_runs').select('status').eq('market','NGX').order('observed_at',{ascending:false}).limit(1),
   ]);
-  if (!instruments || !prices || !calendar || importRun.error) throw new Error('Market data unavailable');
+  if (!instruments || !prices || !calendar || !verified || importRun.error) throw new Error('Market data unavailable');
   const metadata = new Map(instruments.map(x=>[x.symbol,x]));
+  const proof = new Map((verified as Array<{symbol:string;trade_date:string;market:string;currency:string;close:unknown;volume:unknown}>).map(x=>[`${x.symbol}:${x.trade_date}`,x]));
   const seen = new Set<string>(); const projected: PublicPrice[] = [];
   type SummaryRow = {symbol:string; currency:string; trade_date:string; close:unknown; change_pct:unknown; volume:unknown; market_cap:unknown; avg_volume20:unknown; momentum20_pct:unknown; high52:unknown; low52:unknown;change_pct_source?:unknown;moving_average50?:unknown;volume_ratio20?:unknown;observed_close_min?:unknown;observed_close_max?:unknown;history_first?:unknown;history_last?:unknown;history_observed?:unknown;history_expected?:unknown;history_calendar_known?:unknown;history_complete?:unknown};
   for (const row of prices as SummaryRow[]) {
@@ -79,6 +82,8 @@ export async function readMarketForJob(today:string,asOf:Date):Promise<PublicMar
     const item = metadata.get(row.symbol); const price = decimal(row.close);
     if (!item || item.currency !== 'NGN' || row.currency !== 'NGN' || !price || price <= 0 || !isEodDateReady(row.trade_date,asOf)) continue;
     seen.add(row.symbol);
+    const source=proof.get(`${row.symbol}:${row.trade_date}`);
+    const verifiedRow=source?.market==='NGX'&&source.currency==='NGN'&&decimal(source.close)===price&&decimal(source.volume)===decimal(row.volume);
     projected.push({ symbol: item.symbol, name: item.name, sector: item.sector, sectorEvidence:typeof item.sector_report_date==='string'&&typeof item.sector_source_url==='string'&&item.sector_source_url===`https://doclib.ngxgroup.com/DownloadsContent/DAILY%20SUMMARY%20FOR%20${item.sector_report_date.slice(8,10)}-${item.sector_report_date.slice(5,7)}-${item.sector_report_date.slice(0,4)}.pdf`&&/^[0-9a-f]{64}$/.test(item.sector_source_sha256)&&item.sector_mapping_version==='ngx-official-sections-v1'?{date:item.sector_report_date,url:item.sector_source_url,sha:item.sector_source_sha256,version:item.sector_mapping_version}:null, market: 'NGX', currency: 'NGN', price,
     changePct: decimal(row.change_pct), volume: decimal(row.volume), marketCap: decimal(row.market_cap),
     avgVolume20: decimal(row.avg_volume20),
@@ -91,7 +96,7 @@ export async function readMarketForJob(today:string,asOf:Date):Promise<PublicMar
     historyObserved: decimal(row.history_observed)??0, historyExpected: decimal(row.history_expected),
     historyCalendarKnown: row.history_calendar_known===true, historyComplete: row.history_complete===true,
     pe: null, dividendYield: null, high52: decimal(row.high52), low52: decimal(row.low52), score: null, sentiment: null, liquid: null, tradeDate: row.trade_date,
-    sourceLabel: 'Source: NGX, end of day', stale: isStale(row.trade_date,today,calendar,asOf), asOfLabel: formatClose(row.trade_date) });
+    sourceLabel: 'Source: NGX, end of day', stale: !verifiedRow || isStale(row.trade_date,today,calendar,asOf), asOfLabel: formatClose(row.trade_date) });
   }
   return {enabled:true,prices:projected,latestImportFailed:importRun.data?.[0]?.status === 'failed'};
 }
@@ -105,10 +110,10 @@ export async function getBaseMarket(asOf=new Date()):Promise<PublicMarket> {
 
 /** Enhance the authenticated base projection with stored deterministic signals.
  * getSignals reads getBaseMarket, never this accessor, so there is no recursion. */
-export async function getPublicMarket():Promise<PublicMarket> {
+export async function getPublicMarket(asOf?:Date):Promise<PublicMarket> {
   await requireUser();
   const {getSignals}=await import('@/lib/signals/queries');
-  const result=await getSignals();
+  const result=await getSignals(asOf);
   const bySymbol=new Map(result.signals.map(s=>[s.symbol,s]));
   return {...result.market,signalsUnavailable:result.unavailable,prices:result.market.prices.map(price=>{
     const signal=bySymbol.get(price.symbol);
