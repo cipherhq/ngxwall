@@ -30,9 +30,9 @@ function fixture(preludeMs=0){
 test('combined scheduled route and real runner publish a cited news-only synthetic report without inventing stock actions',async()=>{
  const f=fixture();const response=await f.GET();assert.equal(response.body.forecast.status,'reported');
  const calls=f.runner.s.calls;
- assert.deepEqual(calls.filter(c=>['forecast_reserve','provider','forecast_settle_checked_numeric'].includes(c.name)).map(c=>c.name),['forecast_reserve','provider','forecast_settle_checked_numeric']);
+ assert.deepEqual(calls.filter(c=>['forecast_reserve_grounded','provider','forecast_settle_checked_numeric'].includes(c.name)).map(c=>c.name),['forecast_reserve_grounded','provider','forecast_settle_checked_numeric']);
  const settlement=calls.find(c=>c.name==='forecast_settle_checked_numeric');
- for(const section of ['buyNow','trim','sellWatch','hold'])assert.equal(settlement.args.p_content[section].length,0);
+ assert.equal(settlement.args.p_content.selections.length,0);
  assert.equal(f.runner.s.alerts.length,0);
 });
 
@@ -40,12 +40,12 @@ test('due report bypasses a slow maintenance prelude without renewing its origin
  const f=fixture(30000),startedAt=f.clock.now;const response=await f.GET();assert.equal(response.body.forecast.status,'reported');
  assert.deepEqual(f.events,[]);assert.equal(f.clock.now,startedAt);
  const dispatched=f.runner.s.calls.find(c=>c.name==='provider');assert.equal(dispatched.request.deadlineAt,startedAt+55000);
- assert.equal(f.runner.s.calls.filter(c=>c.name==='forecast_reserve').length,1);assert.equal(f.runner.s.calls.filter(c=>c.name==='forecast_settle_checked_numeric').length,1);assert.equal(f.runner.s.alerts.length,0);
+ assert.equal(f.runner.s.calls.filter(c=>c.name==='forecast_reserve_grounded').length,1);assert.equal(f.runner.s.calls.filter(c=>c.name==='forecast_settle_checked_numeric').length,1);assert.equal(f.runner.s.alerts.length,0);
 });
 
 test('genuinely slow report preflight retains the unchanged admission guard without paid dispatch',async()=>{
  const f=fixture();const original=f.runner.s.calls.push.bind(f.runner.s.calls);
  f.runner.s.calls.push=call=>{if(call.name==='llm_expire_uncertain')f.clock.now+=8000;return original(call);};
  const response=await f.GET();assert.equal(response.body.forecast.status,'unavailable');assert.deepEqual(f.events,[]);
- assert.equal(f.runner.s.calls.some(c=>['forecast_reserve','provider','llm_settle_unverified_max'].includes(c.name)),false);assert.equal(f.runner.s.alerts.length,1);
+ assert.equal(f.runner.s.calls.some(c=>['forecast_reserve_grounded','provider','llm_settle_unverified_max'].includes(c.name)),false);assert.equal(f.runner.s.alerts.length,1);
 });
