@@ -90,10 +90,15 @@ export async function runForecastJob(trigger:'manual'|'scheduled'='scheduled',re
  const result=await (setup.provider==='openai'?openaiProvider:anthropicProvider).tag({...setup,...prompt,deadlineAt,requestId:reservation!,maxOutputTokens:MAX_REPORT_OUTPUT_TOKENS});
  if(costMicro(setup.price,result.input,result.output,result.cached,MAX_REPORT_OUTPUT_TOKENS)>maximum)throw Error('Usage exceeds reservation');
  trustedUsage=true;
- let failureField:string|null=null;let numericDiagnostics:Array<{field:string;token:string}>=[];
+ let wordingFields:string[]=[];let failureField:string|null=null;let numericDiagnostics:Array<{field:string;token:string}>=[];
  let content:ReportContent|null=null,rejection:ReportRejection|null=result.text===null?(result.rejection??'provider_shape'):null;
- if(result.text!==null){let parsed:unknown;try{parsed=JSON.parse(result.text);}catch{rejection='json';}if(rejection===null)try{const sanitized=sanitizeReportNumbers(normalizeReportTypography(parsed),snapshot);numericDiagnostics=sanitized.diagnostics;content=validateReport(sanitized.content,snapshot);}catch(error){rejection=reportRejection(error);failureField=reportFailureField(error);if(error&&typeof error==='object'&&'numericDiagnostics'in error&&Array.isArray(error.numericDiagnostics))numericDiagnostics=error.numericDiagnostics;}}
- const settle=await db.rpc('forecast_settle_checked_numeric',{p_reservation:reservation,p_input:result.input,p_output:result.output,p_cached:result.cached,p_request:result.requestId,p_content:content,p_rejection:rejection,p_field:failureField,p_numeric_diagnostics:numericDiagnostics});if(settle.error)throw Error('Report settlement unavailable');return {status:settle.data?'reported':'invalid',count:settle.data?1:0};
+ if(result.text!==null){let parsed:unknown;try{parsed=JSON.parse(result.text);}catch{rejection='json';}if(rejection===null)try{const sanitized=sanitizeReportNumbers(normalizeReportTypography(parsed),snapshot);wordingFields=sanitized.wordingFields;numericDiagnostics=sanitized.diagnostics;content=validateReport(sanitized.content,snapshot);}catch(error){rejection=reportRejection(error);failureField=reportFailureField(error);if(error&&typeof error==='object'&&'numericDiagnostics'in error&&Array.isArray(error.numericDiagnostics))numericDiagnostics=error.numericDiagnostics;}}
+ const settle=await db.rpc('forecast_settle_checked_numeric',{p_reservation:reservation,p_input:result.input,p_output:result.output,p_cached:result.cached,p_request:result.requestId,p_content:content,p_rejection:rejection,p_field:failureField,p_numeric_diagnostics:numericDiagnostics});if(settle.error)throw Error('Report settlement unavailable');if(settle.data && wordingFields.length){
+  const detail='Unsupported forecast wording removed; stage=validation; field='+wordingFields.join(',')+'; input='+slot+'.';
+  try{const logged=await db.from('app_operational_alerts').insert({kind:'job_failed',detail,resolved_at:new Date().toISOString()});if(logged.error)console.error('Forecast omission diagnostic unavailable');}
+  catch{console.error('Forecast omission diagnostic unavailable');}
+ }
+ return {status:settle.data?'reported':'invalid',count:settle.data?1:0};
  }catch(error){
   if(reservation){
    // A complete measured response is not missing usage. Failed accounting must

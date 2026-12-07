@@ -29,3 +29,16 @@ test('separate rejected sentences retain both field and exact offending token',(
 test('rejects unsupported currency and magnitude words following a numeric fact',()=>{const c=base();for(const text of ['ALPHA price is 100.12 euros.','ALPHA price is 100.12 USD.','ALPHA price is 100.12 billion.','ALPHA price is 100.12 units.','ALPHA price is 100.12, euros.','ALPHA price is 100.12 and the currency is euros.']){c.headline.text=text;assert.throws(()=>sanitizeReportNumbers(c,snapshot),text);}for(const text of ['ALPHA price is NGN 100.12.','ALPHA price is 100.12, with demand steady.','ALPHA price is 100.12 during trading.','ALPHA rose 2.5%.']){c.headline.text=text;assert.doesNotThrow(()=>validateReport(sanitizeReportNumbers(c,snapshot).content,snapshot),text);}c.headline.text='ALPHA price is 100.12 today.';assert.throws(()=>sanitizeReportNumbers(c,snapshot));assert.doesNotThrow(()=>sanitizeReportNumbers(c,{...snapshot,cutoff:'2026-12-01T20:00:00Z'}));});
 
 test('numeric facts require a dated, present, recent frozen price',()=>{const c=base();c.headline.text='ALPHA price is 100.12.';for(const change of [{tradeDate:'2020-01-01'},{tradeDate:'2026-12-03'},{tradeDate:'2026-02-30'},{price:null}]){const s={...snapshot,signals:[{...snapshot.signals[0],...change}]};assert.throws(()=>sanitizeReportNumbers(c,s));}assert.doesNotThrow(()=>sanitizeReportNumbers(c,snapshot));});
+
+test('isolated unsupported context wording is removed within the joint rejection budget',()=>{
+ const c=base(), claim=text=>({text,evidence:['news']});
+ c.whatChanged=['Oil climbed.','One billion shares traded.','Banks rose.','Demand softened.'].map(claim);
+ const x=sanitizeReportNumbers(c,snapshot);
+ assert.deepEqual(x.wordingFields,['whatChanged[1].text']);
+ assert.equal(validateReport(x.content,snapshot).whatChanged.length,3);
+ c.whatChanged[2]=claim('Unverified 789%.');
+ assert.throws(()=>sanitizeReportNumbers(c,snapshot));
+ c.whatChanged[2]=claim('Banks rose.');
+ c.whatChanged[1].evidence=['unknown'];
+ assert.throws(()=>validateReport(sanitizeReportNumbers(c,snapshot).content,snapshot));
+});
