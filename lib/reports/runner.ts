@@ -95,7 +95,7 @@ export async function runForecastJob(trigger:'manual'|'scheduled'='scheduled',re
  if(result.text!==null){let parsed:unknown;try{parsed=JSON.parse(result.text);}catch{rejection='json';}if(rejection===null)try{const sanitized=sanitizeReportNumbers(normalizeReportTypography(parsed),snapshot);wordingFields=sanitized.wordingFields;numericDiagnostics=sanitized.diagnostics;content=validateReport(sanitized.content,snapshot);}catch(error){rejection=reportRejection(error);failureField=reportFailureField(error);if(error&&typeof error==='object'&&'numericDiagnostics'in error&&Array.isArray(error.numericDiagnostics))numericDiagnostics=error.numericDiagnostics;}}
  const settle=await db.rpc('forecast_settle_checked_numeric',{p_reservation:reservation,p_input:result.input,p_output:result.output,p_cached:result.cached,p_request:result.requestId,p_content:content,p_rejection:rejection,p_field:failureField,p_numeric_diagnostics:numericDiagnostics});if(settle.error)throw Error('Report settlement unavailable');if(settle.data && wordingFields.length){
   const detail='Unsupported forecast wording removed; stage=validation; field='+wordingFields.join(',')+'; input='+slot+'.';
-  try{if(!await emitAlert({kind:'job_failed',detail}))console.error('Forecast omission diagnostic unavailable');}
+  try{const logged=await db.from('app_operational_alerts').insert({kind:'job_failed',detail,resolved_at:new Date().toISOString()});if(logged.error)console.error('Forecast omission diagnostic unavailable');}
   catch{console.error('Forecast omission diagnostic unavailable');}
  }
  return {status:settle.data?'reported':'invalid',count:settle.data?1:0};
