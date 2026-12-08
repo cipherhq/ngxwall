@@ -1,0 +1,4 @@
+// Isolated browser tests never contact an external data provider.
+export async function ownerFacts(symbols:string[]){
+ return symbols.map(symbol=>({symbol,facts:{eps:2,book:8,pe:5,growth:25,period:'FY 2025',source:'Fixture',kind:'Filed',date:'2026-01-20'}}));
+}

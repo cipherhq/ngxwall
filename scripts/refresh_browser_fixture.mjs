@@ -9,6 +9,7 @@ export const sourceCopies=[
  ['components/app-shell.tsx'],['components/navigation-links.tsx'],['components/navigation.mjs'],['components/navigation.d.mts'],['components/market-ui.tsx'],['components/market-heatmap.tsx'],['components/empty-copy.mjs'],['components/refresh-error.tsx'],['postcss.config.mjs'],['lib/market/heatmap.mjs'],['lib/market/heatmap.d.mts'],['lib/market/validation.mjs'],['lib/market/validation.d.mts'],
 ];
 const templates={
+ 'provider.ts.txt':'lib/market/provider.ts',
  'wall.tsx.txt':'app/(protected)/page.tsx','users.tsx.txt':'app/users/page.tsx',
  'state.ts.txt':'fixture/state.ts','queries.ts.txt':'lib/market/queries.ts','session.ts.txt':'lib/auth/session.ts','supabase.ts.txt':'lib/auth/supabase.ts','diagnostics.tsx.txt':'components/fixture-diagnostics.tsx',
  'screener.tsx.txt':'app/(protected)/screener/page.tsx','actions.ts.txt':'fixture/actions.ts','alerts.tsx.txt':'app/(protected)/alerts/page.tsx','control.ts.txt':'app/api/fixture-control/route.ts',
