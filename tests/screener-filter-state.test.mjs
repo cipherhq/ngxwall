@@ -37,3 +37,15 @@ test('an active sector missing from a populated dropdown remains selected and do
  const html=await render({q:'ALPHA',sector:'Telecom'});assert.equal(isOpen(html),true);assert.match(html,/<option value="Telecom" selected="">Telecom · Unavailable in current data<\/option>/);assert.equal(hidden(html,'sector').length,0);assert.match(html,/No stocks match these filters/);
  const escaped=await render({sector:'"><script>alert(1)</script>'});assert.doesNotMatch(escaped,/<script>alert/);assert.match(escaped,/&lt;script&gt;/);
 });
+test('trading sample, reward and owner-only historical results remain distinct',async()=>{
+ const f=marketFixture(),p=f.market.prices[0];f.user.role='member';
+ Object.assign(p,{plan:{entry:10,stop:9,target1:12},observed:19,priceWindow:{min:8,max:12,count:56,five:10},qualifies:true});
+ f.facts=[{symbol:p.symbol,facts:{eps:3,book:7,pe:11,period:'Q1-2026',source:'Proshare',date:'2026-04-10',kind:'Filed'}}];
+ const render=async params=>harness(f).page('app/(protected)/screener/page.tsx',params);
+ const trading=await render({});
+ assert.match(trading,/19\/20 sessions/);assert.match(trading,/56\/60 closes/);assert.match(trading,/Candidate/);
+ assert.doesNotMatch(await render({horizon:'invest'}),/Q1-2026/);
+ assert.ok(!f.calls.some(c=>c[0]==='facts'));
+ f.user.role='owner';const investing=await render({horizon:'invest'});
+ assert.match(investing,/Q1-2026/);assert.match(investing,/Historical P\/E/);assert.doesNotMatch(investing,/Candidate/);
+});

@@ -11,6 +11,12 @@ import { fetchCompletePages } from './pagination.mjs';
 // account fields here. Numeric prices and capitalization are NGN major units;
 // volume is shares and changePct is percentage points.
 export type PublicPrice = {
+  observed?:number|null;
+  momentumFrom?:string|null;
+  priceWindow?:{five:number|null;min:number;max:number;count:number}|null;
+  plan?:import('@/lib/signals/policy.mjs').SignalLevels|null;
+  qualifies?:boolean;
+  valuation?:number|null;
   symbol: string;
   name: string;
   sector: string | null;
@@ -149,14 +155,34 @@ export async function getBaseMarket(asOf=new Date()):Promise<PublicMarket> {
 
 /** Enhance the authenticated base projection with stored deterministic signals.
  * getSignals reads getBaseMarket, never this accessor, so there is no recursion. */
-export async function getPublicMarket(asOf?:Date):Promise<PublicMarket> {
+export async function getPublicMarket(asOf?:Date,screener=false):Promise<PublicMarket> {
   await requireUser();
   const {getSignals}=await import('@/lib/signals/queries');
   const result=await getSignals(asOf);
   const bySymbol=new Map(result.signals.map(s=>[s.symbol,s]));
+  const windows=new Map<string,PublicPrice['priceWindow']>();
+  const date=result.market.prices.map(p=>p.tradeDate).sort().at(-1);
+  if(screener&&date){
+    const db=adminClient();
+    const rows=await fetchCompletePages((start,end)=>db.rpc('screener_close_windows',{p_date:date},{count:'exact'}).order('symbol').range(start,end),{maxRows:2000});
+    if(!rows)refreshReadFailed(true);
+    for(const row of (rows??[]) as {symbol:string;close5:unknown;low_close:unknown;high_close:unknown;samples:unknown}[]){
+      const five=decimal(row.close5),min=decimal(row.low_close),max=decimal(row.high_close),count=decimal(row.samples);
+      if(min&&min>0&&max&&max>=min&&count&&Number.isInteger(count)&&count<=60)
+        windows.set(row.symbol,{five:five&&five>0?five:null,min,max,count});
+    }
+  }
   return {...result.market,signalsUnavailable:result.unavailable,prices:result.market.prices.map(price=>{
     const signal=bySymbol.get(price.symbol);
-    return {...price,primaryFundamental:signal?.primaryFundamental??null,score:signal?.score??null,sentiment:signal?.sentiment??null,liquid:signal?.liquid??null,pe:signal?.pe??null,dividendYield:signal?.dividendYield??null};
+    const points=signal?.components?.find(c=>c.name==='Fundamentals')?.value;
+    const screen=screener?{
+      avgVolume20:signal?.avgVolume20??price.avgVolume20,momentum20Pct:signal?.momentum20Pct??price.momentum20Pct,
+      observed:signal?.historyObservations,momentumFrom:signal?.momentumStartDate,
+      priceWindow:price.tradeDate===date&&!price.stale?windows.get(price.symbol):null,
+      plan:signal?.levels,qualifies:!!signal&&!signal.stale&&signal.score!==null&&signal.score>=(result.signalThresholds?.minScore??60),
+      valuation:points==null||price.stale?null:Math.round(points*100/30)
+    }:{};
+    return {...price,...screen,primaryFundamental:signal?.primaryFundamental??null,score:signal?.score??null,sentiment:signal?.sentiment??null,liquid:signal?.liquid??null,pe:signal?.pe??null,dividendYield:signal?.dividendYield??null};
   })};
 }
 
