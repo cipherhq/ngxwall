@@ -3,7 +3,7 @@ import {fetchCompletePages} from '../lib/market/pagination.mjs';import {computeS
 function fixture(){
  const now=new Date(),today=watDate(now),calendar=[];
  for(let i=-64;i<=0;i++){const d=new Date(today+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+i);calendar.push({calendar_date:d.toISOString().slice(0,10),is_trading_day:![0,6].includes(d.getUTCDay())});}
- const tradeDate=calendar.filter(d=>d.is_trading_day).at(-1).calendar_date;
+ const tradeDate=calendar.filter(d=>d.is_trading_day&&Date.parse(d.calendar_date+'T16:00:00+01:00')<=now.getTime()).at(-1).calendar_date;
  const prior=calendar.filter(d=>d.is_trading_day&&d.calendar_date<tradeDate).slice(-20);
  const sourceRows=[{id:'a',name:'A',source_type:'news',publisher_group:'a',independence_verified:true},{id:'b',name:'B',source_type:'news',publisher_group:'b',independence_verified:true}];
  const articles=sourceRows.map((s,i)=>({id:'article'+i,source_id:s.id,cluster_id:'cluster',headline:'Alpha earnings rise',url:'https://example.test/'+i,published_at:new Date(now.getTime()-60000).toISOString()}));
