@@ -75,3 +75,9 @@ test('unexpected report dispatch failure never falls through to paper or source 
  const response=await load('app/api/internal/stage5/route.ts',deps,{Date:Clock}).GET(request());
  assert.equal(response.status,503);assert.equal(state.calls.length,1);assert.equal(state.calls[0].kind,'job_failed');assert.doesNotMatch(JSON.stringify(response)+JSON.stringify(state.calls),/private generation failure/);
 });
+test('21:40 WAT processes paper only before approval reconciliation ends',async()=>{
+ const{state,deps,request,Clock}=fixture(),route=load('app/api/internal/stage5/route.ts',deps,{Date:Clock});
+ state.authorized=true;state.now=Date.parse('2026-12-08T20:40:00Z');
+ assert.equal((await route.GET(request())).status,200);
+ assert.deepEqual(state.calls,['paper']);assert.equal(state.stripDeadline,undefined);
+});
