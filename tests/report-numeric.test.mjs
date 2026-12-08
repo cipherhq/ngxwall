@@ -62,3 +62,17 @@ test('scenario wording omissions share the 30% cap while actions and headline st
  c.headline=claim('Banks rose.');c.buyNow=[{...claim('Buy shares.'),symbol:'ALPHA'}];
  assert.throws(()=>validateReport(sanitizeReportNumbers(c,snapshot).content,snapshot));
 });
+
+test('scenario grammar keeps dates and amounts out while full index names remain usable',async()=>{
+ const {reportOutputSchema}=await import('../lib/reports/policy.mjs');
+ for(const section of ['bull','base','bear']){
+  const pattern=new RegExp(reportOutputSchema().properties[section].items.properties.text.pattern);
+  assert.ok(pattern.test('If energy stabilizes, sentiment may recover.'));
+  assert.ok(!pattern.test('If gains reach 12%, buyers may return.'));
+  const report=base();report[section]=[{text:'If the NGX All-Share Index recovers, demand may rise.',evidence:['news']}];
+  const x=sanitizeReportNumbers(normalizeReportTypography(report),snapshot);
+  assert.equal(validateReport(x.content,snapshot)[section][0].text,'If the NGX broad market index recovers, demand may rise.');
+  report[section][0].text='One billion shares.';
+  assert.throws(()=>sanitizeReportNumbers(normalizeReportTypography(report),snapshot),e=>e.reportReason==='claim_limit');
+ }
+});
