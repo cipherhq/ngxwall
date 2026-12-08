@@ -65,3 +65,13 @@ test('subsidiary headlines link neutrally and preserve explicit issuer direction
  assert.deepEqual(tag('Honeywell Flour Mills leads gainers'),[{symbol:'HONYFLOUR',direction:'neutral'}]);
  assert.deepEqual(tag('First HoldCo posts results for FirstBank'),[{symbol:'FIRSTHOLDCO',direction:'up'}]);
 });
+
+test('currency context and NGX market shorthand link only neutral domestic evidence',()=>{
+ const universe=[{symbol:'FIRSTHOLDCO',name:'First HoldCo Plc'},{symbol:'MTNN',name:'MTN Nigeria Communications Plc'}];
+ const tag=(headline,excerpt='')=>reconcileArticleTickers({headline,excerpt},universe,[]);
+ assert.deepEqual(tag('FirstBank and PAPSS','converting naira into US dollars'),[{symbol:'FIRSTHOLDCO',direction:'neutral'}]);
+ assert.deepEqual(tag('FirstBank US expands dollar access'),[]);
+ assert.deepEqual(tag('FirstBank Ghana buys US dollars'),[]);
+ assert.deepEqual(tag('NGX sell-off as MTN and energy stocks lead losses'),[{symbol:'MTNN',direction:'neutral'}]);
+ for(const h of ['MTN expands network','NGX stocks fall as MTN Ghana reports','MTN Group shares and NGX index','NGX welcomes MTN executives'])assert.deepEqual(tag(h),[]);
+});
