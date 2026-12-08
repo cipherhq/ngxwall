@@ -40,9 +40,19 @@ export async function GET(request:NextRequest){
   // Only this non-report branch can coalesce the one current unspent lookup.
   // Existing positive/import work always gets the source clock first.
   if(!daily)await runPublicationCheck(deadlineAt);
-  const paper=await runPaperJobs();
+  let ranked:string[]=[];
+  const warm=[1,13].includes(tick.getUTCHours())&&tick.getUTCMinutes()===30;
+  const paper=await runPaperJobs(warm?symbols=>{ranked=symbols;}:undefined);
   const performance=await runPerformanceJobs();
   const strip=await stripPromise;
+  // Reuse the Wall cache after all required jobs, never at the 21:40 paper tick.
+  if(ranked.length&&deadlineAt-Date.now()>12000){
+    try{
+      const {ownerFacts}=await import('@/lib/market/provider');
+      const results=await ownerFacts(ranked);
+      console.info('Investo scheduled coverage',results.length,results.filter(r=>r.facts).length,results.filter(r=>r.vendor).length);
+    }catch{console.error('Investo scheduled cache unavailable');}
+  }
   return NextResponse.json({paper,forecast:null,performance,strip},{headers:{'Cache-Control':'no-store'}});
  }catch{
   await stripPromise;

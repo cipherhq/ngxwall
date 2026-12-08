@@ -15,3 +15,11 @@ test('EPS growth requires matching period, provenance and positive prior earning
  for(const patch of [{eps:0},{eps:-1},{period_label:'Q3-2025'},{source:'ngx_filing'}])
    assert.equal(selectFacts([row,{...prior,...patch}],now).growth,undefined);
 });
+import {vendorRatios} from '../lib/market/investo-facts.mjs';
+test('vendor metrics must match ticker, provenance and freshness and keep percent units',()=>{
+ const vendor_metrics={source:'ngx_pulse',source_type:'vendor_computed',roe:25.01,dividend_yield:0,pe_ratio:5.61,vendor_updated_at:'2026-12-05T00:00:00Z'};
+ const read=(patch={},symbol='GTCO')=>vendorRatios({meta:{symbol},vendor_metrics:{...vendor_metrics,...patch}},'GTCO',now);
+ assert.deepEqual(read(),{roe:25.01,yieldPct:0,pe:5.61,date:'2026-12-05'});
+ assert.equal(read({},'OANDO'),null);
+ for(const patch of [{source:'other'},{vendor_updated_at:'2026-12-07T00:00:00Z'},{vendor_updated_at:'2025-12-06T00:00:00Z'}])assert.equal(read(patch),null);
+});

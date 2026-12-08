@@ -3,7 +3,7 @@ import {adminClient} from '@/lib/auth/supabase';
 import {readSignalsForJob} from '@/lib/signals/queries';
 import {opportunityFingerprint} from './policy.mjs';
 /** Cron authorization occurs at the route; this core never fabricates a user. */
-export async function runPaperJobs():Promise<{status:string;proposals:number;execution:unknown}>{
+export async function runPaperJobs(onRanked?:(symbols:string[])=>void):Promise<{status:string;proposals:number;execution:unknown}>{
  const db=adminClient(),now=new Date();const jobKey=`paper:${Math.floor(now.getTime()/60000)}`;
  const signals=await readSignalsForJob(now);
  const claimed=await db.rpc('paper_claim_job',{p_key:jobKey});if(claimed.error)throw Error('Paper job admission unavailable');if(!claimed.data)return{status:'disabled-or-already-claimed',proposals:0,execution:null};
@@ -29,5 +29,8 @@ export async function runPaperJobs():Promise<{status:string;proposals:number;exe
   const logged=await db.from('app_operational_alerts').insert([{kind:'job_failed',detail:`Paper job failed; stage paper_run_job; job ${jobKey}; reason database_error.`}]);
   if(logged.error)throw Error('Paper job diagnostic unavailable');throw Error('Paper job failed');
  }
+ // Only the scheduled caller can opt in. No provider data enters execution.
+ if(onRanked)onRanked(candidates.filter(s=>s.score!==null&&s.levels&&!s.stale)
+   .sort((a,b)=>b.score!-a.score!||a.symbol.localeCompare(b.symbol)).slice(0,5).map(s=>s.symbol));
  return{status:'completed',proposals:result.data?.proposals??0,execution:result.data};
 }

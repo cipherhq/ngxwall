@@ -71,26 +71,30 @@ export async function ownerEvents() {
   return (await signals(session)).filter(e=>e.time>=Date.now()-30*86400000);
 }
 
-import {selectFacts} from './investo-facts.mjs';
+import {selectFacts,vendorRatios} from './investo-facts.mjs';
 
 const fundamentals = unstable_cache(async (symbol:string) => {
   try {
     const response=await fetch('https://investo.ng/api/v1/fundamentals/'+encodeURIComponent(symbol),{
       headers:{Authorization:'Bearer '+process.env.INVESTO_API_KEY},
-      redirect:'error',cache:'no-store',signal:AbortSignal.timeout(3500)
+      redirect:'error',cache:'no-store',signal:AbortSignal.timeout(10000)
     });
     if (!response.ok) throw Error('HTTP '+response.status);
     const body=await response.json();
-    if (body.ok!==true) throw Error('Invalid response');
-    return selectFacts(body.data,new Date());
+    if (body?.ok!==true||body.meta?.symbol!==symbol||!Array.isArray(body.data))throw Error('Invalid response');
+    const now=new Date(),facts=selectFacts(body.data,now),vendor=vendorRatios(body,symbol,now);
+    console.info('Investo coverage',symbol,Boolean(facts),Boolean(vendor));
+    return {facts,vendor};
   } catch (error) {
-    console.error('Investo fundamentals unavailable',symbol,error instanceof Error && /^HTTP \d{3}$/.test(error.message)?error.message:'feed or transport error');
-    return null;
+    const reason=error instanceof Error&&/^(HTTP \d{3}|Invalid response)$/.test(error.message)?error.message:
+      error instanceof Error&&error.name==='TimeoutError'?'timeout':'transport or JSON';
+    console.error('Investo fundamentals unavailable',symbol,reason);
+    return {facts:null,vendor:null};
   }
-},['investo-facts-v1'],{revalidate:43200});
+},['investo-facts-v2'],{revalidate:14400});
 
 export async function ownerFacts(symbols:string[]) {
   if (!process.env.INVESTO_API_KEY) return [];
   return Promise.all(symbols.slice(0,5).filter(s=>/^[A-Z0-9&.-]{1,24}$/.test(s)&&!/^\.+$/.test(s))
-    .map(async symbol=>({symbol,facts:await fundamentals(symbol)})));
+    .map(async symbol=>({symbol,...await fundamentals(symbol)})));
 }
