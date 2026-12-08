@@ -35,3 +35,13 @@ test('scheduled provider warming only receives up to five ranked symbols after e
  await run(rows=>{assert.equal(state.rpcs.at(-1).name,'paper_run_job');symbols=Array.from(rows);});
  assert.deepEqual(symbols,['A','B','C','D','E']);
 });
+
+test('Investo batches include unscored companies and wrap without stale quotes',async()=>{
+ const {state,run}=fixture();
+ state.signals=[candidate('STALE',{stale:true}),...['A','B','C','D','E','F'].map(s=>candidate(s)),candidate('G',{score:null,levels:null})];
+ let symbols=[];
+ await run(rows=>{symbols=Array.from(rows);},1);
+ assert.deepEqual(symbols,['F','G']);
+ await run(rows=>{symbols=Array.from(rows);},2);
+ assert.deepEqual(symbols,['A','B','C','D','E']);
+});

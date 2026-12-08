@@ -49,3 +49,14 @@ test('trading sample, reward and owner-only historical results remain distinct',
  f.user.role='owner';const investing=await render({horizon:'invest'});
  assert.match(investing,/Q1-2026/);assert.match(investing,/Historical P\/E/);assert.doesNotMatch(investing,/Candidate/);
 });
+
+test('Investo lookup follows the visible investment page and exact search even without scores',async()=>{
+ const f=marketFixture(),base=f.market.prices[0];
+ f.market.prices=Array.from({length:7},(_,n)=>({...base,symbol:'TEST'+n,score:null,plan:null}));
+ const render=async params=>harness(f).page('app/(protected)/screener/page.tsx',{horizon:'invest',...params});
+ const html=await render({page:'2'});
+ assert.match(html,/TEST6/);assert.doesNotMatch(html,/TEST0/);
+ assert.deepEqual(Array.from(f.calls.filter(c=>c[0]==='facts').at(-1)[1]),['TEST5','TEST6']);
+ await render({q:'TEST3',page:'999'});
+ assert.deepEqual(Array.from(f.calls.filter(c=>c[0]==='facts').at(-1)[1]),['TEST3']);
+});

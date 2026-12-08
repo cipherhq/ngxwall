@@ -41,8 +41,10 @@ export async function GET(request:NextRequest){
   // Existing positive/import work always gets the source clock first.
   if(!daily)await runPublicationCheck(deadlineAt);
   let ranked:string[]=[];
-  const warm=[1,13].includes(tick.getUTCHours())&&tick.getUTCMinutes()===30;
-  const paper=await runPaperJobs(warm?symbols=>{ranked=symbols;}:undefined);
+  // Two bounded batches per hour, using only the existing maintenance ticks.
+  const warm=[15,45].includes(tick.getUTCMinutes());
+  const batch=Math.floor(startedAt/1800000);
+  const paper=await runPaperJobs(warm?symbols=>{ranked=symbols;}:undefined,batch);
   const performance=await runPerformanceJobs();
   const strip=await stripPromise;
   // Reuse the Wall cache after all required jobs, never at the 21:40 paper tick.

@@ -3,7 +3,7 @@ import {adminClient} from '@/lib/auth/supabase';
 import {readSignalsForJob} from '@/lib/signals/queries';
 import {opportunityFingerprint} from './policy.mjs';
 /** Cron authorization occurs at the route; this core never fabricates a user. */
-export async function runPaperJobs(onRanked?:(symbols:string[])=>void):Promise<{status:string;proposals:number;execution:unknown}>{
+export async function runPaperJobs(onRanked?:(symbols:string[])=>void,batch=0):Promise<{status:string;proposals:number;execution:unknown}>{
  const db=adminClient(),now=new Date();const jobKey=`paper:${Math.floor(now.getTime()/60000)}`;
  const signals=await readSignalsForJob(now);
  const claimed=await db.rpc('paper_claim_job',{p_key:jobKey});if(claimed.error)throw Error('Paper job admission unavailable');if(!claimed.data)return{status:'disabled-or-already-claimed',proposals:0,execution:null};
@@ -30,7 +30,13 @@ export async function runPaperJobs(onRanked?:(symbols:string[])=>void):Promise<{
   if(logged.error)throw Error('Paper job diagnostic unavailable');throw Error('Paper job failed');
  }
  // Only the scheduled caller can opt in. No provider data enters execution.
- if(onRanked)onRanked(candidates.filter(s=>s.score!==null&&s.levels&&!s.stale)
-   .sort((a,b)=>b.score!-a.score!||a.symbol.localeCompare(b.symbol)).slice(0,5).map(s=>s.symbol));
+ if(onRanked&&Number.isSafeInteger(batch)&&batch>=0){
+   const symbols=candidates.filter(s=>!s.stale)
+     .sort((a,b)=>(b.score??-1)-(a.score??-1)||a.symbol.localeCompare(b.symbol)).map(s=>s.symbol);
+   if(symbols.length){
+     const start=5*(batch%Math.ceil(symbols.length/5));
+     onRanked(symbols.slice(start,start+5));
+   }
+ }
  return{status:'completed',proposals:result.data?.proposals??0,execution:result.data};
 }
