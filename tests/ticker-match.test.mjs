@@ -75,3 +75,14 @@ test('currency context and NGX market shorthand link only neutral domestic evide
  assert.deepEqual(tag('NGX sell-off as MTN and energy stocks lead losses'),[{symbol:'MTNN',direction:'neutral'}]);
  for(const h of ['MTN expands network','NGX stocks fall as MTN Ghana reports','MTN Group shares and NGX index','NGX welcomes MTN executives'])assert.deepEqual(tag(h),[]);
 });
+
+test('reviewed brand spellings bind to listed issuers without adding a direction',()=>{
+ const listed=[['MANSARD','AXAMANSARD INSURANCE PLC','AXA Mansard projects profit'],['MAYBAKER','MAY & BAKER NIGERIA PLC','May and Baker Nigeria results'],['ETRANZACT','E-TRANZACT INTERNATIONAL PLC','eTranzact International results'],['JAPAULGOLD','JAPAUL GOLD & VENTURES PLC','Japaul Gold and Ventures reports'],['SUNUASSUR','SUNU ASSURANCES NIGERIA PLC','SUNU Assurance Nigeria reports']];
+ const stocks=listed.map(([symbol,name])=>({symbol,name}));
+ for(const [symbol,,headline] of listed){
+  assert.deepEqual(reconcileArticleTickers({headline},stocks,[]),[{symbol,direction:'neutral'}]);
+  assert.deepEqual(reconcileArticleTickers({headline},instruments,[]),[]);
+ }
+ for(const headline of ['AXA France','Mansard roofs','SUNU Assurance Ghana','May and Baker UK','Gold and Ventures'])
+   assert.deepEqual(reconcileArticleTickers({headline},stocks,[]),[]);
+});
