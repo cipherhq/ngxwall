@@ -42,3 +42,23 @@ test('isolated unsupported context wording is removed within the joint rejection
  c.whatChanged[1].evidence=['unknown'];
  assert.throws(()=>validateReport(sanitizeReportNumbers(c,snapshot).content,snapshot));
 });
+
+test('scenario wording omissions share the 30% cap while actions and headline stay strict',()=>{
+ const claim=text=>({text,evidence:['news']});
+ for(const section of ['bull','base','bear','risks']){
+  const c=base();c.whatChanged=['Banks rose.','Oil fell.','Demand held.'].map(claim);
+  c[section]=[claim('If shares recover, sentiment may rise.')];
+  const x=sanitizeReportNumbers(c,snapshot);
+  assert.deepEqual(x.wordingFields,[section+'[0].text']);
+  assert.deepEqual(validateReport(x.content,snapshot)[section],[]);
+  c.whatChanged[0]=claim('One billion shares.');
+  assert.throws(()=>sanitizeReportNumbers(c,snapshot));
+  c.whatChanged[0]=claim('Banks rose.');
+  c[section][0].evidence=['unknown'];
+  assert.throws(()=>validateReport(sanitizeReportNumbers(c,snapshot).content,snapshot));
+ }
+ const c=base();c.headline=claim('One billion shares.');
+ assert.throws(()=>validateReport(sanitizeReportNumbers(c,snapshot).content,snapshot));
+ c.headline=claim('Banks rose.');c.buyNow=[{...claim('Buy shares.'),symbol:'ALPHA'}];
+ assert.throws(()=>validateReport(sanitizeReportNumbers(c,snapshot).content,snapshot));
+});
