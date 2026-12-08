@@ -27,3 +27,11 @@ test('price not fresh is reported before the resulting null score',async()=>{
  const {state,run}=fixture();state.signals=[candidate('OLD',{score:null,stale:true}),candidate('GAP',{score:null,stale:true,price:null}),candidate('CALENDAR',{score:null,stale:true}),candidate('NOSCORE',{score:null})];
  await run();const payload=state.rpcs.at(-1).args.p_signals;assert.equal(payload.counts.stale,3);assert.equal(payload.counts.score_missing,1);assert.equal(payload.signals.length,0);
 });
+
+test('scheduled provider warming only receives up to five ranked symbols after execution',async()=>{
+ const {state,run}=fixture();
+ state.signals=[candidate('OLD',{stale:true}),...['F','B','C','A','D','E'].map(s=>candidate(s))];
+ let symbols=[];
+ await run(rows=>{assert.equal(state.rpcs.at(-1).name,'paper_run_job');symbols=Array.from(rows);});
+ assert.deepEqual(symbols,['A','B','C','D','E']);
+});
