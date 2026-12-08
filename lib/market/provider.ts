@@ -91,7 +91,7 @@ const fundamentals = unstable_cache(async (symbol:string) => {
     console.error('Investo fundamentals unavailable',symbol,reason);
     return {facts:null,vendor:null};
   }
-},['investo-facts-v2'],{revalidate:14400});
+},['investo-facts-v2'],{revalidate:43200});
 
 export async function ownerFacts(symbols:string[]) {
   if (!process.env.INVESTO_API_KEY) return [];
