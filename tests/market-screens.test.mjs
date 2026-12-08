@@ -15,3 +15,8 @@ test('private saved screens preserve bounded company searches and reject duplica
  form.delete('q');form.set('q','x'.repeat(101));assert.throws(()=>parseSavedScreen(form));
  form.set('q','Zenith\u0000Bank');assert.throws(()=>parseSavedScreen(form));
 });
+test('saved research horizon is bounded and retained',()=>{
+ const f=new FormData();f.set('name','Income');f.set('horizon','invest');
+ assert.equal(parseSavedScreen(f).filters.horizon,'invest');
+ f.set('horizon','unknown');assert.throws(()=>parseSavedScreen(f));
+});
