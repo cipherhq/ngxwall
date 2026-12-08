@@ -30,8 +30,12 @@ export async function GET(request:NextRequest){
    return NextResponse.json({error:'temporarily_unavailable'},{status:503,headers:{'Cache-Control':'no-store'}});
   }
  }
- const stripPromise=runDailyStrip(Math.min(deadlineAt,Date.now()+45000));
+ // Final reconciliation after the last source slot, before 21:45 WAT.
+ const tick=new Date(startedAt);
+ const paperOnly=tick.getUTCHours()===20 && tick.getUTCMinutes()>=40 && tick.getUTCMinutes()<45;
+ const stripPromise=paperOnly?Promise.resolve([]):runDailyStrip(Math.min(deadlineAt,Date.now()+45000));
  try{
+  if(paperOnly)return NextResponse.json({paper:await runPaperJobs(),forecast:null,performance:null,strip:[]},{headers:{'Cache-Control':'no-store'}});
   const daily=await resumeDailyNgx(deadlineAt);
   // Only this non-report branch can coalesce the one current unspent lookup.
   // Existing positive/import work always gets the source clock first.
